@@ -19,12 +19,7 @@ ENTITY atari800core IS
 	GENERIC
 	(
 		cycle_length : integer := 16; -- or 32...
-		video_bits : integer := 8;
-		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
-		stereo : integer := 1;
-		sid : integer := 0; -- 0(none),1(on, only when stereo enabled too)
-		covox : integer := 1;
 		internal_ram : integer := 0; 
 		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
 	);
@@ -32,14 +27,16 @@ ENTITY atari800core IS
 	(
 		CLK :  IN  STD_LOGIC; -- cycle_length*1.79MHz
 		RESET_N : IN STD_LOGIC;
+		POWER_RESET : IN STD_LOGIC := '0';
 
 		-- VIDEO OUT - PAL/NTSC, original Atari timings approx (may be higher res)
 		VIDEO_VS :  OUT  STD_LOGIC;
 		VIDEO_HS :  OUT  STD_LOGIC;
 		VIDEO_CS :  OUT  STD_LOGIC;
-		VIDEO_B :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
-		VIDEO_G :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
-		VIDEO_R :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
+		VIDEO_B :  OUT  STD_LOGIC_VECTOR(7 DOWNTO 0);
+		VIDEO_G :  OUT  STD_LOGIC_VECTOR(7 DOWNTO 0);
+		VIDEO_R :  OUT  STD_LOGIC_VECTOR(7 DOWNTO 0);
+		GTIA_COLOUR : OUT STD_LOGIC_VECTOR(7 downto 0);
 		VIDEO_BLANK : out std_logic;
 		VIDEO_BURST : out std_logic;
 		VIDEO_START_OF_FIELD : out std_logic;
@@ -66,6 +63,9 @@ ENTITY atari800core IS
 		PORTB_IN : IN STD_LOGIC_VECTOR(7 DOWNTO 0); -- For bank switching on XL/XE, for joystick on 800
 		PORTB_OUT : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
 		PORTB_DIR_OUT : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
+
+		POKEYMAX_CONFIG : IN STD_LOGIC_VECTOR(38 DOWNTO 0) := (others => '0');
+		PM_COVOX_D6_MIRROR : IN STD_LOGIC := '0';
 
 		-- Pokey keyboard matrix
 		-- Standard component available to connect this to PS2
@@ -188,12 +188,32 @@ ENTITY atari800core IS
 		DMA_WRITE_DATA : in std_logic_vector(31 downto 0);
 		MEMORY_READY_DMA : out std_logic; -- op complete
 
+		-- VBXE
+
+		VBXE_SWITCH : IN STD_LOGIC := '0';
+		VBXE_REG_BASE : IN STD_LOGIC := '0';
+		VBXE_VER_127 : IN STD_LOGIC := '0';
+		VBXE_TURBO : IN STD_LOGIC := '0';
+		-- Interface for uploading palettes
+		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0) := "000";
+		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0) := (others => '0');
+		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0) := (others => '0');
+
+		vbxe_vram_addr : out std_logic_vector(18 downto 0);
+		vbxe_vram_data : out std_logic_vector(7 downto 0);
+		vbxe_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+		vbxe_vram_request : out std_logic;
+		vbxe_vram_wr_en : out std_logic;
+		vbxe_vram_request_complete : in std_logic := '0';
+
 		-- Special config params
    		RAM_SELECT : in std_logic_vector(2 downto 0); 
-			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, 4MB
-			-- 400/800 mode: 16K,32K,48K,52K,...? 
+			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, Axlon 4MB
+			-- 400/800 mode: 16K,32K,48K,52K,Axlon 4MB 
 		CART_EMULATION_SELECT : in std_logic_vector(5 downto 0);
 		PAL :  in STD_LOGIC;
+		GTIA_CLIP_SIDES : IN STD_LOGIC := '0';
+		GTIA_XCOLOR : IN STD_LOGIC := '0';
 		ROM_IN_RAM : in std_logic;
 		THROTTLE_COUNT_6502 : in STD_LOGIC_VECTOR(5 DOWNTO 0);
 		HALT : in std_logic;
@@ -213,7 +233,7 @@ ENTITY atari800core IS
 
 		-- for debugging
 		freezer_state_out: out std_logic_vector(2 downto 0);
-		state_reg_out :  OUT  STD_LOGIC_VECTOR(1 downto 0);
+		state_reg_out :  OUT  STD_LOGIC_VECTOR(2 downto 0);
 		memory_ready_antic_out :  OUT  STD_LOGIC;
 		memory_ready_cpu_out :  OUT  STD_LOGIC;
 		shared_enable_out :  OUT  STD_LOGIC;
@@ -242,6 +262,7 @@ signal hcount_temp : std_logic_vector(7 downto 0);
 signal vcount_temp : std_logic_vector(8 downto 0);
 signal ANTIC_REFRESH_CYCLE : STD_LOGIC;
 signal ANTIC_VBLANK : std_logic;
+SIGNAL	ANTIC_VBXE_COLOUR_CLOCK_OUT :  STD_LOGIC;
 
 -- GTIA
 SIGNAL	GTIA_SOUND :  STD_LOGIC;
@@ -253,12 +274,61 @@ SIGNAL	GTIA_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CACHE_GTIA_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	GTIA_WRITE_ENABLE :  STD_LOGIC;
 
-signal COLOUR : std_logic_vector(7 downto 0);
+signal VBXE_COLOUR : std_logic_vector(7 downto 0);
 
 -- GTIA PALETTE
-signal VIDEO_R_WIDE : std_logic_vector(7 downto 0);
-signal VIDEO_G_WIDE : std_logic_vector(7 downto 0);
-signal VIDEO_B_WIDE : std_logic_vector(7 downto 0);
+signal VIDEO_R_GTIA : std_logic_vector(7 downto 0);
+signal VIDEO_G_GTIA : std_logic_vector(7 downto 0);
+signal VIDEO_B_GTIA : std_logic_vector(7 downto 0);
+
+-- VBXE basic interface
+SIGNAL VBXE_SOFT_RESET : STD_LOGIC;
+SIGNAL VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
+SIGNAL CACHE_VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
+SIGNAL VBXE_WRITE_ENABLE : STD_LOGIC;
+SIGNAL VBXE_IRQ_N : STD_LOGIC;
+
+-- VBXE memac
+signal memac_address : std_logic_vector(15 downto 0);
+signal memac_write_enable : std_logic;
+signal memac_cpu_access : std_logic;
+signal memac_antic_access : std_logic;
+signal memac_check : std_logic;
+signal memac_data_write : std_logic_vector(7 downto 0);
+signal memac_data_read : std_logic_vector(7 downto 0);
+signal memac_request : std_logic;
+signal memac_request_complete : std_logic;
+
+-- VBXE GTIA glue
+signal GTIA_VSYNC : std_logic;
+signal GTIA_HIGHRES_OUT : std_logic;
+signal GTIA_HIGHRES_IN : std_logic;
+signal GTIA_ACTIVE_HR_OUT : std_logic_vector(1 downto 0);
+signal GTIA_ACTIVE_HR_IN : std_logic_vector(1 downto 0);
+signal GTIA_PRIOR : std_logic_vector(7 downto 0);
+signal GTIA_PRIOR_IN : std_logic_vector(9 downto 0);
+signal GTIA_PRIOR_RAW : std_logic_vector(9 downto 0);
+signal GTIA_HPOS : std_logic_vector(7 downto 0);
+signal GTIA_PF0_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF1_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF2_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF0_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF1_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF2_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF3_OUT : std_logic_vector(7 downto 0);
+signal VBXE_XCOLOR : std_logic;
+signal CLIP_SIDES_GTIA : std_logic;
+signal XCOLOR_GTIA : std_logic;
+ 
+-- VBXE palette
+signal VIDEO_R_VBXE : std_logic_vector(7 downto 0);
+signal VIDEO_G_VBXE : std_logic_vector(7 downto 0);
+signal VIDEO_B_VBXE : std_logic_vector(7 downto 0);
+signal VBXE_PF_PALETTE : std_logic_vector(1 downto 0);
+signal VBXE_OV_PALETTE : std_logic_vector(1 downto 0);
+signal VBXE_OV_PIXEL : std_logic_vector(7 downto 0);
+signal VBXE_OV_PIXEL_ACTIVE : std_logic;
+signal VBXE_PALETTE : std_logic_vector(1 downto 0);
 
 -- CPU
 SIGNAL	CPU_6502_RESET :  STD_LOGIC;
@@ -276,36 +346,30 @@ SIGNAL	CPU_SHARED_ENABLE :  STD_LOGIC;
 SIGNAL	ENABLE_179_MEMWAIT :  STD_LOGIC;
 SIGNAL	ANTIC_ENABLE_179 :  STD_LOGIC;
 SIGNAL	THROTTLE_COUNT_6502_ADJ :  STD_LOGIC_VECTOR(5 downto 0);
+SIGNAL	ANTIC_ENABLE_179_DOUBLE :  STD_LOGIC;
 
 -- POKEY
-SIGNAL	POKEY_IRQ :  STD_LOGIC;
+SIGNAL  POKEY_DO : STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL  DRIVE_POKEY_DO : STD_LOGIC;
+SIGNAL  CACHE_POKEY_DO : STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL  POKEY_IRQ : STD_LOGIC;
+SIGNAL  POKEY_WRITE_ENABLE : STD_LOGIC;
+SIGNAL  POKEY_REQUEST : STD_LOGIC;
 
-SIGNAL	POKEY1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	CACHE_POKEY1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY1_WRITE_ENABLE :  STD_LOGIC;
-signal POKEY1_CHANNEL0 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL1 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL2 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL3 : std_logic_vector(3 downto 0);
+-- PokeyMax sample engine
+signal SAMPLE_RAM_ADDRESS : std_logic_vector(15 downto 0);
+signal SAMPLE_RAM_WRITE_ENABLE : std_logic;
+signal SAMPLE_RAM_REQUEST : std_logic;
+signal SAMPLE_RAM_READY : std_logic;
+signal SAMPLE_RAM_WRITE_DATA : std_logic_vector(7 downto 0);
 
-SIGNAL	POKEY2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	CACHE_POKEY2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY2_WRITE_ENABLE :  STD_LOGIC;
-signal POKEY2_CHANNEL0 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL1 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL2 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL3 : std_logic_vector(3 downto 0);
+-- PokeyMax SID data
+signal SID_ROM_ADDRESS : std_logic_vector(16 downto 0);
+signal SID_ROM_REQUEST : std_logic;
+signal SID_ROM_READY : std_logic;
 
-SIGNAL	POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	CACHE_POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY_WRITE_ENABLE :  STD_LOGIC;
-
--- COVOX (after market DAC)
+-- COVOX D6 mirror
 signal covox_write_enable : std_logic;
-signal covox_channel0 : std_logic_vector(7 downto 0);
-signal covox_channel1 : std_logic_vector(7 downto 0);
-signal covox_channel2 : std_logic_vector(7 downto 0);
-signal covox_channel3 : std_logic_vector(7 downto 0);
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -338,35 +402,6 @@ signal freezer_trigger_activate : std_logic;
 signal freezer_activate_combined : std_logic;
 signal freezer_state : std_logic_vector(2 downto 0);
 signal freezer_trigger_nmi_n : std_logic;
-
--- sid (Verilog)
-signal enable_sid : std_logic;
-SIGNAL SID1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL SID2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL SID1_WRITE_ENABLE : std_logic;
-SIGNAL SID2_WRITE_ENABLE : std_logic;
-SIGNAL SID1_AUDIO : std_logic_vector(7 downto 0);
-SIGNAL SID2_AUDIO : std_logic_vector(7 downto 0);
-
-component sid8580 IS
-PORT 
-( 
-	RESET : IN STD_LOGIC;
-	CLK : IN STD_LOGIC;
-	CE_1M : IN STD_LOGIC;
-
-	WE : IN STD_LOGIC;
-	ADDR : IN STD_LOGIC_VECTOR(4 downto 0);
-	DATA_IN : IN STD_LOGIC_VECTOR(7 downto 0);
-	DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);
-
-	POT_X : IN STD_LOGIC_VECTOR(7 downto 0);
-	POT_Y : IN STD_LOGIC_VECTOR(7 downto 0);
-
-	EXTFILTER_EN : IN STD_LOGIC;
-	AUDIO_DATA : OUT STD_LOGIC_VECTOR(17 downto 0)
-);
-END component;
 
 BEGIN 
 
@@ -424,6 +459,7 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 ANTIC_ENABLE_179 => ANTIC_ENABLE_179,
+		 ANTIC_ENABLE_179_DOUBLE => ANTIC_ENABLE_179_DOUBLE,
 		 PAL => PAL,
 		 lightpen => ANTIC_LIGHTPEN,
 		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
@@ -434,6 +470,7 @@ PORT MAP(CLK => CLK,
 		 COLOUR_CLOCK_ORIGINAL_OUT => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_OUT => ANTIC_COLOUR_CLOCK_OUT,
 		 HIGHRES_COLOUR_CLOCK_OUT => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
+		 VBXE_COLOUR_CLOCK_OUT => ANTIC_VBXE_COLOUR_CLOCK_OUT,
 		 dma_fetch_out => ANTIC_FETCH,
 		 hcount_out => hcount_temp,
 		 vcount_out => vcount_temp,
@@ -445,162 +482,46 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 NMI_n <= ANTIC_NMI_n and EXT_NMI_N and FREEZER_TRIGGER_NMI_N;
 
-pokey_mixer_both : entity work.pokey_mixer_mux
+pokeym : entity work.pokeymax
+GENERIC MAP(cycle_length => cycle_length, version => "31MegaXE")
 PORT MAP(CLK => CLK,
-		ENABLE_179 => ANTIC_ENABLE_179,
-		 GTIA_SOUND => GTIA_SOUND,
-		 SIO_AUDIO => SIO_AUDIO,
-		 CHANNEL_L_0 => POKEY1_CHANNEL0,
-		 CHANNEL_L_1 => POKEY1_CHANNEL1,
-		 CHANNEL_L_2 => POKEY1_CHANNEL2,
-		 CHANNEL_L_3 => POKEY1_CHANNEL3,
-		 COVOX_CHANNEL_L_0 => covox_channel0,
-		 COVOX_CHANNEL_L_1 => covox_channel3,
-		 SID_CHANNEL_L_0 => sid1_audio,
-		 CHANNEL_R_0 => POKEY2_CHANNEL0,
-		 CHANNEL_R_1 => POKEY2_CHANNEL1,
-		 CHANNEL_R_2 => POKEY2_CHANNEL2,
-		 CHANNEL_R_3 => POKEY2_CHANNEL3,
-		 COVOX_CHANNEL_R_0 => covox_channel1,
-		 COVOX_CHANNEL_R_1 => covox_channel2,
-		 SID_CHANNEL_R_0 => sid2_audio,
-		 VOLUME_OUT_L => AUDIO_L,
-		 VOLUME_OUT_R => AUDIO_R);
-		 
-
-gen_stereo : if stereo=1 generate
-pokey2 : entity work.pokey
-PORT MAP(CLK => CLK,
-		 ENABLE_179 => ANTIC_ENABLE_179,
-		 WR_EN => POKEY2_WRITE_ENABLE,
-		 RESET_N => RESET_N,
-		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
-		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 CHANNEL_0_OUT => POKEY2_CHANNEL0,
-		 CHANNEL_1_OUT => POKEY2_CHANNEL1,
-		 CHANNEL_2_OUT => POKEY2_CHANNEL2,
-		 CHANNEL_3_OUT => POKEY2_CHANNEL3,
-		 DATA_OUT => POKEY2_DO,
-		 SIO_IN1 => '1',
-		 keyboard_response => "00",
-		 pot_in=>"00000000");
-end generate;
-
-gen_mono : if stereo=0 generate
-	POKEY2_CHANNEL0 <= POKEY1_CHANNEL0;
-	POKEY2_CHANNEL1 <= POKEY1_CHANNEL1;
-	POKEY2_CHANNEL2 <= POKEY1_CHANNEL2;
-	POKEY2_CHANNEL3 <= POKEY1_CHANNEL3;
-end generate;
-
---todo: other id type (need to ask permission)
-gen_sid1 : if sid=1 generate
-
-sidenable : entity work.enable_divider
-GENERIC MAP(
-	COUNT => 58/(cycle_length/32)
-)
-PORT MAP(
-	CLK => CLK,
-	RESET_N => RESET_N,
-	ENABLE_IN => '1',
-	ENABLE_OUT => ENABLE_SID
+        RESET_N => RESET_N,
+        ENABLE_179 => ANTIC_ENABLE_179,
+        ENABLE_179_DOUBLE => ANTIC_ENABLE_179_DOUBLE,
+        ADDR => PBI_ADDR_INT(7 downto 0),
+        DATA_IN => WRITE_DATA(7 downto 0),
+        REQUEST => POKEY_REQUEST,
+        WR_EN => POKEY_WRITE_ENABLE,
+        D6_WR_EN => covox_write_enable and PM_COVOX_D6_MIRROR,
+        DATA_OUT => POKEY_DO,
+        DRIVE_DATA_OUT => DRIVE_POKEY_DO,
+        KEYBOARD_SCAN => KEYBOARD_SCAN,
+        KEYBOARD_RESPONSE => KEYBOARD_RESPONSE,
+        POT_IN => POT_IN,
+        POT_RESET => POT_RESET,
+        IRQ_N_OUT => POKEY_IRQ,
+        SIO_IN1 => SIO_RXD,
+        SIO_OUT1 => SIO_TXD,
+        SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
+        SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
+        SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
+        SIO_CLOCKOUT => SIO_CLOCKOUT,
+        INIT_CONFIG => POKEYMAX_CONFIG,
+        GTIA_SOUND => GTIA_SOUND,
+        SIO_SOUND => SIO_AUDIO,
+        AUDIO_L => AUDIO_L,
+        AUDIO_R => AUDIO_R,
+        SAMPLE_RAM_ADDRESS => SAMPLE_RAM_ADDRESS,
+        SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+        SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+        SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+        SAMPLE_RAM_READ_DATA => SDRAM_DO(7 downto 0),
+        SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+        SID_ROM_ADDRESS => SID_ROM_ADDRESS,
+        SID_ROM_REQUEST => SID_ROM_REQUEST,
+        SID_ROM_READY => SID_ROM_READY,
+        SID_ROM_READ_DATA => SDRAM_DO(31 downto 0)
 );
-
-sid1 : sid8580
-PORT MAP(
-	RESET => NOT(RESET_N),
-	CLK => CLK,
-	CE_1M => ENABLE_SID, --1MHz
-	WE => SID1_WRITE_ENABLE,
-	ADDR => PBI_ADDR_INT(4 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	DATA_OUT => SID1_DO,
-	POT_X => (others=>'0'),
-	POT_Y => (others=>'0'),
-	EXTFILTER_EN => '0',
-	AUDIO_DATA(17 downto 10) => sid1_audio,
-	AUDIO_DATA(9 downto 0) => open
-);
-
-sid2 : sid8580
-PORT MAP(
-	RESET => NOT(RESET_N),
-	CLK => CLK,
-	CE_1M => ENABLE_SID, --1MHz
-	WE => SID2_WRITE_ENABLE,
-	ADDR => PBI_ADDR_INT(4 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	DATA_OUT => SID2_DO,
-	POT_X => (others=>'0'),
-	POT_Y => (others=>'0'),
-	EXTFILTER_EN => '0',
-	AUDIO_DATA(17 downto 10) => sid2_audio,
-	AUDIO_DATA(9 downto 0) => open
-);
-
-	process(pbi_addr_int, pokey1_do, pokey2_do, pokey_write_enable, pbi_addr_int)
-	begin
-		POKEY1_WRITE_ENABLE <= '0';
-		POKEY2_WRITE_ENABLE <= '0';
-		SID1_WRITE_ENABLE <= '0';
-		SID2_WRITE_ENABLE <= '0';
-		POKEY_DO <= (others=>'0');
-		CACHE_POKEY_DO <= (others=>'0');
-
-		case pbi_addr_int(6 downto 4) is
-		when "000"|"010" =>
-			POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= POKEY1_DO;
-			CACHE_POKEY_DO <= CACHE_POKEY1_DO;
-		when "001"|"011" =>
-			POKEY2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= POKEY2_DO;
-			CACHE_POKEY_DO <= CACHE_POKEY2_DO;
-		when "100"|"101" =>
-			SID1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= SID1_DO;
-			-- TODO freeze
-		when "110"|"111" =>
-			SID2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= SID2_DO;
-			-- TODO freeze
-		end case;
-	end process;
-
-end generate;
-
-gen_sid1only : if sid=0 generate
-	sid1_audio <= (others=>'0');
-	sid2_audio <= (others=>'0');
-
-
-	process(pbi_addr_int, pokey1_do, pokey2_do, pokey_write_enable, pbi_addr_int)
-	begin
-		POKEY1_WRITE_ENABLE <= '0';
-		POKEY2_WRITE_ENABLE <= '0';
-		POKEY_DO <= (others=>'0');
-		CACHE_POKEY_DO <= (others=>'0');
-
-		if (stereo = 1) then
-			if (pbi_addr_int(4)='0') then
-				POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-				POKEY_DO <= POKEY1_DO;
-				CACHE_POKEY_DO <= CACHE_POKEY1_DO;
-			else
-				POKEY2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-				POKEY_DO <= POKEY2_DO;
-				CACHE_POKEY_DO <= CACHE_POKEY2_DO;
-			end if;
-		else
-			POKEY_DO <= POKEY1_DO;
-			POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY2_WRITE_ENABLE <= '0';
-		end if;
-	end process;
-
-end generate;
-
 
 pia1 : entity work.pia
 PORT MAP(CLK => CLK,
@@ -651,6 +572,14 @@ PORT MAP(CLK => CLK,
 		 PBI_MPD_N => PBI_MPD_N,
 		 reset_n => RESET_N,
 		 SDRAM_REQUEST_COMPLETE => SDRAM_REQUEST_COMPLETE,
+         SAMPLE_RAM_ADDRESS => SAMPLE_RAM_ADDRESS,
+         SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+         SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+         SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+         SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+         SID_ROM_ADDRESS => SID_ROM_ADDRESS,
+         SID_ROM_REQUEST => SID_ROM_REQUEST,
+         SID_ROM_READY => SID_ROM_READY,
 		 ANTIC_ADDR => ANTIC_ADDR,
 		 ANTIC_DATA => ANTIC_DO,
 		 CACHE_ANTIC_DATA => CACHE_ANTIC_DO,
@@ -661,6 +590,7 @@ PORT MAP(CLK => CLK,
 		 CACHE_GTIA_DATA => CACHE_GTIA_DO,
 		 PIA_DATA => PIA_DO,
 		 POKEY_DATA => POKEY_DO,
+		 DRIVE_POKEY_DATA => DRIVE_POKEY_DO,
 		 CACHE_POKEY_DATA => CACHE_POKEY_DO,
 		 PORTB => PORTB_OPTIONS,
 		 RAM_DATA => RAM_DO,
@@ -675,6 +605,7 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 GTIA_WR_ENABLE => GTIA_WRITE_ENABLE,
 		 POKEY_WR_ENABLE => POKEY_WRITE_ENABLE,
+		 POKEY_REQ => POKEY_REQUEST,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => PIA_WRITE_ENABLE,
 		 PIA_RD_ENABLE => PIA_READ_ENABLE,
@@ -703,8 +634,22 @@ PORT MAP(CLK => CLK,
 		 freezer_enable => freezer_enable,
 		 freezer_activate => freezer_activate_combined,
 		 freezer_state_out => freezer_state,
-		 state_reg_out => state_reg_out);
-
+		 state_reg_out => state_reg_out,
+		 VBXE_SWITCH => VBXE_SWITCH,
+		 VBXE_REG_BASE => VBXE_REG_BASE,
+		 VBXE_DATA => VBXE_DO,
+		 CACHE_VBXE_DATA => CACHE_VBXE_DO,
+		 VBXE_WRITE_ENABLE => VBXE_WRITE_ENABLE,
+		 VBXE_SOFT_RESET => VBXE_SOFT_RESET,
+		 memac_address => memac_address,
+		 memac_write_enable => memac_write_enable,
+		 memac_cpu_access => memac_cpu_access,
+		 memac_antic_access => memac_antic_access,
+		 memac_check => memac_check,
+		 memac_data_write => memac_data_write,
+		 memac_data_read => memac_data_read,
+		 memac_request => memac_request,
+		 memac_request_complete => memac_request_complete);
 
 	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_INT,CART_TRIG3_OUT)
 	begin
@@ -720,32 +665,6 @@ PORT MAP(CLK => CLK,
 		end if;
 	end process;
 
-pokey1 : entity work.pokey
-PORT MAP(CLK => CLK,
-		 ENABLE_179 => ANTIC_ENABLE_179,
-		 WR_EN => POKEY1_WRITE_ENABLE,
-		 RESET_N => RESET_N,
-		 SIO_IN1 => SIO_RXD,
-		 SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
-		 SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
-		 SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
-		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
-		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 keyboard_response => KEYBOARD_RESPONSE,
-		 POT_IN => POT_IN,
-		 IRQ_N_OUT => POKEY_IRQ,
-		 SIO_OUT1 => SIO_TXD,
-		 SIO_OUT2 => open,
-		 SIO_OUT3 => open,
-		 SIO_CLOCKOUT => SIO_CLOCKOUT,
-		 POT_RESET => POT_RESET,
-		 CHANNEL_0_OUT => POKEY1_CHANNEL0,
-		 CHANNEL_1_OUT => POKEY1_CHANNEL1,
-		 CHANNEL_2_OUT => POKEY1_CHANNEL2,
-		 CHANNEL_3_OUT => POKEY1_CHANNEL3,
-		 DATA_OUT => POKEY1_DO,
-		 keyboard_scan => KEYBOARD_SCAN);
-
 CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
 gtia1 : entity work.gtia
@@ -755,6 +674,8 @@ PORT MAP(CLK => CLK,
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
 		 PAL => PAL,
+		 CLIP_SIDES => CLIP_SIDES_GTIA,
+		 GTIA_XCOLOR => XCOLOR_GTIA,
 		 ENABLE_179 => ANTIC_ENABLE_179,
 		 COLOUR_CLOCK_ORIGINAL => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
@@ -773,55 +694,130 @@ PORT MAP(CLK => CLK,
 		 BURST => VIDEO_BURST,
 		 START_OF_FIELD => VIDEO_START_OF_FIELD,
 		 ODD_LINE => VIDEO_ODD_LINE,
-		 COLOUR_out => COLOUR,
-		 DATA_OUT => GTIA_DO);
+		 VBXE_COLOUR_OUT => VBXE_COLOUR,
+		 GTIA_COLOUR_OUT => GTIA_COLOUR,
+		 DATA_OUT => GTIA_DO,
+		 COLOUR_CLOCK_VBXE => VBXE_SWITCH and ANTIC_VBXE_COLOUR_CLOCK_OUT,
+		 VBXE_XCOLOR => VBXE_XCOLOR,
+		 GTIA_HIGHRES_OUT => GTIA_HIGHRES_OUT,
+		 GTIA_HIGHRES_IN => GTIA_HIGHRES_IN,
+		 GTIA_ACTIVE_HR_OUT => GTIA_ACTIVE_HR_OUT,
+		 GTIA_ACTIVE_HR_IN => GTIA_ACTIVE_HR_IN,
+		 GTIA_PRIOR => GTIA_PRIOR,
+		 GTIA_PRIOR_IN => GTIA_PRIOR_IN,
+		 GTIA_PRIOR_RAW => GTIA_PRIOR_RAW,
+		 GTIA_VSYNC => GTIA_VSYNC,
+		 GTIA_HPOS => GTIA_HPOS,
+		 GTIA_PF0_OUT => GTIA_PF0_OUT,
+		 GTIA_PF1_OUT => GTIA_PF1_OUT,
+		 GTIA_PF2_OUT => GTIA_PF2_OUT,
+		 GTIA_PF3_OUT => GTIA_PF3_OUT,
+		 GTIA_PF0_IN => GTIA_PF0_IN,
+		 GTIA_PF1_IN => GTIA_PF1_IN,
+		 GTIA_PF2_IN => GTIA_PF2_IN,
+		 VBXE_PF_PALETTE => VBXE_PF_PALETTE,
+		 VBXE_OV_PALETTE => VBXE_OV_PALETTE,
+		 VBXE_OV_PIXEL => VBXE_OV_PIXEL,
+		 VBXE_OV_PIXEL_ACTIVE => VBXE_OV_PIXEL_ACTIVE,
+		 VBXE_PALETTE_OUT => VBXE_PALETTE);
 
 GTIA_SOUND <= CONSOL_OUT(3);
 
-	-- colour palette
+vbxe_board : entity work.VBXE
+GENERIC MAP (cycle_length => cycle_length, atmap_bram => true, palette_path => "a8core/vbxe/")
+PORT MAP(
+	CLK => CLK,
+	ENABLE => VBXE_SWITCH,
+	VER_127 => VBXE_VER_127,
+	TURBO => VBXE_TURBO,
+	GTIA_CLIP_IN => GTIA_CLIP_SIDES,
+	GTIA_CLIP_OUT => CLIP_SIDES_GTIA,
+	GTIA_XCOLOR_IN => GTIA_XCOLOR,
+	GTIA_XCOLOR_OUT => XCOLOR_GTIA,
+	ENABLE_179 => ANTIC_ENABLE_179,
+	RESET_N => RESET_N,
+	POWER_RESET => POWER_RESET,
+	SOFT_RESET => VBXE_SOFT_RESET,
+	PAL => PAL,
+	ADDR => PBI_ADDR_INT(4 DOWNTO 0),
+	DATA_IN => WRITE_DATA(7 DOWNTO 0),
+	WR_EN => VBXE_WRITE_ENABLE,
+	DATA_OUT => VBXE_DO,
+	PALETTE_GET_COLOR => VBXE_COLOUR,
+	PALETTE_GET_INDEX => VBXE_PALETTE,
+	R_OUT => VIDEO_R_VBXE,
+	G_OUT => VIDEO_G_VBXE,
+	B_OUT => VIDEO_B_VBXE,
+	VBXE_UPLOAD_PALETTE_RGB => VBXE_PALETTE_RGB,
+	VBXE_UPLOAD_PALETTE_INDEX => VBXE_PALETTE_INDEX,
+	VBXE_UPLOAD_PALETTE_COLOR => VBXE_PALETTE_COLOR,
 
-gen_palette_none : if palette=0 generate
-	VIDEO_B_WIDE <= COLOUR;
-	VIDEO_R_WIDE <= (others => '0');
-	VIDEO_G_WIDE <= (others => '0');
-end generate;
+	vram_addr => vbxe_vram_addr,
+	vram_data => vbxe_vram_data,
+	vram_data_in => vbxe_vram_data_in,
+	vram_request => vbxe_vram_request,
+	vram_wr_en => vbxe_vram_wr_en,
+	vram_request_complete => vbxe_vram_request_complete,
 
-gen_palette_on : if palette=1 generate
-	palette4 : entity work.gtia_palette
-		port map (PAL=>PAL, ATARI_COLOUR=>COLOUR, R_next=>VIDEO_R_WIDE, G_next=>VIDEO_G_WIDE, B_next=>VIDEO_B_WIDE);		
-end generate;
+	memac_address => memac_address,
+	memac_write_enable => memac_write_enable,
+	memac_cpu_access => memac_cpu_access,
+	memac_antic_access => memac_antic_access,
+	memac_check => memac_check,
+	memac_data_in => memac_data_write,
+	memac_data_out => memac_data_read,
+	memac_request => memac_request,
+	memac_request_complete => memac_request_complete,
+	irq_n => VBXE_IRQ_N,
+	video_clock_antic_lowres => ANTIC_COLOUR_CLOCK_OUT,
+	video_clock_antic_highres => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
+	video_clock_vbxe => ANTIC_VBXE_COLOUR_CLOCK_OUT,
+	gtia_highres => GTIA_HIGHRES_OUT,
+	gtia_highres_mod => GTIA_HIGHRES_IN,
+	gtia_active_hr => GTIA_ACTIVE_HR_OUT,
+	gtia_active_hr_mod => GTIA_ACTIVE_HR_IN,
+	gtia_prior => GTIA_PRIOR,
+	gtia_prior_mod => GTIA_PRIOR_IN,
+	gtia_prior_raw => GTIA_PRIOR_RAW,
+	gtia_pf0 => GTIA_PF0_OUT,
+	gtia_pf1 => GTIA_PF1_OUT,
+	gtia_pf2 => GTIA_PF2_OUT,
+	gtia_pf3 => GTIA_PF3_OUT,
+	map_pf0 => GTIA_PF0_IN,
+	map_pf1 => GTIA_PF1_IN,
+	map_pf2 => GTIA_PF2_IN,
+	pf_palette => VBXE_PF_PALETTE,
+	ov_palette => VBXE_OV_PALETTE,
+	ov_pixel => VBXE_OV_PIXEL,
+	ov_pixel_active => VBXE_OV_PIXEL_ACTIVE,
+	xcolor => VBXE_XCOLOR,
+	VSYNC => GTIA_VSYNC,
+	GTIA_HPOS => GTIA_HPOS);
 
-VIDEO_R(video_bits-1 downto 0) <= VIDEO_R_WIDE(7 downto 8-video_bits);
-VIDEO_G(video_bits-1 downto 0) <= VIDEO_G_WIDE(7 downto 8-video_bits);
-VIDEO_B(video_bits-1 downto 0) <= VIDEO_B_WIDE(7 downto 8-video_bits);
+palette4 : entity work.gtia_palette
+	port map (PAL=>PAL, ATARI_COLOUR=>VBXE_COLOUR, R_next=>VIDEO_R_GTIA, G_next=>VIDEO_G_GTIA, B_next=>VIDEO_B_GTIA);
+
+VIDEO_R <= VIDEO_R_VBXE when VBXE_SWITCH = '1' else VIDEO_R_GTIA;
+VIDEO_G <= VIDEO_G_VBXE when VBXE_SWITCH = '1' else VIDEO_G_GTIA;
+VIDEO_B <= VIDEO_B_VBXE when VBXE_SWITCH = '1' else VIDEO_B_GTIA;
 
 irq_glue1 : entity work.irq_glue
 PORT MAP(pokey_irq => POKEY_IRQ,
 		 pia_irqa => PIA_IRQA,
 		 pia_irqb => PIA_IRQB,
 		 pbi_irq => PBI_IRQ_N,
+		 vbxe_irq => VBXE_IRQ_N or not(VBXE_SWITCH),
 		 combined_irq => IRQ_n);
 		 
--- TODO - generic ram infer?
-pokey1_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
+pokey_mirror : entity work.reg_file
+generic map(BYTES=>256,WIDTH=>8)
 port map(
 	CLK => CLK,
-	ADDR => PBI_ADDR_INT(3 downto 0),
+	ADDR => PBI_ADDR_INT(7 downto 0),
 	DATA_IN => WRITE_DATA(7 downto 0),
-	WR_EN => POKEY1_WRITE_ENABLE,
-	DATA_OUT => CACHE_POKEY1_DO
+	WR_EN => POKEY_WRITE_ENABLE,
+	DATA_OUT => CACHE_POKEY_DO
 );	 
-
-pokey2_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
-port map(
-	CLK => CLK,
-	ADDR => PBI_ADDR_INT(3 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	WR_EN => POKEY2_WRITE_ENABLE,
-	DATA_OUT => CACHE_POKEY2_DO
-);	 		 
 
 gtia_mirror : entity work.reg_file
 generic map(BYTES=>32,WIDTH=>5)
@@ -843,27 +839,15 @@ port map(
 	DATA_OUT => CACHE_ANTIC_DO
 );	
 
-gen_covox_off : if covox=0 generate
-	COVOX_CHANNEL0 <= (others=>'0');
-	COVOX_CHANNEL1 <= (others=>'0');
-	COVOX_CHANNEL2 <= (others=>'0');
-	COVOX_CHANNEL3 <= (others=>'0');
-end generate;
-
-gen_covox_on : if covox=1 generate
-covox1 : entity work.covox
-	PORT map
-	( 
-		clk => clk,
-		addr => pbi_addr_int(1 downto 0),
-		data_in => WRITE_DATA(7 DOWNTO 0),
-		wr_en => covox_write_enable,
-		covox_channel0 => covox_channel0,
-		covox_channel1 => covox_channel1,
-		covox_channel2 => covox_channel2,
-		covox_channel3 => covox_channel3
-	);
-end generate;
+vbxe_mirror : entity work.reg_file
+generic map(BYTES=>32,WIDTH=>5)
+port map(
+	CLK => CLK,
+	ADDR => PBI_ADDR_INT(4 downto 0),
+	DATA_IN => WRITE_DATA(7 downto 0),
+	WR_EN => VBXE_WRITE_ENABLE,
+	DATA_OUT => CACHE_VBXE_DO
+);
 
 -- freezer debug trigger
 gen_trig_on : if freezer_debug=1 generate

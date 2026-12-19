@@ -43,12 +43,44 @@ PORT
 	DMA_8BIT_WRITE_ENABLE : in std_logic; -- for hardware regs	
 	DMA_WRITE_DATA : in std_logic_vector(31 downto 0);
 	
+	-- PokeyMax sample memory
+	SAMPLE_RAM_ADDRESS : in std_logic_vector(15 downto 0) := (others => '0');
+    SAMPLE_RAM_WRITE_ENABLE : in std_logic := '0';
+    SAMPLE_RAM_REQUEST : in std_logic := '0';
+    SAMPLE_RAM_READY : out std_logic;
+    SAMPLE_RAM_WRITE_DATA : in std_logic_vector(7 downto 0) := (others => '0');
+
+    -- PokeyMax static SID data
+	SID_ROM_ADDRESS : in std_logic_vector(16 downto 0) := (others => '0');
+    SID_ROM_REQUEST : in std_logic := '0';
+    SID_ROM_READY : out std_logic;
+
+		-- VBXE
+	VBXE_SWITCH : in std_logic := '0'; -- is VBXE enabled (by the user)?
+	VBXE_REG_BASE : in std_logic := '0'; -- 0 -> $D640, 1 -> $D740
+	VBXE_DATA : in std_logic_vector(7 downto 0) := (others => '1');
+	CACHE_VBXE_DATA : in std_logic_vector(7 downto 0) := (others => '1');
+	VBXE_WRITE_ENABLE : out std_logic;
+	VBXE_SOFT_RESET : out std_logic; -- comes from any $8x write to GTIA
+
+	-- VBXE MEMAC
+	memac_address : out std_logic_vector(15 downto 0);
+	memac_write_enable : out std_logic;
+	memac_cpu_access : out std_logic;
+	memac_antic_access : out std_logic;
+	memac_check : in std_logic := '0';
+	memac_data_write : out std_logic_vector(7 downto 0);
+	memac_data_read : in std_logic_vector(7 downto 0) := (others => '0');
+	memac_request : out std_logic;
+	memac_request_complete : in std_logic := '0';
+
 	-- sources of data
 	ROM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);	-- flash rom
 	GTIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	CACHE_GTIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	POKEY_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	CACHE_POKEY_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+	DRIVE_POKEY_DATA : IN STD_LOGIC := '1';
 	ANTIC_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	CACHE_ANTIC_DATA : IN STD_LOGIC_VECTOR(7 downto 0);	
 	PIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -94,6 +126,7 @@ PORT
 		-- these all take 1 cycle, so fine to leave device selected in general
 	GTIA_WR_ENABLE : OUT STD_LOGIC;
 	POKEY_WR_ENABLE : OUT STD_LOGIC;
+	POKEY_REQ : OUT STD_LOGIC;
 	ANTIC_WR_ENABLE : OUT STD_LOGIC;
 	PIA_WR_ENABLE : OUT STD_LOGIC;
 	PIA_RD_ENABLE : OUT STD_LOGIC; -- ... except PIA takes action on reads!
@@ -101,7 +134,7 @@ PORT
 	ROM_WR_ENABLE : OUT STD_LOGIC;	
 	PBI_WR_ENABLE : OUT STD_LOGIC;
 	D6_WR_ENABLE : OUT STD_LOGIC;
- 	
+
 	-- ROM and RAM have extended address busses to allow for bank switching etc.
 	ROM_ADDR : OUT STD_LOGIC_VECTOR(21 downto 0);
 	RAM_ADDR : OUT STD_LOGIC_VECTOR(18 downto 0);
@@ -110,7 +143,7 @@ PORT
 	RAM_REQUEST : out std_logic;
 	ROM_REQUEST : out std_logic;
 	PBI_REQUEST : out std_logic;
-	
+
 	CART_TRIG3_OUT: out std_logic;
 	
 	-- width of access
@@ -136,7 +169,7 @@ PORT
 	freezer_state_out: out std_logic_vector(2 downto 0);
 
 	-- debugging!
-	state_reg_out: out std_logic_vector(1 downto 0)
+	state_reg_out: out std_logic_vector(2 downto 0)
 );
 
 END address_decoder;
@@ -178,28 +211,33 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal extended_self_test : std_logic;
 	signal extended_bank : std_logic_vector(8 downto 0); -- ONLY "000" - "103" valid...
 
+	signal basic_next : std_logic;
+	signal basic_reg : std_logic;
+	signal basic_latched_when_banking : std_logic;
+
 	signal ram_c000 : std_logic;
 	signal has_ram : std_logic;
+	signal axlon_bank_reg : std_logic_vector(7 downto 0);
+	signal axlon_bank_next : std_logic_vector(7 downto 0);
 	
 	-- even though we have 3 targets (flash, ram, rom) and 3 masters, only allow access to one a a time - simpler.
-	signal state_next : std_logic_vector(1 downto 0);
-	signal state_reg : std_logic_vector(1 downto 0);
-	constant state_idle : std_logic_vector(1 downto 0) := "00";
-	constant state_waiting_cpu : std_logic_vector(1 downto 0) := "01";
-	constant state_waiting_DMA : std_logic_vector(1 downto 0) := "10";
-	constant state_waiting_antic : std_logic_vector(1 downto 0) := "11";
-		
+	signal state_next : std_logic_vector(2 downto 0);
+	signal state_reg : std_logic_vector(2 downto 0);
+	constant state_idle : std_logic_vector(2 downto 0) := "000";
+	constant state_waiting_cpu : std_logic_vector(2 downto 0) := "001";
+	constant state_waiting_DMA : std_logic_vector(2 downto 0) := "010";
+	constant state_waiting_antic : std_logic_vector(2 downto 0) := "011";
+    -- constant state_waiting_flash : std_logic_vector(2 downto 0) := "100"; -- For flash cart support
+    constant state_waiting_sample : std_logic_vector(2 downto 0) := "101";
+    constant state_waiting_sid: std_logic_vector(2 downto 0) := "110";
+ 		
 	signal ram_chip_select : std_logic;
 	signal sdram_chip_select : std_logic;
+	signal memac_chip_select : std_logic;
 	
 --	signal sdram_request_next : std_logic;
 --	signal sdram_request_reg : std_logic;
 --	signal SDRAM_REQUEST_COMPLETE	: std_logic;
-	
-	signal fetch_priority : std_logic_vector(2 downto 0);
-	
-	signal fetch_wait_next : std_logic_vector(8 downto 0);
-	signal fetch_wait_reg : std_logic_vector(8 downto 0);	
 	
 	signal antic_fetch_real_next : std_logic;
 	signal antic_fetch_real_reg : std_logic;
@@ -211,7 +249,9 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal SDRAM_OS_ROM_ADDR : std_logic_vector(22 downto 0);
 	signal SDRAM_FREEZER_RAM_ADDR   : std_logic_vector(22 downto 0);
 	signal SDRAM_FREEZER_ROM_ADDR   : std_logic_vector(22 downto 0);
-	
+    signal SDRAM_SAMPLE_ADDR : std_logic_vector(22 downto 0);
+    signal SDRAM_SID_ADDR : std_logic_vector(22 downto 0);
+
 	signal sdram_only_bank : std_logic;
 
 	signal emu_cart_enable: std_logic;
@@ -231,6 +271,8 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal emu_cart_cctl_dout_enable: boolean;
 
 	signal atari_clk_enable: std_logic;
+	signal atari_dma_access : std_logic;
+	signal atari_with_dma_clk_enable : std_logic;
 	signal freezer_disable_atari: boolean;
 	signal freezer_access_type: std_logic_vector(1 downto 0);
 	signal freezer_access_address: std_logic_vector(16 downto 0);
@@ -259,14 +301,17 @@ BEGIN
 			write_enable_freezer_reg <= '0';
 			data_write_reg <= (others=> '0');
 			--sdram_request_reg <= '0';
-			fetch_wait_reg <= (others=>'0');
 
 			cpu_fetch_real_reg <= '0';
 			antic_fetch_real_reg <= '0';	
 			pbi_cycle_reg <= '0';
 
 			last_bus_reg <= (others=>'0');
-	elsif (clk'event and clk='1') then
+
+			axlon_bank_reg <= (others=>'0');
+			basic_reg <= '0';
+
+		elsif (clk'event and clk='1') then
 			addr_reg <= addr_next;
 			state_reg <= state_next;
 			width_8bit_reg <= width_8bit_next;
@@ -276,17 +321,21 @@ BEGIN
 			write_enable_freezer_reg <= write_enable_freezer_next;
 			data_write_reg <= data_WRITE_next;
 			--sdram_request_reg <= sdram_request_next;
-			fetch_wait_reg <= fetch_wait_next;
 			
 			cpu_fetch_real_reg <= cpu_fetch_real_next;
 			antic_fetch_real_reg <= antic_fetch_real_next;
 			pbi_cycle_reg <= pbi_cycle_next;
 
 			last_bus_reg <= last_bus_next;
+
+			axlon_bank_reg <= axlon_bank_next;
+			basic_reg <= basic_next;
 		end if;
 	end process;
 
+	atari_dma_access <= not(or_reduce(addr_next(23 downto 18))); -- bit 16,17 left out on purpose, so the Atari 64k is available as 64k-128k for zpu. The zpu has rom at 0-64k...
 	atari_clk_enable <= notify_cpu or notify_antic; -- i.e. we enable cart and freezer on the final cycle of a 6502 or antic access
+	atari_with_dma_clk_enable <= notify_cpu or notify_antic or (notify_dma and atari_dma_access);
 
 	-- float bus when no ram
 	process(last_bus_reg,atari_clk_enable,data_write_next,memory_data_int,write_enable_next)
@@ -297,6 +346,23 @@ BEGIN
 				last_bus_next <= data_write_next(7 downto 0);
 			else
 				last_bus_next <= memory_data_int(7 downto 0);
+			end if;
+		end if;
+	end process;
+
+	-- Capture Axlon bank register write
+	process(axlon_bank_reg,atari_with_dma_clk_enable,data_write_next,addr_next,write_enable_next,atari800mode,portb)
+	begin
+		axlon_bank_next <= axlon_bank_reg;
+		if (atari_with_dma_clk_enable = '1') and (write_enable_next = '1') then
+			if atari800mode = '1' then
+				if (addr_next(15) = addr_next(14)) and (addr_next(13 downto 6) = "00111111") then
+					axlon_bank_next <= data_write_next(7 downto 0);
+				end if;
+			else
+				if (addr_next(15 downto 0) = x"CFFF") and (portb(0) = '1') then
+					axlon_bank_next <= data_write_next(7 downto 0);
+				end if;
 			end if;
 		end if;
 	end process;
@@ -378,16 +444,19 @@ BEGIN
 	
 	-- state machine impl
 	pbi_takeover_adj <= (pbi_takeover) when (freezer_enable='0' or not(freezer_disable_atari)) else '0';
-	fetch_priority <= ANTIC_FETCH&DMA_FETCH&CPU_FETCH;
-	process(fetch_wait_reg, state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, fetch_priority, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, CPU_WRITE_DATA, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, pbi_takeover, pbi_takeover_adj, pbi_release, pbi_cycle_reg)
+	process(state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, CPU_WRITE_DATA, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, pbi_takeover, pbi_takeover_adj, pbi_release, pbi_cycle_reg,
+        ANTIC_FETCH,DMA_FETCH,CPU_FETCH,atari_dma_access,
+		sample_ram_request,sample_ram_address,sample_ram_write_data,sample_ram_write_enable,SDRAM_SAMPLE_ADDR,
+        sid_rom_request,sid_rom_address,SDRAM_SID_ADDR)
 	begin
 		start_request <= '0';
 		pbi_request <= '0';
 		notify_antic <= '0';
 		notify_cpu <= '0';
 		notify_DMA <= '0';
+		SAMPLE_RAM_READY <= '0';
+		SID_ROM_READY <= '0';
 		state_next <= state_reg;
-		fetch_wait_next <= std_logic_vector(unsigned(fetch_wait_reg) + to_unsigned(1,9));
 		pbi_cycle_next <= pbi_cycle_reg;
 
 		addr_next <= addr_reg;
@@ -404,7 +473,6 @@ BEGIN
 		
 		case state_reg is
 			when state_idle =>
-				fetch_wait_next <= (others=>'0');
 				write_enable_next <= '0';
 				write_enable_freezer_next <= '0';
 				width_8bit_next <= '0';
@@ -413,8 +481,7 @@ BEGIN
 				data_WRITE_next <= (others => '0');
 				addr_next <= DMA_ADDR(23 downto 16)&cpu_ADDR(15 downto 0);				
 				
-				case fetch_priority is
-				when "100"|"101"|"110"|"111" => -- antic wins
+				if ANTIC_FETCH = '1' then -- antic wins
 					start_request <= not(pbi_takeover_adj);
 					pbi_request <= pbi_takeover_adj;
 					pbi_cycle_next <= pbi_takeover_adj;
@@ -427,7 +494,51 @@ BEGIN
 					end if;
 					antic_fetch_real_next <= '1';
 					cpu_fetch_real_next <= '0';
-				when "010"|"011" => -- DMA wins (DMA usually accesses own ROM memory - this is NOT a DMA_fetch)
+				elsif CPU_FETCH = '1' then  -- 6502 wins
+					start_request <= not(pbi_takeover_adj);
+					pbi_request <= pbi_takeover_adj;
+					pbi_cycle_next <= pbi_takeover_adj;
+					addr_next <= "00000000"&cpu_ADDR;
+					data_WRITE_next(7 downto 0) <= cpu_WRITE_DATA;
+					width_8bit_next <= '1';
+					write_enable_next <= not(cpu_WRITE_N) and not(pbi_takeover_adj);
+					write_enable_freezer_next <= not(cpu_WRITE_N);
+					pbi_wr_enable <= not(cpu_WRITE_N) and pbi_takeover_adj;
+					if (pbi_takeover_adj='0' and request_complete = '1') then
+						notify_cpu <= '1';
+					else
+						state_next <= state_waiting_cpu;
+					end if;
+					cpu_fetch_real_next <= '1';
+					antic_fetch_real_next <= '0';
+				elsif sample_ram_request = '1' then
+					start_request <= '1';
+					addr_next <= '1' & SDRAM_SAMPLE_ADDR;
+					data_WRITE_next(7 downto 0) <= SAMPLE_RAM_WRITE_DATA;
+					width_8bit_next <= '1';
+					write_enable_next <= SAMPLE_RAM_WRITE_ENABLE;
+
+					if (request_complete = '1') then
+						SAMPLE_RAM_READY <= '1';
+					else
+						state_next <= state_waiting_sample;
+					end if;
+					antic_fetch_real_next <= '0';
+					cpu_fetch_real_next <= '0';
+				elsif sid_rom_request = '1' then
+					start_request <= '1';
+					addr_next <= '1' & SDRAM_SID_ADDR;
+					width_32bit_next <= '1';
+					write_enable_next <= '0';
+
+					if (request_complete = '1') then
+						SID_ROM_READY <= '1';
+					else
+						state_next <= state_waiting_sid;
+					end if;
+					antic_fetch_real_next <= '0';
+					cpu_fetch_real_next <= '0';
+				elsif DMA_FETCH = '1' then -- DMA wins (DMA usually accesses own ROM memory - this is NOT a DMA_fetch)
 					-- TODO, lower priority than 6502, except on first request in block...
 					start_request <= '1';
 					addr_next <= DMA_ADDR;
@@ -447,28 +558,12 @@ BEGIN
 					else
 						state_next <= state_waiting_DMA;
 					end if;					
-				when "001" => -- 6502 wins
-					start_request <= not(pbi_takeover_adj);
-					pbi_request <= pbi_takeover_adj;
-					pbi_cycle_next <= pbi_takeover_adj;
-					addr_next <= "00000000"&cpu_ADDR;
-					data_WRITE_next(7 downto 0) <= cpu_WRITE_DATA;
-					width_8bit_next <= '1';
-					write_enable_next <= not(cpu_WRITE_N) and not(pbi_takeover_adj);
-					write_enable_freezer_next <= not(cpu_WRITE_N);
-					pbi_wr_enable <= not(cpu_WRITE_N) and pbi_takeover_adj;
-					if (pbi_takeover_adj='0' and request_complete = '1') then
-						notify_cpu <= '1';
-					else
-						state_next <= state_waiting_cpu;
-					end if;
-					cpu_fetch_real_next <= '1';
+					-- This is an important change, we need to be explict that when DMA/MCU is accessing Atari
+					-- directly, then this is the same as if CPU is accessing it, and certainly not Antic
+					-- (specifically important for DMA based XEX loader)
 					antic_fetch_real_next <= '0';
-				when "000" =>
-					-- no requests
-				when others =>
-					-- nop
-				end case;
+					cpu_fetch_real_next <= atari_dma_access;
+				end if;
 			when state_waiting_antic =>
 				notify_antic <= request_complete;
 				if (pbi_release = '1' or request_complete = '1') then
@@ -485,6 +580,16 @@ BEGIN
 				if (pbi_release = '1' or request_complete = '1') then
 					state_next <= state_idle;
 					pbi_cycle_next <= '0';
+				end if;
+			when state_waiting_sample =>
+				SAMPLE_RAM_READY <= request_complete;
+				if (request_complete = '1') then
+					state_next <= state_idle;
+				end if;
+			when state_waiting_sid =>
+				SID_ROM_READY <= request_complete;
+				if (request_complete = '1') then
+					state_next <= state_idle;
 				end if;
 			when others =>
 				-- NOP
@@ -509,6 +614,15 @@ BEGIN
 	
 	WRITE_DATA <= DATA_WRITE_next;
 
+	-- VBXE memac
+
+	memac_address <= addr_next(15 downto 0);
+	memac_write_enable <= write_enable_next;
+	memac_cpu_access <= cpu_fetch_real_next;
+	memac_antic_access <= antic_fetch_real_next;
+	memac_data_write <= data_write_next(7 downto 0);
+	memac_request <= memac_chip_select;
+
 	-- a little sdram glue - move to sdram wrapper? TODO
 	--SDRAM_REQUEST_COMPLETE <= (SDRAM_REPLY xnor sdram_request_reg) and not(start_request);
 	--sdram_request_next <= sdram_request_reg xor sdram_chip_select;	
@@ -531,10 +645,11 @@ BEGIN
 		end if;
 	end process;
 	
-	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode)
+	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode,axlon_bank_reg)
 	begin	
 		extended_bank <= "0000000"&addr_next(15 downto 14);
 		extended_self_test <= '1';
+		basic_latched_when_banking <= '1';
 		ram_c000 <= '0';
 		has_ram <= '1';
 
@@ -551,8 +666,17 @@ BEGIN
 				when "011" => -- 48k
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
 				when "100" => -- 52k
-					-- yes we have 64k here, but its hidden!
-				--TODO -- 800 memory expansions - axlon??
+					-- TODO atari800mode_16k should be true when a 16K OS rom extension for pure 800 is emulated
+					-- (useful for the new combined XL/800 OS)
+					-- has_ram <= not(atari800mode_16k) or not(addr_next(15)) or not(addr_next(14));
+					has_ram <= not(addr_next(15)) or not(addr_next(14));
+				when "101" => -- 4MB Axlon
+					-- 48K Basic RAM
+					has_ram <= not(addr_next(15)) or not(addr_next(14));
+					-- Plus full Axlon extension
+					if (extended_access_addr='1') then
+						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
+					end if;
 				when others =>
 			end case;
 		else
@@ -578,21 +702,22 @@ BEGIN
 						extended_bank(5 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 1);
 						extended_self_test <= '0';
 					end if;
+					basic_latched_when_banking <= '0';
 				when "101" => -- 576k rambo
 					if (extended_access_either='1') then
 						extended_bank(5 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 1);
 					end if;
+					basic_latched_when_banking <= '0';
 				when "110" => -- 1088k rambo
 					if (extended_access_either='1') then
 						extended_bank(5 downto 0) <= portb(7 downto 5)&portb(3 downto 1);
 						extended_bank(6) <= not(or_reduce(portb(7 downto 5)&portb(3)));
 						extended_self_test <= '0';
 					end if;
-				when "111" => -- 4MB!	
+					basic_latched_when_banking <= '0';
+				when "111" => -- 4MB Axlon
 					if (extended_access_addr='1') then
-						extended_bank(7 downto 0) <= portb(7 downto 0);				
-						extended_bank(8) <= not(or_reduce(portb(7 downto 2)));
-						extended_self_test <= and_reduce(portb(6 downto 4));	 -- which means self-test is in the middle of half the banks - euuugh, oh well!						
+						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
 					end if;
 				when others =>
 					-- TODO - portc!
@@ -622,6 +747,10 @@ gen_normal_memory : if low_memory=0 generate
 	SDRAM_BASIC_ROM_ADDR <= "111"&"000000"   &"00000000000000";
 	SDRAM_OS_ROM_ADDR    <= "111"&"000001" &"00000000000000";
 	-- SYSTEM        -              "111 1000 0000 0000 0000 0000" (BOT) - LAST 512K
+	-- first 64K taken by the sample engine, then 64K empty
+	-- then 128K of SID frequency and wave data
+	SDRAM_SAMPLE_ADDR <= "1111000"&SAMPLE_RAM_ADDRESS;
+	SDRAM_SID_ADDR <= "111101"&SID_ROM_ADDRESS;
 
 end generate;
 
@@ -663,6 +792,8 @@ end generate;
 		atari800mode,
 		ram_c000,
 		has_ram,
+		axlon_bank_reg,
+		atari_dma_access,
 
 		-- cart stuff
 		emu_cart_rd4,emu_cart_rd5,
@@ -675,10 +806,14 @@ end generate;
 		pbi_mpd_n,
 		
 		-- input data from n sources
-		GTIA_DATA,POKEY_DATA,PIA_DATA,ANTIC_DATA,PBI_DATA,ROM_DATA,RAM_DATA,SDRAM_DATA,
+		GTIA_DATA,POKEY_DATA,DRIVE_POKEY_DATA,PIA_DATA,ANTIC_DATA,PBI_DATA,ROM_DATA,RAM_DATA,SDRAM_DATA,
 		CACHE_GTIA_DATA,CACHE_POKEY_DATA,CACHE_ANTIC_DATA,
 		LAST_BUS_REG,
 		
+		-- input from VBXE (memac)
+		VBXE_SWITCH,VBXE_REG_BASE,VBXE_DATA,CACHE_VBXE_DATA,
+		memac_check,memac_data_read,memac_request_complete,
+
 		-- input data from n sources complete?
 		-- hardware regs take 1 cycle, so always complete		
 		ram_request_complete,sdram_request_complete,rom_request_complete,pbi_request_complete,
@@ -692,6 +827,7 @@ end generate;
 		
 		-- SDRAM base addresses
 		extended_self_test,extended_bank,sdram_only_bank,
+		basic_reg,basic_latched_when_banking,
 		SDRAM_BASIC_ROM_ADDR,
 		SDRAM_CART_ADDR,
 		SDRAM_OS_ROM_ADDR,
@@ -713,11 +849,15 @@ end generate;
 		
 		GTIA_WR_ENABLE <= '0';
 		POKEY_WR_ENABLE <= '0';
+		POKEY_REQ <= '0';
 		ANTIC_WR_ENABLE <= '0';
 		PIA_WR_ENABLE <= '0';
 		PIA_RD_ENABLE <= '0';
 		D6_WR_ENABLE <= '0';
 		ROM_WR_ENABLE <= '0';
+
+		VBXE_WRITE_ENABLE <= '0';
+		VBXE_SOFT_RESET <= '0';
 
 		RAM_WR_ENABLE <= write_enable_next;
 		SDRAM_WRITE_EN <= write_enable_next;		
@@ -739,29 +879,41 @@ end generate;
 		
 		ram_chip_select <= '0';
 		sdram_chip_select <= '0';
-		
-	--	if (addr_next(23 downto 17) = "0000000" ) then -- bit 16 left out on purpose, so the Atari 64k is available as 64k-128k for zpu. The zpu has rom at 0-64k...
-		if (or_reduce(addr_next(23 downto 18)) = '0' ) then -- bit 16,17 left out on purpose, so the Atari 64k is available as 64k-128k for zpu. The zpu has rom at 0-64k...
+		memac_chip_select <= '0';
+
+		basic_next <= basic_reg;
+
+		if portb(4) = '1' or basic_latched_when_banking = '1' then
+			basic_next <= not(portb(1)); -- Only update basic flag when not accessing extended ram (depending on mode)
+		end if;
+
+		if atari_dma_access = '1' then
 
 		SDRAM_ADDR(13 downto 0) <= addr_next(13 downto 0);
 		SDRAM_ADDR(22 downto 14) <= extended_bank;
 		RAM_ADDR(13 downto 0) <= addr_next(13 downto 0);
 		RAM_ADDR(18 downto 14) <= extended_bank(4 downto 0);
-					
-		if (has_ram='1') then
-			if (sdram_only_bank='1') then
-				MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
-				sdram_chip_select <= start_request;
-				request_complete <= sdram_request_COMPLETE;
-			else
-				MEMORY_DATA_INT(7 downto 0) <= RAM_DATA(7 downto 0);
-
-				ram_chip_select <= start_request;
-				request_complete <= ram_request_COMPLETE;
-			end if;
+		
+		if memac_check = '1' then
+			MEMORY_DATA_INT(7 DOWNTO 0) <= memac_data_read;
+			memac_chip_select <= start_request;
+			request_complete <= memac_request_complete;
 		else
-			MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
-			request_complete <= '1';
+			if (has_ram='1') then
+				if (sdram_only_bank='1') then
+					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+					sdram_chip_select <= start_request;
+					request_complete <= sdram_request_COMPLETE;
+				else
+					MEMORY_DATA_INT(7 downto 0) <= RAM_DATA(7 downto 0);
+
+					ram_chip_select <= start_request;
+					request_complete <= ram_request_COMPLETE;
+				end if;
+			else
+				MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+				request_complete <= '1';
+			end if;
 		end if;
 		
 		if system=0 then
@@ -798,21 +950,29 @@ end generate;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';
+					memac_chip_select <= '0';
+					VBXE_SOFT_RESET <= write_enable_next and addr_next(7);
 
 				when X"D1" =>
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';	
+					memac_chip_select <= '0';
 					request_complete <= '1';
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
 			
 				-- POKEY
 				when X"D2" =>				
+					POKEY_REQ <= '1';
 					POKEY_WR_ENABLE <= write_enable_next;
-					MEMORY_DATA_INT(7 downto 0) <= POKEY_DATA;
-					MEMORY_DATA_INT(15 downto 8) <= CACHE_POKEY_DATA;
+					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					if DRIVE_POKEY_DATA = '1' then
+						MEMORY_DATA_INT(7 downto 0) <= POKEY_DATA;
+						MEMORY_DATA_INT(15 downto 8) <= CACHE_POKEY_DATA;
+					end if;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';					
+					memac_chip_select <= '0';
 	
 				-- PIA
 				when X"D3" =>
@@ -822,6 +982,7 @@ end generate;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';					
+					memac_chip_select <= '0';
 					
 				-- ANTIC
 				when X"D4" =>
@@ -831,11 +992,13 @@ end generate;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';					
+					memac_chip_select <= '0';
 
 				-- CART_CONFIG -- TODO - wait for n cycles (for now non-turbo mode should work?)
 				when X"D5" =>
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';	
+					memac_chip_select <= '0';
 					request_complete <= '1';
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
 	
@@ -855,11 +1018,18 @@ end generate;
 						end if;
 					end if;
 					
-				when X"D6" =>
-					D6_WR_ENABLE <= write_enable_next;
+				when X"D6"|X"D7" =>
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					if addr_next(8 downto 2) = "0000000" then
+						D6_WR_ENABLE <= write_enable_next;
+					elsif (VBXE_SWITCH = '1') and (addr_next(8) = VBXE_REG_BASE) and (addr_next(7 downto 6) = "01") then
+						VBXE_WRITE_ENABLE <= write_enable_next;
+						MEMORY_DATA_INT(7 downto 0) <= VBXE_DATA;
+						MEMORY_DATA_INT(15 downto 8) <= CACHE_VBXE_DATA;
+					end if;
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';	
+					memac_chip_select <= '0';
 					request_complete <= '1';
 										
 				-- SELF TEST ROM 0x5000->0x57ff and XE RAM
@@ -869,6 +1039,7 @@ end generate;
 					if (portb(7) = '0' and portb(0) = '1' and extended_self_test = '1') then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';	
+						memac_chip_select <= '0';
 						
 						if (rom_in_ram = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
@@ -899,6 +1070,9 @@ end generate;
 					|X"90"|X"91"|X"92"|X"93"|X"94"|X"95"|X"96"|X"97"|X"98"|X"99"|X"9A"|X"9B"|X"9C"|X"9D"|X"9E"|X"9F" =>
 		
 					if (emu_cart_enable = '1' and emu_cart_rd4 = '1') then
+						sdram_chip_select <= '0';
+						ram_chip_select <= '0';
+						memac_chip_select <= '0';
 						emu_cart_s4_n <= '0';
 						-- remap to SDRAM
 						if (emu_cart_address_enable) then
@@ -906,12 +1080,9 @@ end generate;
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
 							request_complete <= sdram_request_COMPLETE;
 							sdram_chip_select <= start_request;
-							ram_chip_select <= '0';
 						else
 							MEMORY_DATA_INT(7 downto 0) <= x"ff";
 							request_complete <= '1';
-							sdram_chip_select <= '0';
-							ram_chip_select <= '0';
 						end if;
 					end if;	
 			
@@ -921,6 +1092,9 @@ end generate;
 					|X"B0"|X"B1"|X"B2"|X"B3"|X"B4"|X"B5"|X"B6"|X"B7"|X"B8"|X"B9"|X"BA"|X"BB"|X"BC"|X"BD"|X"BE"|X"BF" =>
 					
 					if (emu_cart_enable = '1' and emu_cart_rd5 = '1') then
+						sdram_chip_select <= '0';
+						ram_chip_select <= '0';
+						memac_chip_select <= '0';
 						emu_cart_s5_n <= '0';
 						-- remap to SDRAM
 						if (emu_cart_address_enable) then
@@ -928,17 +1102,15 @@ end generate;
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
 							request_complete <= sdram_request_COMPLETE;							
 							sdram_chip_select <= start_request;
-							ram_chip_select <= '0';
 						else
 							MEMORY_DATA_INT(7 downto 0) <= x"ff";
 							request_complete <= '1';
-							sdram_chip_select <= '0';
-							ram_chip_select <= '0';
 						end if;
 					else
-						if (atari800mode = '0' and portb(1) = '0') then
+						if (atari800mode = '0' and basic_reg = '1') then
 							sdram_chip_select <= '0';
 							ram_chip_select <= '0';							
+							memac_chip_select <= '0';
 							--request_complete <= ROM_REQUEST_COMPLETE;
 							--MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;
 							--rom_request <= start_request;					
@@ -972,6 +1144,7 @@ end generate;
 					if (atari800mode='1' or (portb(0) = '1' and pbi_mpd_n='1')) then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';																		
+						memac_chip_select <= '0';
 						--request_complete <= ROM_REQUEST_COMPLETE;
 						--MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;
 						--rom_request <= start_request;					
@@ -1004,6 +1177,7 @@ end generate;
 					if (ram_c000='0') then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';																		
+						memac_chip_select <= '0';
 						--request_complete <= ROM_REQUEST_COMPLETE;
 						--MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;
 						--rom_request <= start_request;					
@@ -1037,6 +1211,7 @@ end generate;
 					if (atari800mode='1' or portb(0) = '1') then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';																		
+						memac_chip_select <= '0';
 						--request_complete <= ROM_REQUEST_COMPLETE;
 						--MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;
 						--rom_request <= start_request;					
@@ -1075,6 +1250,7 @@ end generate;
 			if (freezer_enable = '1' and freezer_disable_atari) then
 				sdram_chip_select <= '0';
 				ram_chip_select <= '0';
+				memac_chip_select <= '0';
 				case freezer_access_type is
 				when "01" => -- direct data access
 					MEMORY_DATA_INT(7 downto 0) <= freezer_dout;
