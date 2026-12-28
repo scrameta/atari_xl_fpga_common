@@ -20,7 +20,11 @@ ENTITY atari800core IS
 	(
 		cycle_length : integer := 16; -- or 32...
 		video_bits : integer := 8;
-		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on
+		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on. Not used with enable_vbxe=1
+		enable_vbxe : integer := 0; -- 1:VBXE by Wojciech Mostowski, needs the files in a8core/vbxe and 512KB of fast RAM. VIDEO_R/G/B are then always RGB
+		vbxe_palette_path : string := "a8core/vbxe/"; -- where Quartus finds pal_r.mif, pal_g.mif and pal_b.mif
+		gtia_prior_early : integer := 0; -- timing of mid line writes to PRIOR, see gtia
+		gtia_prior_hold : integer := 0;
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
 		sid : integer := 0; -- 0(none),1(two sid8580)
@@ -41,6 +45,7 @@ ENTITY atari800core IS
 	(
 		CLK :  IN  STD_LOGIC; -- cycle_length*1.79MHz
 		RESET_N : IN STD_LOGIC;
+		POWER_RESET : IN STD_LOGIC := '0';
 
 		-- VIDEO OUT - PAL/NTSC, original Atari timings approx (may be higher res)
 		VIDEO_VS :  OUT  STD_LOGIC;
@@ -49,6 +54,7 @@ ENTITY atari800core IS
 		VIDEO_B :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
 		VIDEO_G :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
 		VIDEO_R :  OUT  STD_LOGIC_VECTOR(video_bits-1 DOWNTO 0);
+		GTIA_COLOUR : OUT STD_LOGIC_VECTOR(7 downto 0);
 		VIDEO_BLANK : out std_logic;
 		VIDEO_BURST : out std_logic;
 		VIDEO_START_OF_FIELD : out std_logic;
@@ -200,12 +206,32 @@ ENTITY atari800core IS
 		DMA_WRITE_DATA : in std_logic_vector(31 downto 0);
 		MEMORY_READY_DMA : out std_logic; -- op complete
 
+		-- VBXE
+
+		VBXE_SWITCH : IN STD_LOGIC := '0';
+		VBXE_REG_BASE : IN STD_LOGIC := '0';
+		VBXE_VER_127 : IN STD_LOGIC := '0';
+		VBXE_TURBO : IN STD_LOGIC := '0';
+		-- Interface for uploading palettes
+		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0) := "000";
+		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0) := (others => '0');
+		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0) := (others => '0');
+
+		vbxe_vram_addr : out std_logic_vector(18 downto 0);
+		vbxe_vram_data : out std_logic_vector(7 downto 0);
+		vbxe_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+		vbxe_vram_request : out std_logic;
+		vbxe_vram_wr_en : out std_logic;
+		vbxe_vram_request_complete : in std_logic := '0';
+
 		-- Special config params
    		RAM_SELECT : in std_logic_vector(2 downto 0); 
-			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, 4MB
-			-- 400/800 mode: 16K,32K,48K,52K,...? 
+			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, Axlon 4MB
+			-- 400/800 mode: 16K,32K,48K,52K,Axlon 4MB 
 		CART_EMULATION_SELECT : in std_logic_vector(5 downto 0);
 		PAL :  in STD_LOGIC;
+		GTIA_CLIP_SIDES : IN STD_LOGIC := '0';
+		GTIA_XCOLOR : IN STD_LOGIC := '0';
 		ROM_IN_RAM : in std_logic;
 		THROTTLE_COUNT_6502 : in STD_LOGIC_VECTOR(5 DOWNTO 0);
 		HALT : in std_logic;
@@ -254,6 +280,7 @@ signal hcount_temp : std_logic_vector(7 downto 0);
 signal vcount_temp : std_logic_vector(8 downto 0);
 signal ANTIC_REFRESH_CYCLE : STD_LOGIC;
 signal ANTIC_VBLANK : std_logic;
+SIGNAL	ANTIC_VBXE_COLOUR_CLOCK_OUT :  STD_LOGIC;
 
 -- GTIA
 SIGNAL	GTIA_SOUND :  STD_LOGIC;
@@ -265,12 +292,60 @@ SIGNAL	GTIA_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CACHE_GTIA_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	GTIA_WRITE_ENABLE :  STD_LOGIC;
 
-signal COLOUR : std_logic_vector(7 downto 0);
+signal VBXE_COLOUR : std_logic_vector(7 downto 0);
 
 -- GTIA PALETTE
 signal VIDEO_R_WIDE : std_logic_vector(7 downto 0);
 signal VIDEO_G_WIDE : std_logic_vector(7 downto 0);
 signal VIDEO_B_WIDE : std_logic_vector(7 downto 0);
+
+-- VBXE basic interface
+SIGNAL VBXE_ON : STD_LOGIC; -- built in and switched on
+SIGNAL GTIA_VBXE_COLOUR_CLOCK : STD_LOGIC;
+SIGNAL VBXE_SOFT_RESET : STD_LOGIC;
+SIGNAL VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
+SIGNAL CACHE_VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
+SIGNAL VBXE_WRITE_ENABLE : STD_LOGIC;
+SIGNAL VBXE_IRQ_N : STD_LOGIC;
+
+-- VBXE memac
+signal memac_address : std_logic_vector(15 downto 0);
+signal memac_write_enable : std_logic;
+signal memac_cpu_access : std_logic;
+signal memac_antic_access : std_logic;
+signal memac_check : std_logic;
+signal memac_data_write : std_logic_vector(7 downto 0);
+signal memac_data_read : std_logic_vector(7 downto 0);
+signal memac_request : std_logic;
+signal memac_request_complete : std_logic;
+
+-- VBXE GTIA glue
+signal GTIA_VSYNC : std_logic;
+signal GTIA_HIGHRES_OUT : std_logic;
+signal GTIA_HIGHRES_IN : std_logic;
+signal GTIA_ACTIVE_HR_OUT : std_logic_vector(1 downto 0);
+signal GTIA_ACTIVE_HR_IN : std_logic_vector(1 downto 0);
+signal GTIA_PRIOR : std_logic_vector(7 downto 0);
+signal GTIA_PRIOR_IN : std_logic_vector(9 downto 0);
+signal GTIA_PRIOR_RAW : std_logic_vector(9 downto 0);
+signal GTIA_HPOS : std_logic_vector(7 downto 0);
+signal GTIA_PF0_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF1_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF2_IN : std_logic_vector(7 downto 0);
+signal GTIA_PF0_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF1_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF2_OUT : std_logic_vector(7 downto 0);
+signal GTIA_PF3_OUT : std_logic_vector(7 downto 0);
+signal VBXE_XCOLOR : std_logic;
+signal CLIP_SIDES_GTIA : std_logic;
+signal XCOLOR_GTIA : std_logic;
+ 
+-- VBXE palette
+signal VBXE_PF_PALETTE : std_logic_vector(1 downto 0);
+signal VBXE_OV_PALETTE : std_logic_vector(1 downto 0);
+signal VBXE_OV_PIXEL : std_logic_vector(7 downto 0);
+signal VBXE_OV_PIXEL_ACTIVE : std_logic;
+signal VBXE_PALETTE : std_logic_vector(1 downto 0);
 
 -- CPU
 SIGNAL	CPU_6502_RESET :  STD_LOGIC;
@@ -339,6 +414,93 @@ signal freezer_activate_combined : std_logic;
 signal freezer_state : std_logic_vector(2 downto 0);
 signal freezer_trigger_nmi_n : std_logic;
 
+-- A component, so that the files in a8core/vbxe are only needed with enable_vbxe=1
+component VBXE is
+generic ( 
+	cycle_length : integer := 16; -- Currently unused, but leave just in case
+	atmap_bram : boolean := true;
+	palette_path : string := "rtl/vbxe/"
+);
+port (
+	clk : in std_logic;
+	enable : in std_logic;
+	ver_127 : in std_logic := '0';
+	turbo : in std_logic := '0';
+	gtia_clip_in : in std_logic := '0';
+	gtia_clip_out : out std_logic;
+	gtia_xcolor_in : in std_logic := '0';
+	gtia_xcolor_out : out std_logic;
+	soft_reset : in std_logic;
+	enable_179 : in std_logic; -- Original Atari speed (based on Antic enable, always active)
+	reset_n : in std_logic;
+	power_reset : in std_logic := '0';
+	pal : in std_logic := '1';
+	interlace_field_on : in std_logic := '0';
+	addr : in std_logic_vector(4 downto 0); -- 32 registers based at $D640/$D740
+	data_in: in std_logic_vector(7 downto 0); -- for register write
+	wr_en : in std_logic; -- reading or writing registers?
+	data_out: out std_logic_vector(7 downto 0); -- for register read
+
+	-- Palette look up interface
+	palette_get_color : in std_logic_vector(7 downto 0);
+	palette_get_index : in std_logic_vector(1 downto 0);
+	r_out : out std_logic_vector(7 downto 0);
+	g_out : out std_logic_vector(7 downto 0);
+	b_out : out std_logic_vector(7 downto 0);
+
+	-- Palette upload
+	VBXE_UPLOAD_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
+	VBXE_UPLOAD_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
+	VBXE_UPLOAD_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
+
+	-- MEMAC
+	memac_address : in std_logic_vector(15 downto 0);
+	memac_write_enable : in std_logic;
+	memac_cpu_access : in std_logic;
+	memac_antic_access : in std_logic;
+	memac_check : out std_logic;
+	memac_data_in : in std_logic_vector(7 downto 0);
+	memac_data_out : out std_logic_vector(7 downto 0);
+	memac_request : in std_logic;
+	memac_request_complete : out std_logic;
+	-- Blitter irq
+	irq_n : out std_logic;
+	
+	gtia_highres : in std_logic;
+	gtia_highres_mod : out std_logic;
+	gtia_active_hr : in std_logic_vector(1 downto 0);
+	gtia_active_hr_mod : out std_logic_vector(1 downto 0);
+	gtia_prior : in std_logic_vector(7 downto 0);
+	gtia_prior_mod : out std_logic_vector(9 downto 0);
+	gtia_prior_raw : in std_logic_vector(9 downto 0);
+	gtia_pf0 : in std_logic_vector(7 downto 0);
+	gtia_pf1 : in std_logic_vector(7 downto 0);
+	gtia_pf2 : in std_logic_vector(7 downto 0);
+	gtia_pf3 : in std_logic_vector(7 downto 0);
+	map_pf0 : out std_logic_vector(7 downto 0);
+	map_pf1 : out std_logic_vector(7 downto 0);
+	map_pf2 : out std_logic_vector(7 downto 0);
+	pf_palette : out std_logic_vector(1 downto 0);
+	ov_palette : out std_logic_vector(1 downto 0);
+	ov_pixel : out std_logic_vector(7 downto 0);
+	ov_pixel_active : out std_logic;
+	xcolor : out std_logic;
+
+	video_clock_antic_highres : in std_logic;
+	video_clock_antic_lowres : in std_logic;
+	video_clock_vbxe : in std_logic;
+	gtia_hpos : in std_logic_vector(7 downto 0);	
+	vsync : in std_logic;
+
+	vram_addr : out std_logic_vector(18 downto 0);
+	vram_data : out std_logic_vector(7 downto 0);
+	vram_data_in : in std_logic_vector(7 downto 0);
+	vram_request : out std_logic;
+	vram_wr_en : out std_logic;
+	vram_request_complete : in std_logic
+);
+end component;
+
 function number_of_pokeys return integer is
 begin
 	if (quad=1) then
@@ -351,6 +513,8 @@ end function;
 constant pokeys : integer := number_of_pokeys;
 
 BEGIN 
+
+VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
 
 PBI_WIDTH_8bit_ACCESS <= WIDTH_8bit_access;
 PBI_WIDTH_16bit_ACCESS <= WIDTH_16bit_access;
@@ -416,6 +580,7 @@ PORT MAP(CLK => CLK,
 		 COLOUR_CLOCK_ORIGINAL_OUT => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_OUT => ANTIC_COLOUR_CLOCK_OUT,
 		 HIGHRES_COLOUR_CLOCK_OUT => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
+		 VBXE_COLOUR_CLOCK_OUT => ANTIC_VBXE_COLOUR_CLOCK_OUT,
 		 dma_fetch_out => ANTIC_FETCH,
 		 hcount_out => hcount_temp,
 		 vcount_out => vcount_temp,
@@ -585,8 +750,22 @@ PORT MAP(CLK => CLK,
 		 freezer_enable => freezer_enable,
 		 freezer_activate => freezer_activate_combined,
 		 freezer_state_out => freezer_state,
-		 state_reg_out => state_reg_out);
-
+		 state_reg_out => state_reg_out,
+		 VBXE_SWITCH => VBXE_ON,
+		 VBXE_REG_BASE => VBXE_REG_BASE,
+		 VBXE_DATA => VBXE_DO,
+		 CACHE_VBXE_DATA => CACHE_VBXE_DO,
+		 VBXE_WRITE_ENABLE => VBXE_WRITE_ENABLE,
+		 VBXE_SOFT_RESET => VBXE_SOFT_RESET,
+		 memac_address => memac_address,
+		 memac_write_enable => memac_write_enable,
+		 memac_cpu_access => memac_cpu_access,
+		 memac_antic_access => memac_antic_access,
+		 memac_check => memac_check,
+		 memac_data_write => memac_data_write,
+		 memac_data_read => memac_data_read,
+		 memac_request => memac_request,
+		 memac_request_complete => memac_request_complete);
 
 	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_INT,CART_TRIG3_OUT)
 	begin
@@ -605,12 +784,15 @@ PORT MAP(CLK => CLK,
 CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
 gtia1 : entity work.gtia
+GENERIC MAP(PRIOR_EARLY => gtia_prior_early, PRIOR_HOLD => gtia_prior_hold)
 PORT MAP(CLK => CLK,
 		 WR_EN => GTIA_WRITE_ENABLE,
 		 ANTIC_FETCH => ANTIC_FETCH, -- for first pmg fetch
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
 		 PAL => PAL,
+		 CLIP_SIDES => CLIP_SIDES_GTIA,
+		 GTIA_XCOLOR => XCOLOR_GTIA,
 		 ENABLE_179 => ANTIC_ENABLE_179,
 		 COLOUR_CLOCK_ORIGINAL => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
@@ -629,22 +811,174 @@ PORT MAP(CLK => CLK,
 		 BURST => VIDEO_BURST,
 		 START_OF_FIELD => VIDEO_START_OF_FIELD,
 		 ODD_LINE => VIDEO_ODD_LINE,
-		 COLOUR_out => COLOUR,
-		 DATA_OUT => GTIA_DO);
+		 VBXE_COLOUR_OUT => VBXE_COLOUR,
+		 GTIA_COLOUR_OUT => GTIA_COLOUR,
+		 DATA_OUT => GTIA_DO,
+		 COLOUR_CLOCK_VBXE => GTIA_VBXE_COLOUR_CLOCK,
+		 VBXE_XCOLOR => VBXE_XCOLOR,
+		 GTIA_HIGHRES_OUT => GTIA_HIGHRES_OUT,
+		 GTIA_HIGHRES_IN => GTIA_HIGHRES_IN,
+		 GTIA_ACTIVE_HR_OUT => GTIA_ACTIVE_HR_OUT,
+		 GTIA_ACTIVE_HR_IN => GTIA_ACTIVE_HR_IN,
+		 GTIA_PRIOR => GTIA_PRIOR,
+		 GTIA_PRIOR_IN => GTIA_PRIOR_IN,
+		 GTIA_PRIOR_RAW => GTIA_PRIOR_RAW,
+		 GTIA_VSYNC => GTIA_VSYNC,
+		 GTIA_HPOS => GTIA_HPOS,
+		 GTIA_PF0_OUT => GTIA_PF0_OUT,
+		 GTIA_PF1_OUT => GTIA_PF1_OUT,
+		 GTIA_PF2_OUT => GTIA_PF2_OUT,
+		 GTIA_PF3_OUT => GTIA_PF3_OUT,
+		 GTIA_PF0_IN => GTIA_PF0_IN,
+		 GTIA_PF1_IN => GTIA_PF1_IN,
+		 GTIA_PF2_IN => GTIA_PF2_IN,
+		 VBXE_PF_PALETTE => VBXE_PF_PALETTE,
+		 VBXE_OV_PALETTE => VBXE_OV_PALETTE,
+		 VBXE_OV_PIXEL => VBXE_OV_PIXEL,
+		 VBXE_OV_PIXEL_ACTIVE => VBXE_OV_PIXEL_ACTIVE,
+		 VBXE_PALETTE_OUT => VBXE_PALETTE);
 
 GTIA_SOUND <= CONSOL_OUT(3);
+GTIA_VBXE_COLOUR_CLOCK <= VBXE_ON and ANTIC_VBXE_COLOUR_CLOCK_OUT;
 
-	-- colour palette
+gen_vbxe_on : if enable_vbxe=1 generate
+	signal VIDEO_R_VBXE : std_logic_vector(7 downto 0);
+	signal VIDEO_G_VBXE : std_logic_vector(7 downto 0);
+	signal VIDEO_B_VBXE : std_logic_vector(7 downto 0);
+	signal VIDEO_R_GTIA : std_logic_vector(7 downto 0);
+	signal VIDEO_G_GTIA : std_logic_vector(7 downto 0);
+	signal VIDEO_B_GTIA : std_logic_vector(7 downto 0);
+	signal VBXE_MEMAC_CHECK : std_logic;
+begin
 
-gen_palette_none : if palette=0 generate
-	VIDEO_B_WIDE <= COLOUR;
+vbxe_board : VBXE
+GENERIC MAP (cycle_length => cycle_length, atmap_bram => true, palette_path => vbxe_palette_path)
+PORT MAP(
+	CLK => CLK,
+	ENABLE => VBXE_ON,
+	VER_127 => VBXE_VER_127,
+	TURBO => VBXE_TURBO,
+	GTIA_CLIP_IN => GTIA_CLIP_SIDES,
+	GTIA_CLIP_OUT => CLIP_SIDES_GTIA,
+	GTIA_XCOLOR_IN => GTIA_XCOLOR,
+	GTIA_XCOLOR_OUT => XCOLOR_GTIA,
+	ENABLE_179 => ANTIC_ENABLE_179,
+	RESET_N => RESET_N,
+	POWER_RESET => POWER_RESET,
+	SOFT_RESET => VBXE_SOFT_RESET,
+	PAL => PAL,
+	ADDR => PBI_ADDR_INT(4 DOWNTO 0),
+	DATA_IN => WRITE_DATA(7 DOWNTO 0),
+	WR_EN => VBXE_WRITE_ENABLE,
+	DATA_OUT => VBXE_DO,
+	PALETTE_GET_COLOR => VBXE_COLOUR,
+	PALETTE_GET_INDEX => VBXE_PALETTE,
+	R_OUT => VIDEO_R_VBXE,
+	G_OUT => VIDEO_G_VBXE,
+	B_OUT => VIDEO_B_VBXE,
+	VBXE_UPLOAD_PALETTE_RGB => VBXE_PALETTE_RGB,
+	VBXE_UPLOAD_PALETTE_INDEX => VBXE_PALETTE_INDEX,
+	VBXE_UPLOAD_PALETTE_COLOR => VBXE_PALETTE_COLOR,
+
+	vram_addr => vbxe_vram_addr,
+	vram_data => vbxe_vram_data,
+	vram_data_in => vbxe_vram_data_in,
+	vram_request => vbxe_vram_request,
+	vram_wr_en => vbxe_vram_wr_en,
+	vram_request_complete => vbxe_vram_request_complete,
+
+	memac_address => memac_address,
+	memac_write_enable => memac_write_enable,
+	memac_cpu_access => memac_cpu_access,
+	memac_antic_access => memac_antic_access,
+	memac_check => VBXE_MEMAC_CHECK,
+	memac_data_in => memac_data_write,
+	memac_data_out => memac_data_read,
+	memac_request => memac_request,
+	memac_request_complete => memac_request_complete,
+	irq_n => VBXE_IRQ_N,
+	video_clock_antic_lowres => ANTIC_COLOUR_CLOCK_OUT,
+	video_clock_antic_highres => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
+	video_clock_vbxe => ANTIC_VBXE_COLOUR_CLOCK_OUT,
+	gtia_highres => GTIA_HIGHRES_OUT,
+	gtia_highres_mod => GTIA_HIGHRES_IN,
+	gtia_active_hr => GTIA_ACTIVE_HR_OUT,
+	gtia_active_hr_mod => GTIA_ACTIVE_HR_IN,
+	gtia_prior => GTIA_PRIOR,
+	gtia_prior_mod => GTIA_PRIOR_IN,
+	gtia_prior_raw => GTIA_PRIOR_RAW,
+	gtia_pf0 => GTIA_PF0_OUT,
+	gtia_pf1 => GTIA_PF1_OUT,
+	gtia_pf2 => GTIA_PF2_OUT,
+	gtia_pf3 => GTIA_PF3_OUT,
+	map_pf0 => GTIA_PF0_IN,
+	map_pf1 => GTIA_PF1_IN,
+	map_pf2 => GTIA_PF2_IN,
+	pf_palette => VBXE_PF_PALETTE,
+	ov_palette => VBXE_OV_PALETTE,
+	ov_pixel => VBXE_OV_PIXEL,
+	ov_pixel_active => VBXE_OV_PIXEL_ACTIVE,
+	xcolor => VBXE_XCOLOR,
+	VSYNC => GTIA_VSYNC,
+	GTIA_HPOS => GTIA_HPOS);
+
+	memac_check <= VBXE_MEMAC_CHECK and VBXE_ON;
+
+	vbxe_mirror : entity work.reg_file
+	generic map(BYTES=>32,WIDTH=>5)
+	port map(
+		CLK => CLK,
+		ADDR => PBI_ADDR_INT(4 downto 0),
+		DATA_IN => WRITE_DATA(7 downto 0),
+		WR_EN => VBXE_WRITE_ENABLE,
+		DATA_OUT => CACHE_VBXE_DO
+	);
+
+	vbxe_gtia_palette : entity work.gtia_palette
+		port map (PAL=>PAL, ATARI_COLOUR=>VBXE_COLOUR, R_next=>VIDEO_R_GTIA, G_next=>VIDEO_G_GTIA, B_next=>VIDEO_B_GTIA);
+
+	VIDEO_R_WIDE <= VIDEO_R_VBXE when VBXE_ON = '1' else VIDEO_R_GTIA;
+	VIDEO_G_WIDE <= VIDEO_G_VBXE when VBXE_ON = '1' else VIDEO_G_GTIA;
+	VIDEO_B_WIDE <= VIDEO_B_VBXE when VBXE_ON = '1' else VIDEO_B_GTIA;
+end generate;
+
+gen_vbxe_off : if enable_vbxe=0 generate
+	CLIP_SIDES_GTIA <= GTIA_CLIP_SIDES;
+	XCOLOR_GTIA <= GTIA_XCOLOR;
+	VBXE_DO <= (others=>'1');
+	CACHE_VBXE_DO <= (others=>'1');
+	VBXE_IRQ_N <= '1';
+	VBXE_XCOLOR <= '0';
+	memac_check <= '0';
+	memac_data_read <= (others=>'0');
+	memac_request_complete <= '0';
+	vbxe_vram_addr <= (others=>'0');
+	vbxe_vram_data <= (others=>'0');
+	vbxe_vram_request <= '0';
+	vbxe_vram_wr_en <= '0';
+	GTIA_HIGHRES_IN <= '0';
+	GTIA_ACTIVE_HR_IN <= (others=>'0');
+	GTIA_PRIOR_IN <= (others=>'0');
+	GTIA_PF0_IN <= (others=>'0');
+	GTIA_PF1_IN <= (others=>'0');
+	GTIA_PF2_IN <= (others=>'0');
+	VBXE_PF_PALETTE <= (others=>'0');
+	VBXE_OV_PALETTE <= (others=>'0');
+	VBXE_OV_PIXEL <= (others=>'0');
+	VBXE_OV_PIXEL_ACTIVE <= '0';
+end generate;
+
+-- colour palette without VBXE
+
+gen_palette_none : if enable_vbxe=0 and palette=0 generate
+	VIDEO_B_WIDE <= VBXE_COLOUR;
 	VIDEO_R_WIDE <= (others => '0');
 	VIDEO_G_WIDE <= (others => '0');
 end generate;
 
-gen_palette_on : if palette=1 generate
+gen_palette_on : if enable_vbxe=0 and palette=1 generate
 	palette4 : entity work.gtia_palette
-		port map (PAL=>PAL, ATARI_COLOUR=>COLOUR, R_next=>VIDEO_R_WIDE, G_next=>VIDEO_G_WIDE, B_next=>VIDEO_B_WIDE);		
+		port map (PAL=>PAL, ATARI_COLOUR=>VBXE_COLOUR, R_next=>VIDEO_R_WIDE, G_next=>VIDEO_G_WIDE, B_next=>VIDEO_B_WIDE);
 end generate;
 
 VIDEO_R(video_bits-1 downto 0) <= VIDEO_R_WIDE(7 downto 8-video_bits);
@@ -656,6 +990,7 @@ PORT MAP(pokey_irq => POKEY_IRQ,
 		 pia_irqa => PIA_IRQA,
 		 pia_irqb => PIA_IRQB,
 		 pbi_irq => PBI_IRQ_N,
+		 vbxe_irq => VBXE_IRQ_N,
 		 combined_irq => IRQ_n);
 		 
 -- TODO - generic ram infer?
