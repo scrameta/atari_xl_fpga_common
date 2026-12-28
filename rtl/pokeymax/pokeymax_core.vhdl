@@ -40,7 +40,7 @@ GENERIC
 	page2_wired : integer := 1;      -- A5 is connected, so the config page at $20 can be reached
 
 	sid_wave_base : integer := 42496; --to_integer(unsigned(x"a600"));
-	sid_wave_logic : integer := 0;   -- 1: SID combined waves from logic, not from the 64KB at sid_wave_base
+	sid_wave_logic : integer := 0;   -- SID combined waves from: 0=the 64KB at sid_wave_base, 1=logic, 2=a formula (small, not exact)
 	sample_ram_size : integer := 43008; -- 42K or 64K (65536): CAPABILITY2 has no others
 	flash_addr_bits : integer := 16;
 

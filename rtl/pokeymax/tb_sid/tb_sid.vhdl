@@ -11,6 +11,57 @@
 ---------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
+
+-- a combined wave within 1ns, as SID_wave_logic_mux (wave_logic=1) or SID_wave_formula_mux (2) gives it
+entity tb_sid_wave is
+	generic(wave_logic : integer);
+	port
+	(
+		sidtype : in std_logic;
+		waveselect : in std_logic_vector(2 downto 0);
+		osc : in std_logic_vector(11 downto 0);
+		wave : out std_logic_vector(7 downto 0)
+	);
+end tb_sid_wave;
+
+architecture test of tb_sid_wave is
+	signal clk, reset_n : std_logic := '0';
+	signal fade : std_logic_vector(1 downto 0);
+	signal below_nearest, above_nearest, limit_falls : std_logic;
+	signal limit : std_logic_vector(5 downto 0);
+begin
+	exact : if wave_logic/=2 generate
+		logic : entity work.SID_wave_logic
+		port map(SIDTYPE=>sidtype, WAVESELECT=>waveselect, OSC=>osc, WAVE=>wave);
+	end generate;
+
+	formula_on : if wave_logic=2 generate
+		constants : entity work.SID_wave_constants
+		port map(SIDTYPE=>sidtype, WAVESELECT=>waveselect, FADE=>fade, BELOW_NEAREST=>below_nearest,
+			ABOVE_NEAREST=>above_nearest, LIMIT_FALLS=>limit_falls, LIMIT=>limit);
+		formula : entity work.SID_wave_formula
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>sidtype, WAVESELECT=>waveselect, OSC=>osc,
+			FADE=>fade, BELOW_NEAREST=>below_nearest, ABOVE_NEAREST=>above_nearest, LIMIT_FALLS=>limit_falls, LIMIT=>limit,
+			REQUEST=>'1', READY=>open, WAVE=>wave);
+		-- the whole formula, from reset, each time that the inputs change
+		process
+		begin
+			reset_n <= '0';
+			wait for 10 ps;
+			reset_n <= '1';
+			for i in 1 to 13 loop
+				wait for 10 ps;
+				clk <= '1';
+				wait for 10 ps;
+				clk <= '0';
+			end loop;
+			wait on sidtype, waveselect, osc;
+		end process;
+	end generate;
+end test;
+
+library ieee;
+use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 library sidref;
@@ -24,12 +75,14 @@ entity tb_sid is
 		slow_flash : integer := 0;
 		-- the new SID has its combined waves from SID_wave_logic_mux, which another requester shares. The
 		-- old SID has the same waves in its flash. (tb_sid_waves tests the waves themselves.)
-		wave_logic : integer := 0
+		-- 2 is the same with SID_wave_formula_mux
+		wave_logic : integer := 0;
+		wave_formula_bits : integer := 1;
+		period : integer := 57                            -- clocks per ENABLE
 	);
 end tb_sid;
 
 architecture test of tb_sid is
-	constant period : integer := 57; -- clocks per ENABLE
 	type addr_array is array(0 to 1) of std_logic_vector(16 downto 0);
 	type data_array is array(0 to 1) of std_logic_vector(31 downto 0);
 	type wave_array is array(0 to 2) of std_logic_vector(11 downto 0);
@@ -87,13 +140,23 @@ begin
 		FILTER_F_BP=>(others=>'0'), FILTER_F_HP=>(others=>'0'));
 
 	wave_types <= other_type & sidtype;
-	wave_mux : entity work.SID_wave_logic_mux
-	port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>wave_types, REQUEST=>wave_request,
+	wave_logic_on : if wave_logic/=2 generate
+		wave_mux : entity work.SID_wave_logic_mux
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>wave_types, REQUEST=>wave_request,
 		OSC1=>wave_osc, OSC2=>other_osc, WAVESELECT1=>wave_select, WAVESELECT2=>other_select,
 		READY=>wave_ready, WAVE=>wave_data);
+	end generate;
+	wave_formula_on : if wave_logic=2 generate
+		wave_mux : entity work.SID_wave_formula_mux
+		generic map(bits=>wave_formula_bits)
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>wave_types, REQUEST=>wave_request,
+		OSC1=>wave_osc, OSC2=>other_osc, WAVESELECT1=>wave_select, WAVESELECT2=>other_select,
+		READY=>wave_ready, WAVE=>wave_data);
+	end generate;
 	logic_reads <= logic_reads+1 when rising_edge(clk) and wave_ready(0)='1';
 
-	other_logic : entity work.SID_wave_logic
+	other_logic : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
 	port map(SIDTYPE=>other_type, WAVESELECT=>other_select, OSC=>other_osc, WAVE=>other_expected);
 
 	process
@@ -120,7 +183,7 @@ begin
 			when others => other_select <= "111";
 			end case;
 			wave_request(1) <= '1';
-			for i in 1 to 6 loop
+			for i in 1 to 40 loop
 				wait until rising_edge(clk);
 				exit when wave_ready(1)='1';
 			end loop;
@@ -139,9 +202,11 @@ begin
 		"111" when others;
 	flash_osc_even <= flash_addr(10 downto 0) & '0';
 	flash_osc_odd <= flash_addr(10 downto 0) & '1';
-	flash_logic_even : entity work.SID_wave_logic
+	flash_logic_even : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
 	port map(SIDTYPE=>flash_addr(13), WAVESELECT=>flash_select, OSC=>flash_osc_even, WAVE=>flash_even);
-	flash_logic_odd : entity work.SID_wave_logic
+	flash_logic_odd : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
 	port map(SIDTYPE=>flash_addr(13), WAVESELECT=>flash_select, OSC=>flash_osc_odd, WAVE=>flash_odd);
 
 	-- flash: some function of the address
@@ -168,7 +233,7 @@ begin
 			assert s=0 or rom_addr(s)=a report "address changed during a request" severity failure;
 			h := unsigned(a)*to_unsigned(40503,17);
 			rom_data(s) <= std_logic_vector(h(31 downto 0) xor ("0" & h(31 downto 1)));
-			if (wave_logic=1 and a(16)='0' and a(15)='1') then
+			if (wave_logic/=0 and a(16)='0' and a(15)='1') then
 				assert s=0 report "wave read from flash" severity failure;
 				flash_addrs(s) <= a(13 downto 0);
 				wait for 1 ns;
@@ -343,10 +408,10 @@ begin
 			end loop;
 		end loop;
 
-		assert waves>ticks/10 and envelopes>ticks/50 and reads(1)+wave_logic*logic_reads>ticks/100
-			and (wave_logic=0 or other_reads>ticks) report "not much happened" severity failure;
+		assert waves>ticks/10 and envelopes>ticks/50 and reads(1)+logic_reads>ticks/100
+			and (wave_logic=0 or other_reads>ticks/2) report "not much happened" severity failure;
 		report "PASSED seed " & integer'image(seed) & ": " & integer'image(ticks) & " ticks, " & integer'image(waves) & " wave changes, " &
-			integer'image(envelopes) & " envelope changes, " & integer'image(reads(1)+wave_logic*logic_reads) & " combined waves read, wave_logic=" & integer'image(wave_logic);
+			integer'image(envelopes) & " envelope changes, " & integer'image(reads(1)+logic_reads) & " combined waves read, wave_logic=" & integer'image(wave_logic);
 		finished <= true;
 		wait;
 	end process;
