@@ -11,8 +11,8 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 -- In the place of pokeymax.vhd's flash, for systems without one: it answers pokeymax_core's
--- requests for the settings (from SETTINGS), the ADPCM steps, the PSG volumes, and the SID's filter
--- tables. The SID's combined waves aren't here: use sid_wave_logic for those. The
+-- requests for the settings (from SETTINGS), the ADPCM steps, the PSG volumes, the SID's filter tables and
+-- AMY's load image. The SID's combined waves aren't here: use sid_wave_logic for those. The
 -- tables are the ones that pokeyv2/init.c puts in the flash.
 -- Tables in logic, and settings from a port at each reset, are how Wojciech Mostowski did it in his
 -- PokeyMAX for the Atari core.
@@ -21,7 +21,8 @@ use ieee.numeric_std.all;
 ENTITY pokeymax_tables IS
 GENERIC
 (
-	enable_sid : integer := 0                             -- 1=the SID's filter tables, 6 block RAMs
+	enable_sid : integer := 0;                            -- 1=the SID's filter tables, 6 block RAMs
+	enable_amy : integer := 0
 );
 PORT
 (
@@ -46,6 +47,10 @@ PORT
 	SID_ROM_READY : OUT STD_LOGIC_VECTOR(1 downto 0);
 	SID_ROM_ADDR1 : IN STD_LOGIC_VECTOR(16 downto 0) := (others=>'0');
 	SID_ROM_ADDR2 : IN STD_LOGIC_VECTOR(16 downto 0) := (others=>'0');
+
+	AMY_ROM_REQUEST : IN STD_LOGIC := '0';
+	AMY_ROM_READY : OUT STD_LOGIC;
+	AMY_ROM_ADDR : IN STD_LOGIC_VECTOR(10 downto 0) := (others=>'0');
 
 	DATA_OUT : OUT STD_LOGIC_VECTOR(31 downto 0)          -- for the one that is ready
 );
@@ -109,15 +114,16 @@ ARCHITECTURE vhdl OF pokeymax_tables IS
 	end function psg_volume;
 
 	-- one bit per request, in order of priority
-	signal request : std_logic_vector(4 downto 0);
-	signal ready_reg : std_logic_vector(4 downto 0);
-	signal ready_next : std_logic_vector(4 downto 0);
+	signal request : std_logic_vector(5 downto 0);
+	signal ready_reg : std_logic_vector(5 downto 0);
+	signal ready_next : std_logic_vector(5 downto 0);
 
 	signal data_reg : std_logic_vector(31 downto 0);
 	signal data_next : std_logic_vector(31 downto 0);
 
 	signal sid_addr : std_logic_vector(16 downto 0);
 	signal sid_data : std_logic_vector(31 downto 0);
+	signal amy_data : std_logic_vector(31 downto 0);
 BEGIN
 	-- register
 	process(clk,reset_n)
@@ -132,7 +138,7 @@ BEGIN
 	end process;
 
 	-- a request is still up in the clock of its ready
-	request <= (CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST) and not(ready_reg);
+	request <= (CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST & AMY_ROM_REQUEST) and not(ready_reg);
 
 	-- next state
 	process(request,data_reg,SETTINGS,CONFIG_ADDR,ADPCM_STEP_ADDR,PSG_PROFILE_ADDR)
@@ -140,28 +146,30 @@ BEGIN
 		ready_next <= (others=>'0');
 		data_next <= data_reg;
 
-		if (request(4)='1') then
-			ready_next(4) <= '1';
+		if (request(5)='1') then
+			ready_next(5) <= '1';
 			if (CONFIG_ADDR="0") then
 				data_next <= SETTINGS(31 downto 0);
 			else
 				data_next <= SETTINGS(63 downto 32);
 			end if;
+		elsif (request(4)='1') then
+			ready_next(4) <= '1';
+			data_next <= x"0000" & adpcm_step(ADPCM_STEP_ADDR);
 		elsif (request(3)='1') then
 			ready_next(3) <= '1';
-			data_next <= x"0000" & adpcm_step(ADPCM_STEP_ADDR);
-		elsif (request(2)='1') then
-			ready_next(2) <= '1';
 			data_next <= x"0000" & psg_volume(PSG_PROFILE_ADDR(6 downto 5),PSG_PROFILE_ADDR(4 downto 0));
+		elsif (request(2)='1') then
+			ready_next(2) <= '1'; -- sid_data
 		elsif (request(1)='1') then
 			ready_next(1) <= '1'; -- sid_data
 		elsif (request(0)='1') then
-			ready_next(0) <= '1'; -- sid_data
+			ready_next(0) <= '1'; -- amy_data
 		end if;
 	end process;
 
 	-- the first SID's turn is after the second's
-	sid_addr <= SID_ROM_ADDR2 when request(1)='1' else SID_ROM_ADDR1;
+	sid_addr <= SID_ROM_ADDR2 when request(2)='1' else SID_ROM_ADDR1;
 
 	sid_on : if enable_sid=1 generate
 		sid_tables : entity work.SID_filter_tables
@@ -177,10 +185,25 @@ BEGIN
 		sid_data <= (others=>'0');
 	end generate sid_off;
 
+	amy_on : if enable_amy=1 generate
+		amy_image : entity work.amy1_image
+		PORT MAP
+		(
+			CLK => CLK,
+			ADDR => AMY_ROM_ADDR,
+			DATA => amy_data
+		);
+	end generate amy_on;
+
+	amy_off : if enable_amy=0 generate
+		amy_data <= (others=>'0');
+	end generate amy_off;
+
 	-- output
-	CONFIG_READY <= ready_reg(4);
-	ADPCM_STEP_READY <= ready_reg(3);
-	PSG_PROFILE_READY <= ready_reg(2);
-	SID_ROM_READY <= ready_reg(1 downto 0);
-	DATA_OUT <= sid_data when ready_reg(1 downto 0)/="00" else data_reg;
+	CONFIG_READY <= ready_reg(5);
+	ADPCM_STEP_READY <= ready_reg(4);
+	PSG_PROFILE_READY <= ready_reg(3);
+	SID_ROM_READY <= ready_reg(2 downto 1);
+	AMY_ROM_READY <= ready_reg(0);
+	DATA_OUT <= amy_data when ready_reg(0)='1' else sid_data when ready_reg(2 downto 1)/="00" else data_reg;
 END vhdl;
