@@ -19,7 +19,7 @@ ENTITY SID_top IS
 	(
 		wave_base: std_logic_vector(16 downto 0);
 		paddles : integer := 1; -- 0: no paddles on POT_X/POT_Y, the pot registers read $FF
-		wave_logic : integer := 0 -- 1: combined waves from the WAVE_ port (SID_wave_logic_mux), 0: from the rom
+		wave_logic : integer := 0 -- 0: combined waves from the rom, others: from the WAVE_ port (see SID_pair)
 	);
 	PORT
 	(
@@ -55,7 +55,7 @@ ENTITY SID_top IS
 		rom_request : out std_logic;
 		rom_ready : in std_logic;
 
-		-- combined waves, if wave_logic=1. The request stays up until ready.
+		-- combined waves, if wave_logic isn't 0. The request stays up until ready.
 		WAVE_REQUEST : out std_logic;
 		WAVE_OSC : out std_logic_vector(11 downto 0);
 		WAVE_SELECT : out std_logic_vector(2 downto 0);
@@ -484,6 +484,10 @@ decode_addr1 : entity work.complete_address_decoder
 
 	-- the three voices: oscillator, wave generator and envelope
 	voices : entity work.SID_voices
+	GENERIC MAP
+	(
+		wave_logic => wave_logic
+	)
 	PORT MAP
 	(
 		CLK => clk,
@@ -631,7 +635,7 @@ decode_addr1 : entity work.complete_address_decoder
 		WAVE_REQUEST <= '0';
 	end generate wave_rom;
 
-	wave_no_rom : if wave_logic=1 generate
+	wave_no_rom : if wave_logic/=0 generate
 		wave_source_ready <= WAVE_READY;
 		wavegen_data <= WAVE_DATA & "0000";
 		WAVE_REQUEST <= wave_source_request;

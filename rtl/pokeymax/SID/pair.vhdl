@@ -18,7 +18,8 @@ GENERIC
 (
 	wave_base : integer := 42496; --to_integer(unsigned(x"a600"));
 	paddles : integer := 1;       -- 0: no paddles on POT_X/POT_Y
-	wave_logic : integer := 0     -- 1: combined waves from logic, 0: from the wave tables in flash
+	wave_logic : integer := 0;    -- combined waves from: 0=the wave tables in flash, 1=logic, 2=a formula (small, not exact)
+	wave_formula_bits : integer := 1 -- for the formula, bits per clock: 1 or 2
 );
 PORT
 (
@@ -81,8 +82,30 @@ ARCHITECTURE vhdl OF SID_pair IS
 	signal wave_ready : std_logic_vector(1 downto 0);
 	signal wave_data : std_logic_vector(7 downto 0);
 
-	-- a component, so that projects with wave_logic=0 don't need the file
+	-- components, so that projects don't need the files that they don't use
 	component SID_wave_logic_mux IS
+	PORT
+	(
+		CLK : IN STD_LOGIC;
+		RESET_N : IN STD_LOGIC;
+
+		SIDTYPE : IN STD_LOGIC_VECTOR(1 downto 0);
+		REQUEST : IN STD_LOGIC_VECTOR(1 downto 0);
+		OSC1 : IN STD_LOGIC_VECTOR(11 downto 0);
+		OSC2 : IN STD_LOGIC_VECTOR(11 downto 0);
+		WAVESELECT1 : IN STD_LOGIC_VECTOR(2 downto 0);
+		WAVESELECT2 : IN STD_LOGIC_VECTOR(2 downto 0);
+
+		READY : OUT STD_LOGIC_VECTOR(1 downto 0);
+		WAVE : OUT STD_LOGIC_VECTOR(7 downto 0)
+	);
+	END component;
+
+	component SID_wave_formula_mux IS
+	GENERIC
+	(
+		bits : integer := 1
+	);
 	PORT
 	(
 		CLK : IN STD_LOGIC;
@@ -137,6 +160,29 @@ BEGIN
 			WAVE => wave_data
 		);
 	end generate wave_logic_on;
+
+	wave_formula_on : if wave_logic=2 generate
+		wave_formula_mux : SID_wave_formula_mux
+		GENERIC MAP
+		(
+			bits => wave_formula_bits
+		)
+		PORT MAP
+		(
+			CLK => CLK,
+			RESET_N => RESET_N,
+
+			SIDTYPE => SIDTYPE,
+			REQUEST => wave_request,
+			OSC1 => wave_osc(0),
+			OSC2 => wave_osc(1),
+			WAVESELECT1 => wave_select(0),
+			WAVESELECT2 => wave_select(1),
+
+			READY => wave_ready,
+			WAVE => wave_data
+		);
+	end generate wave_formula_on;
 
 	wave_logic_off : if wave_logic=0 generate
 		wave_ready <= (others=>'0');
