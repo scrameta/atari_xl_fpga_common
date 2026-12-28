@@ -77,7 +77,7 @@ PORT
 	GTIA_SOUND : IN STD_LOGIC;
 	SIO_AUDIO : IN STD_LOGIC_VECTOR(7 downto 0);
 
-	AUDIO_L : OUT STD_LOGIC_VECTOR(15 downto 0);          -- signed
+	AUDIO_L : OUT STD_LOGIC_VECTOR(15 downto 0);          -- signed, low passed
 	AUDIO_R : OUT STD_LOGIC_VECTOR(15 downto 0);
 
 	-- sample RAM: see pokeymax/sample/ram_slow.vhdl
@@ -383,7 +383,23 @@ BEGIN
 	DATA_OUT <= data_out_reg;
 	CACHE_DATA_OUT <= cache_data_out_reg;
 
-	-- 2 and 3 are the outputs with everything in them, also GTIA and SIO
-	AUDIO_L <= std_logic_vector(audio(2));
-	AUDIO_R <= std_logic_vector(audio(3));
+	-- 2 and 3 are the outputs with everything in them, also GTIA and SIO.
+	-- Low pass, as HDMI, I2S and S/PDIF take only 48000 samples per second of them
+	filter_left : entity work.simple_low_pass_filter
+	PORT MAP
+	(
+		CLK => CLK,
+		AUDIO_IN => std_logic_vector(audio(2)),
+		SAMPLE_IN => ENABLE_CYCLE,
+		AUDIO_OUT => AUDIO_L
+	);
+
+	filter_right : entity work.simple_low_pass_filter
+	PORT MAP
+	(
+		CLK => CLK,
+		AUDIO_IN => std_logic_vector(audio(3)),
+		SAMPLE_IN => ENABLE_CYCLE,
+		AUDIO_OUT => AUDIO_R
+	);
 END vhdl;
