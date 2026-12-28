@@ -1,0 +1,312 @@
+---------------------------------------------------------------------------
+-- (c) 2020 mark watson
+-- I am happy for anyone to use this for non-commercial use.
+-- If my vhdl files are used commercially or otherwise sold,
+-- please contact me for explicit permission at scrameta (gmail).
+-- This applies for source and binary form and derived works.
+---------------------------------------------------------------------------
+
+LIBRARY ieee;
+USE ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+use work.AudioTypes.all;
+use work.CommonFunctions.all;
+
+-- PokeyMAX (rtl/pokeymax) in the Atari core, in the place of its POKEYs and mixer.
+-- The settings come from a port at each reset, the tables are in logic and the sample RAM is 64K of the
+-- core's SDRAM. Putting PokeyMAX inside the Atari core, with its settings from a port and its sample
+-- RAM in SDRAM, follows Wojciech Mostowski's version.
+--
+-- Without any extras this is one POKEY at every 16th address, as in the machine.
+ENTITY pokeymax_atari IS
+GENERIC
+(
+	cycle_length : integer := 16;                         -- clocks per ENABLE_CYCLE
+
+	pokeys : integer := 1;                                -- 1, 2 or 4
+	enable_covox : integer := 0;
+	enable_sid : integer := 0;                            -- 2=two sid8580. 1 (PokeyMAX's) needs its tables, which aren't here yet
+	enable_psg : integer := 0;
+	enable_sample : integer := 0;
+	enable_copper : integer := 0;                         -- with enable_sample
+	enable_sio_fifo : integer := 0;
+	enable_routing : integer := 0;
+	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
+
+	version : string := "ATARI   "                        -- 8 char string atascii
+);
+PORT
+(
+	CLK : IN STD_LOGIC;
+	RESET_N : IN STD_LOGIC;
+
+	ENABLE_CYCLE : IN STD_LOGIC;                          -- 1.79MHz
+
+	-- bus: request for one clock, the other inputs held until the ack. The read data is there with the ack
+	REQUEST : IN STD_LOGIC;
+	ADDR : IN STD_LOGIC_VECTOR(7 downto 0);
+	WRITE_N : IN STD_LOGIC;
+	DATA_IN : IN STD_LOGIC_VECTOR(7 downto 0);
+	ACK : OUT STD_LOGIC;
+	DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);
+	CACHE_DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);    -- last write to this register of POKEY 1 or 2, for the freezer
+
+	IRQ_N : OUT STD_LOGIC;
+
+	PAL : IN STD_LOGIC;
+	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs
+
+	SIO_RXD : IN STD_LOGIC;
+	SIO_TXD : OUT STD_LOGIC;
+	SIO_CLOCKIN_IN : IN STD_LOGIC;
+	SIO_CLOCKIN_OUT : OUT STD_LOGIC;
+	SIO_CLOCKIN_OE : OUT STD_LOGIC;
+	SIO_CLOCKOUT : OUT STD_LOGIC;
+
+	KEYBOARD_SCAN : OUT STD_LOGIC_VECTOR(5 downto 0);
+	KEYBOARD_RESPONSE : IN STD_LOGIC_VECTOR(1 downto 0);
+
+	POT_IN : IN STD_LOGIC_VECTOR(7 downto 0);
+	POT_RESET : OUT STD_LOGIC;
+
+	GTIA_SOUND : IN STD_LOGIC;
+	SIO_AUDIO : IN STD_LOGIC_VECTOR(7 downto 0);
+
+	AUDIO_L : OUT STD_LOGIC_VECTOR(15 downto 0);          -- signed
+	AUDIO_R : OUT STD_LOGIC_VECTOR(15 downto 0);
+
+	-- sample RAM: see pokeymax/sample/ram_slow.vhdl
+	SAMPLE_RAM_REQUEST : OUT STD_LOGIC;
+	SAMPLE_RAM_URGENT : OUT STD_LOGIC;
+	SAMPLE_RAM_READY : IN STD_LOGIC;
+	SAMPLE_RAM_ADDR : OUT STD_LOGIC_VECTOR(15 downto 0);
+	SAMPLE_RAM_WRITE_ENABLE : OUT STD_LOGIC;
+	SAMPLE_RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+	SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 downto 0)
+);
+END pokeymax_atari;
+
+ARCHITECTURE vhdl OF pokeymax_atari IS
+	-- 0: PokeyMAX has only its first 16 addresses
+	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid/=0 or enable_psg=1 or enable_sample=1);
+
+	signal enable_cycle_half : std_logic;
+	signal enable_double_cycle : std_logic;
+
+	signal settings_pal : std_logic_vector(63 downto 0);
+	signal table_data : std_logic_vector(31 downto 0);
+
+	signal config_request : std_logic;
+	signal config_ready : std_logic;
+	signal config_addr : std_logic_vector(0 downto 0);
+	signal adpcm_step_request : std_logic;
+	signal adpcm_step_ready : std_logic;
+	signal adpcm_step_addr : std_logic_vector(6 downto 0);
+	signal psg_profile_request : std_logic;
+	signal psg_profile_ready : std_logic;
+	signal psg_profile_addr : std_logic_vector(6 downto 0);
+
+	signal sio_audio_wide : unsigned(15 downto 0);
+	signal audio : SIGNED_AUDIO_TYPE(3 downto 0);
+
+	signal pokey_write : std_logic_vector(3 downto 0);
+	signal pokey_addr : std_logic_vector(3 downto 0);
+	signal pokey_write_data : std_logic_vector(7 downto 0);
+	signal cache_pokey1_do : std_logic_vector(7 downto 0);
+	signal cache_pokey2_do : std_logic_vector(7 downto 0);
+BEGIN
+	assert enable_sid/=1 report "pokeymax_atari: PokeyMAX's own SID needs its tables, use enable_sid=2" severity failure;
+
+	half_cycle : entity work.delay_line
+	GENERIC MAP
+	(
+		COUNT => cycle_length/2
+	)
+	PORT MAP
+	(
+		CLK => CLK,
+		SYNC_RESET => '0',
+		DATA_IN => ENABLE_CYCLE,
+		ENABLE => '1',
+		RESET_N => RESET_N,
+		DATA_OUT => enable_cycle_half
+	);
+	enable_double_cycle <= ENABLE_CYCLE or enable_cycle_half;
+
+	-- SETTINGS, but with the machine's own PAL (word 0, bit 5)
+	settings_pal <= SETTINGS(63 downto 6) & PAL & SETTINGS(4 downto 0);
+
+	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
+
+	tables : entity work.pokeymax_tables
+	PORT MAP
+	(
+		CLK => CLK,
+		RESET_N => RESET_N,
+
+		SETTINGS => settings_pal,
+
+		CONFIG_REQUEST => config_request,
+		CONFIG_READY => config_ready,
+		CONFIG_ADDR => config_addr,
+
+		ADPCM_STEP_REQUEST => adpcm_step_request,
+		ADPCM_STEP_READY => adpcm_step_ready,
+		ADPCM_STEP_ADDR => adpcm_step_addr,
+
+		PSG_PROFILE_REQUEST => psg_profile_request,
+		PSG_PROFILE_READY => psg_profile_ready,
+		PSG_PROFILE_ADDR => psg_profile_addr,
+
+		DATA_OUT => table_data
+	);
+
+	core : entity work.pokeymax_core
+	GENERIC MAP
+	(
+		pokeys => pokeys,
+		enable_amy => 0,
+		enable_sid => enable_sid,
+		enable_psg => enable_psg,
+		enable_covox => enable_covox,
+		enable_sample => enable_sample,
+		enable_flash => 0,
+		enable_settings => 1,
+		enable_adc => 0,
+		enable_routing => enable_routing,
+		enable_copper => enable_copper,
+		enable_sio_fifo => enable_sio_fifo,
+		enable_iox => 0,
+		page2_wired => 1,
+		sample_ram_size => 65536,
+		sample_ram_slow => 1,
+		sample_ram_fast_bits => sample_ram_fast_bits,
+		version => version
+	)
+	PORT MAP
+	(
+		CLK => CLK,
+		RESET_N => RESET_N,
+
+		ENABLE_CYCLE => ENABLE_CYCLE,
+		ENABLE_DOUBLE_CYCLE => enable_double_cycle,
+
+		FANCY_ENABLE => fancy,
+
+		CPU_REQUEST => REQUEST,
+		CPU_ADDR => ADDR,
+		CPU_WRITE_DATA => DATA_IN,
+		CPU_WRITE_N => WRITE_N,
+		CPU_ACK => ACK,
+		DATA_OUT => DATA_OUT,
+		DRIVE_DATA_OUT => open,
+
+		IRQ_N => IRQ_N,
+
+		SIO_RXD => SIO_RXD,
+		SIO_TXD => SIO_TXD,
+		SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
+		SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
+		SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
+		SIO_CLOCKOUT => SIO_CLOCKOUT,
+
+		KEYBOARD_SCAN => KEYBOARD_SCAN,
+		KEYBOARD_SCAN_UPDATE => open,
+		KEYBOARD_SCAN_ENABLE => '1',
+		KEYBOARD_RESPONSE => KEYBOARD_RESPONSE,
+
+		POT_IN => POT_IN,
+		POT_RESET => POT_RESET,
+
+		GTIA_AUDIO => GTIA_SOUND,
+		SIO_AUDIO => sio_audio_wide,
+		ADC_VOLUME => open,
+		SIO_DATA_VOLUME => open,
+
+		AUDIO_OUT => audio,
+		CHANNEL_EN => open,
+
+		SAMPLE_RAM_ADDRESS => SAMPLE_RAM_ADDR,
+		SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+		SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		SAMPLE_RAM_READ_DATA => SAMPLE_RAM_READ_DATA,
+		SAMPLE_RAM_BUSY => '0',
+		SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
+		SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+
+		POKEY_WRITE => pokey_write,
+		POKEY_ADDR => pokey_addr,
+		POKEY_WRITE_DATA => pokey_write_data,
+
+		CPU_FLASH_REQUEST => open,
+		CPU_FLASH_COMPLETE => '0',
+		CPU_FLASH_ADDR => open,
+		CPU_FLASH_CFG => open,
+		CPU_FLASH_DATA => open,
+		CPU_FLASH_WRITE_N => open,
+
+		CONFIG_FLASH_REQUEST => config_request,
+		CONFIG_FLASH_COMPLETE => config_ready,
+		CONFIG_FLASH_ADDR => config_addr,
+
+		ADPCM_STEP_REQUEST => adpcm_step_request,
+		ADPCM_STEP_READY => adpcm_step_ready,
+		ADPCM_STEP_ADDR => adpcm_step_addr,
+
+		SID_ROM_REQUEST => open,
+		SID_ROM_READY => "00",
+		SID_ROM_ADDR1 => open,
+		SID_ROM_ADDR2 => open,
+
+		PSG_PROFILE_REQUEST => psg_profile_request,
+		PSG_PROFILE_READY => psg_profile_ready,
+		PSG_PROFILE_ADDR => psg_profile_addr,
+
+		POKEY_PROFILE_REQUEST => open,
+		POKEY_PROFILE_READY => '0',
+		POKEY_PROFILE_ADDR => open,
+
+		AMY_ROM_REQUEST => open,
+		AMY_ROM_READY => '0',
+		AMY_ROM_ADDR => open,
+
+		FLASH_DO => table_data
+	);
+
+	-- POKEY 1 and 2's registers are write only: the freezer reads them here
+	pokey1_mirror : entity work.reg_file
+	GENERIC MAP(BYTES => 16, WIDTH => 4)
+	PORT MAP
+	(
+		CLK => CLK,
+		ADDR => pokey_addr,
+		DATA_IN => pokey_write_data,
+		WR_EN => pokey_write(0),
+		DATA_OUT => cache_pokey1_do
+	);
+
+	pokey2_mirror_on : if pokeys>1 generate
+		pokey2_mirror : entity work.reg_file
+		GENERIC MAP(BYTES => 16, WIDTH => 4)
+		PORT MAP
+		(
+			CLK => CLK,
+			ADDR => pokey_addr,
+			DATA_IN => pokey_write_data,
+			WR_EN => pokey_write(1),
+			DATA_OUT => cache_pokey2_do
+		);
+	end generate pokey2_mirror_on;
+
+	pokey2_mirror_off : if pokeys=1 generate
+		cache_pokey2_do <= cache_pokey1_do;
+	end generate pokey2_mirror_off;
+
+	-- output
+	CACHE_DATA_OUT <= cache_pokey2_do when ADDR(4)='1' else cache_pokey1_do;
+
+	-- 2 and 3 are the outputs with everything in them, also GTIA and SIO
+	AUDIO_L <= std_logic_vector(audio(2));
+	AUDIO_R <= std_logic_vector(audio(3));
+END vhdl;

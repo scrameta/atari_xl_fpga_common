@@ -23,8 +23,17 @@ ENTITY atari800core IS
 		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
-		sid : integer := 0; -- 0(none),1(on, only when stereo enabled too)
+		sid : integer := 0; -- 0(none),1(two sid8580)
 		covox : integer := 1;
+		-- the rest of PokeyMAX, see rtl/pokeymax
+		quad : integer := 0; -- 1:four pokeys
+		psg : integer := 0; -- 1:two
+		sample : integer := 0; -- 1:sample engine and covox, with its RAM in SDRAM. Not with low_memory
+		copper : integer := 0; -- 1:copper, needs sample
+		sample_ram_fast_bits : integer := 0; -- the first 2**n bytes of the sample RAM are in block RAM instead: faster for the copper
+		sio_fifo : integer := 0;
+		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
+		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
 		internal_ram : integer := 0; 
 		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
 	);
@@ -45,11 +54,14 @@ ENTITY atari800core IS
 		VIDEO_START_OF_FIELD : out std_logic;
 		VIDEO_ODD_LINE : out std_logic;
 
-		-- AUDIO OUT - Pokey/GTIA 1-bit and Covox all mixed
-		-- TODO - choose stereo/mono pokey
+		-- AUDIO OUT - PokeyMAX's mix of everything, signed
 		AUDIO_L : OUT std_logic_vector(15 downto 0);
 		AUDIO_R : OUT std_logic_vector(15 downto 0);
 		SIO_AUDIO : IN std_logic_vector(7 downto 0);
+
+		-- PokeyMAX's settings: words 1 and 0 of config_regs, loaded at each reset. PAL replaces bit 5.
+		-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4.
+		POKEYMAX_SETTINGS : IN std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
 
 		-- PIA
 		CA1_IN : IN STD_LOGIC; -- SIO Proceed
@@ -280,32 +292,20 @@ SIGNAL	THROTTLE_COUNT_6502_ADJ :  STD_LOGIC_VECTOR(5 downto 0);
 -- POKEY
 SIGNAL	POKEY_IRQ :  STD_LOGIC;
 
-SIGNAL	POKEY1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	CACHE_POKEY1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY1_WRITE_ENABLE :  STD_LOGIC;
-signal POKEY1_CHANNEL0 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL1 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL2 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL3 : std_logic_vector(3 downto 0);
-
-SIGNAL	POKEY2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	CACHE_POKEY2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY2_WRITE_ENABLE :  STD_LOGIC;
-signal POKEY2_CHANNEL0 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL1 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL2 : std_logic_vector(3 downto 0);
-signal POKEY2_CHANNEL3 : std_logic_vector(3 downto 0);
-
 SIGNAL	POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CACHE_POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	POKEY_REQUEST :  STD_LOGIC;
+SIGNAL	POKEY_REQUEST_COMPLETE :  STD_LOGIC;
+SIGNAL	POKEY_ADDR :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	POKEY_WRITE_N :  STD_LOGIC;
 
--- COVOX (after market DAC)
-signal covox_write_enable : std_logic;
-signal covox_channel0 : std_logic_vector(7 downto 0);
-signal covox_channel1 : std_logic_vector(7 downto 0);
-signal covox_channel2 : std_logic_vector(7 downto 0);
-signal covox_channel3 : std_logic_vector(7 downto 0);
+-- PokeyMAX's sample RAM
+SIGNAL	SAMPLE_RAM_REQUEST :  STD_LOGIC;
+SIGNAL	SAMPLE_RAM_URGENT :  STD_LOGIC;
+SIGNAL	SAMPLE_RAM_READY :  STD_LOGIC;
+SIGNAL	SAMPLE_RAM_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	SAMPLE_RAM_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	SAMPLE_RAM_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -339,34 +339,16 @@ signal freezer_activate_combined : std_logic;
 signal freezer_state : std_logic_vector(2 downto 0);
 signal freezer_trigger_nmi_n : std_logic;
 
--- sid (Verilog)
-signal enable_sid : std_logic;
-SIGNAL SID1_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL SID2_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL SID1_WRITE_ENABLE : std_logic;
-SIGNAL SID2_WRITE_ENABLE : std_logic;
-SIGNAL SID1_AUDIO : std_logic_vector(7 downto 0);
-SIGNAL SID2_AUDIO : std_logic_vector(7 downto 0);
-
-component sid8580 IS
-PORT 
-( 
-	RESET : IN STD_LOGIC;
-	CLK : IN STD_LOGIC;
-	CE_1M : IN STD_LOGIC;
-
-	WE : IN STD_LOGIC;
-	ADDR : IN STD_LOGIC_VECTOR(4 downto 0);
-	DATA_IN : IN STD_LOGIC_VECTOR(7 downto 0);
-	DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);
-
-	POT_X : IN STD_LOGIC_VECTOR(7 downto 0);
-	POT_Y : IN STD_LOGIC_VECTOR(7 downto 0);
-
-	EXTFILTER_EN : IN STD_LOGIC;
-	AUDIO_DATA : OUT STD_LOGIC_VECTOR(17 downto 0)
-);
-END component;
+function number_of_pokeys return integer is
+begin
+	if (quad=1) then
+		return 4;
+	elsif (stereo=1) then
+		return 2;
+	end if;
+	return 1;
+end function;
+constant pokeys : integer := number_of_pokeys;
 
 BEGIN 
 
@@ -445,162 +427,54 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 NMI_n <= ANTIC_NMI_n and EXT_NMI_N and FREEZER_TRIGGER_NMI_N;
 
-pokey_mixer_both : entity work.pokey_mixer_mux_old
+assert not(sample=1 and low_memory/=0) report "atari800core: the sample RAM has no place in the low memory maps" severity failure;
+
+pokeymax1 : entity work.pokeymax_atari
+GENERIC MAP(cycle_length => cycle_length,
+		 pokeys => pokeys,
+		 enable_covox => covox,
+		 enable_sid => 2*sid,
+		 enable_psg => psg,
+		 enable_sample => sample,
+		 enable_copper => copper,
+		 enable_sio_fifo => sio_fifo,
+		 enable_routing => audio_routing,
+		 sample_ram_fast_bits => sample_ram_fast_bits,
+		 version => pokeymax_version)
 PORT MAP(CLK => CLK,
-		ENABLE_179 => ANTIC_ENABLE_179,
+		 RESET_N => RESET_N,
+		 ENABLE_CYCLE => ANTIC_ENABLE_179,
+		 REQUEST => POKEY_REQUEST,
+		 ADDR => POKEY_ADDR,
+		 WRITE_N => POKEY_WRITE_N,
+		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
+		 ACK => POKEY_REQUEST_COMPLETE,
+		 DATA_OUT => POKEY_DO,
+		 CACHE_DATA_OUT => CACHE_POKEY_DO,
+		 IRQ_N => POKEY_IRQ,
+		 PAL => PAL,
+		 SETTINGS => POKEYMAX_SETTINGS,
+		 SIO_RXD => SIO_RXD,
+		 SIO_TXD => SIO_TXD,
+		 SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
+		 SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
+		 SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
+		 SIO_CLOCKOUT => SIO_CLOCKOUT,
+		 KEYBOARD_SCAN => KEYBOARD_SCAN,
+		 KEYBOARD_RESPONSE => KEYBOARD_RESPONSE,
+		 POT_IN => POT_IN,
+		 POT_RESET => POT_RESET,
 		 GTIA_SOUND => GTIA_SOUND,
 		 SIO_AUDIO => SIO_AUDIO,
-		 CHANNEL_L_0 => POKEY1_CHANNEL0,
-		 CHANNEL_L_1 => POKEY1_CHANNEL1,
-		 CHANNEL_L_2 => POKEY1_CHANNEL2,
-		 CHANNEL_L_3 => POKEY1_CHANNEL3,
-		 COVOX_CHANNEL_L_0 => covox_channel0,
-		 COVOX_CHANNEL_L_1 => covox_channel3,
-		 SID_CHANNEL_L_0 => sid1_audio,
-		 CHANNEL_R_0 => POKEY2_CHANNEL0,
-		 CHANNEL_R_1 => POKEY2_CHANNEL1,
-		 CHANNEL_R_2 => POKEY2_CHANNEL2,
-		 CHANNEL_R_3 => POKEY2_CHANNEL3,
-		 COVOX_CHANNEL_R_0 => covox_channel1,
-		 COVOX_CHANNEL_R_1 => covox_channel2,
-		 SID_CHANNEL_R_0 => sid2_audio,
-		 VOLUME_OUT_L => AUDIO_L,
-		 VOLUME_OUT_R => AUDIO_R);
-		 
-
-gen_stereo : if stereo=1 generate
-pokey2 : entity work.pokey
-PORT MAP(CLK => CLK,
-		 ENABLE_179 => ANTIC_ENABLE_179,
-		 WR_EN => POKEY2_WRITE_ENABLE,
-		 RESET_N => RESET_N,
-		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
-		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 CHANNEL_0_OUT => POKEY2_CHANNEL0,
-		 CHANNEL_1_OUT => POKEY2_CHANNEL1,
-		 CHANNEL_2_OUT => POKEY2_CHANNEL2,
-		 CHANNEL_3_OUT => POKEY2_CHANNEL3,
-		 DATA_OUT => POKEY2_DO,
-		 SIO_IN1 => '1',
-		 keyboard_response => "00",
-		 pot_in=>"00000000");
-end generate;
-
-gen_mono : if stereo=0 generate
-	POKEY2_CHANNEL0 <= POKEY1_CHANNEL0;
-	POKEY2_CHANNEL1 <= POKEY1_CHANNEL1;
-	POKEY2_CHANNEL2 <= POKEY1_CHANNEL2;
-	POKEY2_CHANNEL3 <= POKEY1_CHANNEL3;
-end generate;
-
---todo: other id type (need to ask permission)
-gen_sid1 : if sid=1 generate
-
-sidenable : entity work.enable_divider
-GENERIC MAP(
-	COUNT => 58/(cycle_length/32)
-)
-PORT MAP(
-	CLK => CLK,
-	RESET_N => RESET_N,
-	ENABLE_IN => '1',
-	ENABLE_OUT => ENABLE_SID
-);
-
-sid1 : sid8580
-PORT MAP(
-	RESET => NOT(RESET_N),
-	CLK => CLK,
-	CE_1M => ENABLE_SID, --1MHz
-	WE => SID1_WRITE_ENABLE,
-	ADDR => PBI_ADDR_INT(4 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	DATA_OUT => SID1_DO,
-	POT_X => (others=>'0'),
-	POT_Y => (others=>'0'),
-	EXTFILTER_EN => '0',
-	AUDIO_DATA(17 downto 10) => sid1_audio,
-	AUDIO_DATA(9 downto 0) => open
-);
-
-sid2 : sid8580
-PORT MAP(
-	RESET => NOT(RESET_N),
-	CLK => CLK,
-	CE_1M => ENABLE_SID, --1MHz
-	WE => SID2_WRITE_ENABLE,
-	ADDR => PBI_ADDR_INT(4 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	DATA_OUT => SID2_DO,
-	POT_X => (others=>'0'),
-	POT_Y => (others=>'0'),
-	EXTFILTER_EN => '0',
-	AUDIO_DATA(17 downto 10) => sid2_audio,
-	AUDIO_DATA(9 downto 0) => open
-);
-
-	process(pbi_addr_int, pokey1_do, pokey2_do, pokey_write_enable, pbi_addr_int)
-	begin
-		POKEY1_WRITE_ENABLE <= '0';
-		POKEY2_WRITE_ENABLE <= '0';
-		SID1_WRITE_ENABLE <= '0';
-		SID2_WRITE_ENABLE <= '0';
-		POKEY_DO <= (others=>'0');
-		CACHE_POKEY_DO <= (others=>'0');
-
-		case pbi_addr_int(6 downto 4) is
-		when "000"|"010" =>
-			POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= POKEY1_DO;
-			CACHE_POKEY_DO <= CACHE_POKEY1_DO;
-		when "001"|"011" =>
-			POKEY2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= POKEY2_DO;
-			CACHE_POKEY_DO <= CACHE_POKEY2_DO;
-		when "100"|"101" =>
-			SID1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= SID1_DO;
-			-- TODO freeze
-		when "110"|"111" =>
-			SID2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY_DO <= SID2_DO;
-			-- TODO freeze
-		end case;
-	end process;
-
-end generate;
-
-gen_sid1only : if sid=0 generate
-	sid1_audio <= (others=>'0');
-	sid2_audio <= (others=>'0');
-
-
-	process(pbi_addr_int, pokey1_do, pokey2_do, pokey_write_enable, pbi_addr_int)
-	begin
-		POKEY1_WRITE_ENABLE <= '0';
-		POKEY2_WRITE_ENABLE <= '0';
-		POKEY_DO <= (others=>'0');
-		CACHE_POKEY_DO <= (others=>'0');
-
-		if (stereo = 1) then
-			if (pbi_addr_int(4)='0') then
-				POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-				POKEY_DO <= POKEY1_DO;
-				CACHE_POKEY_DO <= CACHE_POKEY1_DO;
-			else
-				POKEY2_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-				POKEY_DO <= POKEY2_DO;
-				CACHE_POKEY_DO <= CACHE_POKEY2_DO;
-			end if;
-		else
-			POKEY_DO <= POKEY1_DO;
-			POKEY1_WRITE_ENABLE <= POKEY_WRITE_ENABLE;
-			POKEY2_WRITE_ENABLE <= '0';
-		end if;
-	end process;
-
-end generate;
-
+		 AUDIO_L => AUDIO_L,
+		 AUDIO_R => AUDIO_R,
+		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
+		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		 SAMPLE_RAM_READ_DATA => SDRAM_DO(7 DOWNTO 0));
 
 pia1 : entity work.pia
 PORT MAP(CLK => CLK,
@@ -629,7 +503,7 @@ PORT MAP(CLK => CLK,
 		 PORTB_OUT => PORTB_OUT_INT);
 
 mmu1 : entity work.address_decoder
-GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram)
+GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, covox => covox)
 PORT MAP(CLK => CLK,
 		 CPU_FETCH => CPU_FETCH,
 		 CPU_WRITE_N => R_W_N,
@@ -674,7 +548,16 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY_DMA => MEMORY_READY_DMA,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 GTIA_WR_ENABLE => GTIA_WRITE_ENABLE,
-		 POKEY_WR_ENABLE => POKEY_WRITE_ENABLE,
+		 POKEY_REQUEST => POKEY_REQUEST,
+		 POKEY_REQUEST_COMPLETE => POKEY_REQUEST_COMPLETE,
+		 POKEY_ADDR => POKEY_ADDR,
+		 POKEY_WRITE_N => POKEY_WRITE_N,
+		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => PIA_WRITE_ENABLE,
 		 PIA_RD_ENABLE => PIA_READ_ENABLE,
@@ -697,7 +580,6 @@ PORT MAP(CLK => CLK,
 		 ROM_ADDR => ROM_ADDR,
 		 SDRAM_ADDR => SDRAM_ADDR,
 		 WRITE_DATA => WRITE_DATA,
-		 d6_wr_enable => covox_write_enable,
 		 cart_select => CART_EMULATION_SELECT,
 		 rom_in_ram => ROM_IN_RAM,
 		 freezer_enable => freezer_enable,
@@ -719,32 +601,6 @@ PORT MAP(CLK => CLK,
 			GTIA_TRIG_MERGED <= GTIA_TRIG(3 downto 0);
 		end if;
 	end process;
-
-pokey1 : entity work.pokey
-PORT MAP(CLK => CLK,
-		 ENABLE_179 => ANTIC_ENABLE_179,
-		 WR_EN => POKEY1_WRITE_ENABLE,
-		 RESET_N => RESET_N,
-		 SIO_IN1 => SIO_RXD,
-		 SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
-		 SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
-		 SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
-		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
-		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 keyboard_response => KEYBOARD_RESPONSE,
-		 POT_IN => POT_IN,
-		 IRQ_N_OUT => POKEY_IRQ,
-		 SIO_OUT1 => SIO_TXD,
-		 SIO_OUT2 => open,
-		 SIO_OUT3 => open,
-		 SIO_CLOCKOUT => SIO_CLOCKOUT,
-		 POT_RESET => POT_RESET,
-		 CHANNEL_0_OUT => POKEY1_CHANNEL0,
-		 CHANNEL_1_OUT => POKEY1_CHANNEL1,
-		 CHANNEL_2_OUT => POKEY1_CHANNEL2,
-		 CHANNEL_3_OUT => POKEY1_CHANNEL3,
-		 DATA_OUT => POKEY1_DO,
-		 keyboard_scan => KEYBOARD_SCAN);
 
 CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
@@ -803,26 +659,6 @@ PORT MAP(pokey_irq => POKEY_IRQ,
 		 combined_irq => IRQ_n);
 		 
 -- TODO - generic ram infer?
-pokey1_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
-port map(
-	CLK => CLK,
-	ADDR => PBI_ADDR_INT(3 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	WR_EN => POKEY1_WRITE_ENABLE,
-	DATA_OUT => CACHE_POKEY1_DO
-);	 
-
-pokey2_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
-port map(
-	CLK => CLK,
-	ADDR => PBI_ADDR_INT(3 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	WR_EN => POKEY2_WRITE_ENABLE,
-	DATA_OUT => CACHE_POKEY2_DO
-);	 		 
-
 gtia_mirror : entity work.reg_file
 generic map(BYTES=>32,WIDTH=>5)
 port map(
@@ -842,28 +678,6 @@ port map(
 	WR_EN => ANTIC_WRITE_ENABLE,
 	DATA_OUT => CACHE_ANTIC_DO
 );	
-
-gen_covox_off : if covox=0 generate
-	COVOX_CHANNEL0 <= (others=>'0');
-	COVOX_CHANNEL1 <= (others=>'0');
-	COVOX_CHANNEL2 <= (others=>'0');
-	COVOX_CHANNEL3 <= (others=>'0');
-end generate;
-
-gen_covox_on : if covox=1 generate
-covox1 : entity work.covox
-	PORT map
-	( 
-		clk => clk,
-		addr => pbi_addr_int(1 downto 0),
-		data_in => WRITE_DATA(7 DOWNTO 0),
-		wr_en => covox_write_enable,
-		covox_channel0 => covox_channel0,
-		covox_channel1 => covox_channel1,
-		covox_channel2 => covox_channel2,
-		covox_channel3 => covox_channel3
-	);
-end generate;
 
 -- freezer debug trigger
 gen_trig_on : if freezer_debug=1 generate

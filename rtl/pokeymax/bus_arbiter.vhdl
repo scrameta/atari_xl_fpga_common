@@ -23,6 +23,8 @@ use work.CommonFunctions.all;
 -- waits until it is done: 1 clock, or up to 8 for a page in the RAMs' ninth bits.
 -- A CPU write to RAMDATAINC after a read of it waits 1 clock too, while the read's step of the
 -- address is undone (sample/top.vhdl).
+-- With a slow sample RAM (sample/ram_slow.vhdl) its owner keeps the 6502 off until the RAM is ready, so
+-- only the copper's accesses to RAMDATA and RAMDATAINC can be too early: SAMPLE_WRITE_BUSY holds those.
 -- Without the copper the CPU's address and write data go straight to the device bus. Gating them for a
 -- master that isn't there costs logic in every register behind it.
 ENTITY bus_arbiter IS
@@ -54,6 +56,7 @@ PORT
 	AMY_FULL : IN STD_LOGIC;
 	SAMPLE_VISIBLE : IN STD_LOGIC;                        -- the sample engine isn't restricted
 	SAMPLE_RAM_BUSY : IN STD_LOGIC;
+	SAMPLE_WRITE_BUSY : IN STD_LOGIC := '0';              -- slow sample RAM: the last write to RAMDATA waits
 	SAMPLE_READ_STEPPED : IN STD_LOGIC;                   -- a read of RAMDATAINC made the last step of its address
 	SAMPLE_STEP_BACK : OUT STD_LOGIC;                     -- undo that step, before a CPU write to RAMDATAINC
 
@@ -105,7 +108,8 @@ BEGIN
 	-- copper
 	copper_on : if enable_copper=1 generate
 		copper_access <= COPPER_REQUEST and not(cpu_access) and not(cpu_after_reg) and
-			not(AMY_FULL and COPPER_WRITE_ENABLE and to_sl(COPPER_ADDR(7 downto 2)="110000"));
+			not(AMY_FULL and COPPER_WRITE_ENABLE and to_sl(COPPER_ADDR(7 downto 2)="110000")) and
+			not(SAMPLE_WRITE_BUSY and to_sl(COPPER_ADDR(7 downto 1)="1000011"));
 
 		ADDR <= CPU_ADDR when cpu_has_bus='1' else COPPER_ADDR;
 		WRITE_DATA <= CPU_WRITE_DATA when cpu_has_bus='1' else COPPER_WRITE_DATA;

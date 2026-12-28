@@ -18,7 +18,9 @@ ENTITY sample_top IS
 	GENERIC
 	(
 		enable_record : integer := 0;
-		enable_copper : integer := 0
+		enable_copper : integer := 0;
+		slow_ram : integer := 0;        -- 0=RAM_DATA is always there in the next clock, 1=RAM_REQUEST and RAM_READY
+		slow_ram_fast_bits : integer := 0 -- slow_ram: the first 2**n bytes are in block RAM here, 0=none
 	);
 	PORT
 	(
@@ -49,6 +51,12 @@ ENTITY sample_top IS
 		RAM_DATA : in std_logic_vector(7 downto 0); -- next cycle: TODO, what if we use rom?
 		RAM_BUSY : in std_logic := '0'; -- RAM finishing a write: the address given now is not read
 		RAM_WRITE_DATA : out std_logic_vector(7 downto 0);
+
+		-- slow_ram only, see ram_slow.vhdl. RAM_BUSY isn't used then
+		RAM_REQUEST : out std_logic;            -- held until RAM_READY
+		RAM_URGENT : out std_logic;             -- for the 6502: must go before its next access
+		RAM_READY : in std_logic := '0';        -- done, a read's byte is on RAM_DATA now
+		RAM_CPU_WRITE_BUSY : out std_logic;     -- no write to RAMDATA/RAMDATAINC now
 
 		-- RAMDATAINC written just after a read of it: the write goes to the byte that was read (see below)
 		RAM_READ_STEPPED : out std_logic;       -- a read made the last step
@@ -186,6 +194,53 @@ ARCHITECTURE vhdl OF sample_top IS
 	signal copper_grant : std_logic;      -- the copper has the RAM this cycle
 	signal copper_ram_ack_reg : std_logic; -- ... and its data is on RAM_DATA now
 
+	-- the RAM's answers: from RAM_DATA, or from sample_ram_slow
+	signal cpu_ram_data : std_logic_vector(7 downto 0);   -- for RAMDATA and RAMDATAINC
+	signal client_ram_data : std_logic_vector(7 downto 0); -- for the channels and the copper
+	signal channel_data_ready : std_logic;
+	signal copper_ram_ack : std_logic;
+	signal channel_addr : std_logic_vector(16 downto 0);  -- of the selected channel, in nibbles
+	signal channel_active : std_logic_vector(3 downto 0);
+	signal ram_addr_mux : std_logic_vector(15 downto 0);
+
+	-- a component, because builds without slow_ram don't have to have its file
+	component sample_ram_slow IS
+	GENERIC
+	(
+		fast_bits : integer := 0
+	);
+	PORT
+	(
+		CLK : IN STD_LOGIC;
+		RESET_N : IN STD_LOGIC;
+		CPU_ADDR : IN STD_LOGIC_VECTOR(15 downto 0);
+		CPU_ADDR_CHANGE : IN STD_LOGIC;
+		CPU_WRITE_ENABLE : IN STD_LOGIC;
+		CPU_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+		CPU_READ_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+		CPU_WRITE_BUSY : OUT STD_LOGIC;
+		DMA_REQUEST : IN STD_LOGIC;
+		DMA_WRITE_ENABLE : IN STD_LOGIC;
+		DMA_ADDR : IN STD_LOGIC_VECTOR(16 downto 0);
+		DMA_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+		DMA_READY : OUT STD_LOGIC;
+		DMA_NIBBLE : OUT STD_LOGIC;
+		COPPER_REQUEST : IN STD_LOGIC;
+		COPPER_WRITE_ENABLE : IN STD_LOGIC;
+		COPPER_ADDR : IN STD_LOGIC_VECTOR(15 downto 0);
+		COPPER_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+		COPPER_READY : OUT STD_LOGIC;
+		READ_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+		RAM_REQUEST : OUT STD_LOGIC;
+		RAM_URGENT : OUT STD_LOGIC;
+		RAM_WRITE_ENABLE : OUT STD_LOGIC;
+		RAM_ADDR : OUT STD_LOGIC_VECTOR(15 downto 0);
+		RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+		RAM_READY : IN STD_LOGIC;
+		RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 downto 0)
+	);
+	END component;
+
 BEGIN
 
 	decode_addr2 : entity work.complete_address_decoder
@@ -193,7 +248,7 @@ BEGIN
 		port map (addr_in=>ADDR(4 downto 0), addr_decoded=>addr_decoded5);
 
 	process(addr_decoded5,CH0_REG,CH1_REG,CH2_REG,CH3_REG,
-		ram_cpu_addr_reg, ram_data, 
+		ram_cpu_addr_reg, cpu_ram_data, 
 		irq_en_reg,irq_active_reg,
 		adpcm_reg,bits8_reg,
 		ram_record_enabled_reg
@@ -224,7 +279,7 @@ BEGIN
 			sample_do <= ram_cpu_addr_reg(15 downto 8);
 		end if;
 		if (addr_decoded5(6)='1' or addr_decoded5(7)='1') then --manual or auto addr inc
-			sample_do <= ram_data;
+			sample_do <= cpu_ram_data;
 		end if;
 		if (addr_decoded5(17)='1') then
 			sample_do(4 downto 0) <= irq_en_reg;
@@ -273,8 +328,8 @@ BEGIN
 	process(clk)
 	begin
 		if (clk'event and clk='1') then
-			if (adpcm_data_ready_reg='1') then
-				dma_data_reg <= ram_data;
+			if (channel_data_ready='1') then
+				dma_data_reg <= client_ram_data;
 			end if;
 		end if;
 	end process;
@@ -341,10 +396,10 @@ BEGIN
 
 			-- The channels count while their DMA is off, too (they give the IRQs), but then their
 			-- data isn't used, so it isn't fetched: the copper can have those sample RAM cycles.
-			dirty=>data_request and dma_on_reg,
+			dirty=>data_request and channel_active,
 
 			data_request => adpcm_data_request,
-			data_ready => adpcm_data_ready_reg,
+			data_ready => channel_data_ready,
 			data_in => adpcm_data_in,
 
 			step_addr => adpcm_step_addr,
@@ -357,7 +412,7 @@ BEGIN
 		--fetch=>dma,
 		--data_nibble=>ch3_addr(0)&ch2_addr(0)&ch1_addr(0)&ch0_addr(0),
 		-- TODO -> feed in data slower and each nibble
-	adpcm_data_in <= ram_data(7 downto 4) when data_nibble='0' else ram_data(3 downto 0);
+	adpcm_data_in <= client_ram_data(7 downto 4) when data_nibble='0' else client_ram_data(3 downto 0);
 
 	adpcm_step_request <= adpcm_on and dma_on and adpcm_step_request_raw;
 	adpcm_step_ready_adj <= (not(adpcm_on and dma_on) and adpcm_step_request_raw) or adpcm_step_ready;
@@ -376,7 +431,7 @@ BEGIN
 	ch1_start_addr_reg, ch1_len_reg, ch1_period_reg, ch1_volume_reg,
 	ch2_start_addr_reg, ch2_len_reg, ch2_period_reg, ch2_volume_reg,
 	ch3_start_addr_reg, ch3_len_reg, ch3_period_reg, ch3_volume_reg,
-	dma_on_reg,dma_on,ram_data,
+	dma_on_reg,dma_on,
 	channel_reg,
 	irq_en_reg,irq_active_reg,irq_trigger,irq_clear_n,
 	adpcm_reg, bits8_reg,
@@ -667,8 +722,8 @@ BEGIN
 		ram_busy,
 		copper_ram_req, copper_ram_addr, copper_ram_ack_reg, ram_cpu_write_enable)
 	begin
-		ram_addr <= (others=>'0');
-		data_nibble <= '0';
+		ram_addr_mux <= (others=>'0');
+		channel_addr <= (others=>'0');
 		adpcm_on <= '0';
 		dma_on <= '0';
 		bits8 <= '0';
@@ -680,8 +735,8 @@ BEGIN
 
 		case adpcm_channel is
 			when "00" =>
-        			ram_addr <= ch0_addr(16 downto 1);			
-				data_nibble <= ch0_addr(0);
+				ram_addr_mux <= ch0_addr(16 downto 1);
+				channel_addr <= ch0_addr;
 				adpcm_on <= adpcm_reg(0);
 				dma_on <= dma_on_reg(0);
 				bits8 <= bits8_reg(0);
@@ -692,8 +747,8 @@ BEGIN
 					AUDIO_RECORD <= AUDIO_IN0(15 downto 8);
 				end if;
 			when "01" =>
-        			ram_addr <= ch1_addr(16 downto 1);			
-				data_nibble <= ch1_addr(0);
+				ram_addr_mux <= ch1_addr(16 downto 1);
+				channel_addr <= ch1_addr;
 				adpcm_on <= adpcm_reg(1);
 				dma_on <= dma_on_reg(1);
 				bits8 <= bits8_reg(1);
@@ -704,8 +759,8 @@ BEGIN
 					AUDIO_RECORD <= AUDIO_IN1(15 downto 8);
 				end if;
 			when "10" =>
-        			ram_addr <= ch2_addr(16 downto 1);			
-				data_nibble <= ch2_addr(0);
+				ram_addr_mux <= ch2_addr(16 downto 1);
+				channel_addr <= ch2_addr;
 				adpcm_on <= adpcm_reg(2);
 				dma_on <= dma_on_reg(2);
 				bits8 <= bits8_reg(2);
@@ -716,8 +771,8 @@ BEGIN
 					AUDIO_RECORD <= AUDIO_IN2(15 downto 8);
 				end if;
 			when "11" =>
-        			ram_addr <= ch3_addr(16 downto 1);			
-				data_nibble <= ch3_addr(0);
+				ram_addr_mux <= ch3_addr(16 downto 1);
+				channel_addr <= ch3_addr;
 				adpcm_on <= adpcm_reg(3);
 				dma_on <= dma_on_reg(3);
 				bits8 <= bits8_reg(3);
@@ -731,7 +786,7 @@ BEGIN
 		end case;
 	
 		if (request='1') then
-			ram_addr <= ram_cpu_addr_reg;
+			ram_addr_mux <= ram_cpu_addr_reg;
 			adpcm_data_ready_next <= '0';
 			-- The address is the 6502's: no record write, or any access to the chips while
 			-- recording would put DI there. The channel writes again in its next cycle.
@@ -753,7 +808,7 @@ BEGIN
 			ram_cpu_write_enable='0' and copper_ram_ack_reg='0' and
 			not(enable_record=1 and ram_record_enabled_reg/="0000")) then
 			copper_grant <= '1';
-			ram_addr <= copper_ram_addr;
+			ram_addr_mux <= copper_ram_addr;
 		end if;
 	end process;
 
@@ -890,8 +945,8 @@ BEGIN
 		ram_we     => copper_ram_we,
 		ram_addr   => copper_ram_addr,
 		ram_wdata  => copper_ram_wdata,
-		ram_ack    => copper_ram_ack_reg,
-		ram_rdata  => RAM_DATA,
+		ram_ack    => copper_ram_ack,
+		ram_rdata  => client_ram_data,
 
 		-- chip registers
 		area_en    => COPPER_AREA_EN,
@@ -908,7 +963,77 @@ BEGIN
 	
 	IRQ <= or_reduce(irq_active_reg);
 
-	RAM_WRITE_ENABLE <= RAM_CPU_WRITE_ENABLE OR RAM_RECORD_WRITE_ENABLE OR (copper_grant AND copper_ram_we);
+	-- The RAM always has the data in the next clock
+	fast_ram_on : if slow_ram=0 generate
+		RAM_ADDR <= ram_addr_mux;
+		RAM_WRITE_ENABLE <= RAM_CPU_WRITE_ENABLE OR RAM_RECORD_WRITE_ENABLE OR (copper_grant AND copper_ram_we);
+		RAM_WRITE_DATA <= DATA_TO_WRITE;
 
-	RAM_WRITE_DATA <= DATA_TO_WRITE;
+		RAM_REQUEST <= '0';
+		RAM_URGENT <= '0';
+		RAM_CPU_WRITE_BUSY <= '0';
+
+		cpu_ram_data <= RAM_DATA;
+		client_ram_data <= RAM_DATA;
+		channel_data_ready <= adpcm_data_ready_reg;
+		copper_ram_ack <= copper_ram_ack_reg;
+		data_nibble <= channel_addr(0);
+		channel_active <= dma_on_reg;
+	end generate fast_ram_on;
+
+	-- The RAM takes its time. A recording channel writes one byte for each new address
+	slow_ram_on : if slow_ram=1 generate
+		signal cpu_addr_change : std_logic;
+		signal recording : std_logic_vector(3 downto 0);
+		signal channel_recording : std_logic;
+	begin
+		-- the 6502's and the copper's writes to RAMADDR, and the steps of RAMDATAINC
+		cpu_addr_change <= RAM_STEP_BACK or (READ_ENABLE and addr_decoded5(7)) or
+			(WRITE_ENABLE and (addr_decoded5(4) or addr_decoded5(5) or addr_decoded5(7)));
+
+		recording <= ram_record_enabled_reg when enable_record=1 else "0000";
+		channel_recording <= recording(to_integer(unsigned(adpcm_channel)));
+		channel_active <= dma_on_reg or recording;
+
+		ram_slow : sample_ram_slow
+		GENERIC MAP
+		(
+			fast_bits => slow_ram_fast_bits
+		)
+		PORT MAP
+		(
+			CLK => CLK,
+			RESET_N => RESET_N,
+
+			CPU_ADDR => ram_cpu_addr_reg,
+			CPU_ADDR_CHANGE => cpu_addr_change,
+			CPU_WRITE_ENABLE => ram_cpu_write_enable,
+			CPU_WRITE_DATA => DI,
+			CPU_READ_DATA => cpu_ram_data,
+			CPU_WRITE_BUSY => RAM_CPU_WRITE_BUSY,
+
+			DMA_REQUEST => adpcm_data_request,
+			DMA_WRITE_ENABLE => channel_recording,
+			DMA_ADDR => channel_addr,
+			DMA_WRITE_DATA => std_logic_vector(AUDIO_RECORD),
+			DMA_READY => channel_data_ready,
+			DMA_NIBBLE => data_nibble,
+
+			COPPER_REQUEST => copper_ram_req,
+			COPPER_WRITE_ENABLE => copper_ram_we,
+			COPPER_ADDR => copper_ram_addr,
+			COPPER_WRITE_DATA => copper_ram_wdata,
+			COPPER_READY => copper_ram_ack,
+
+			READ_DATA => client_ram_data,
+
+			RAM_REQUEST => RAM_REQUEST,
+			RAM_URGENT => RAM_URGENT,
+			RAM_WRITE_ENABLE => RAM_WRITE_ENABLE,
+			RAM_ADDR => RAM_ADDR,
+			RAM_WRITE_DATA => RAM_WRITE_DATA,
+			RAM_READY => RAM_READY,
+			RAM_READ_DATA => RAM_DATA
+		);
+	end generate slow_ram_on;
 END vhdl;
