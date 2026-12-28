@@ -6,7 +6,7 @@
 -- This applies for source and binary form and derived works.
 --
 -- The three voices of a SID, which take turns to use one SID_oscillator, SID_wavegen and
--- SID_envelope_step. This has the sequence, the parameters of the voice whose turn it is, and the
+-- SID_envelope. This has the sequence, the parameters of the voice whose turn it is, and the
 -- requests for combined waves.
 --
 -- Each ENABLE starts 9 slots of 2 clocks: 3 passes over the voices a, b, c.
@@ -249,7 +249,7 @@ BEGIN
 		ADSR => adsr
 	);
 
-	envelope : entity work.SID_envelope_step
+	envelope : entity work.SID_envelope
 	PORT MAP
 	(
 		CLK => CLK,
