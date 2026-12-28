@@ -57,6 +57,7 @@ architecture sim of tb_pokeymax_atari is
 	-- the ideal one
 	signal ref_enable, ref_request, ref_write, ref_read, ref_step_back : std_logic;
 	signal ref_addr, ref_di, ref_do : byte;
+	signal ref_do_reg : byte := x"00";               -- as pokeymax_atari's register on its read data
 	signal ref_ram_addr : std_logic_vector(15 downto 0);
 	signal ref_ram_we : std_logic;
 	signal ref_ram_wdata, ref_ram_data : byte := x"00";
@@ -213,6 +214,7 @@ begin
 	process(clk)
 	begin
 		if rising_edge(clk) then
+			ref_do_reg <= ref_do;
 			ref_ram_data <= ref_mem(to_integer(unsigned(ref_ram_addr)));
 			if ref_ram_we = '1' then ref_mem(to_integer(unsigned(ref_ram_addr))) := ref_ram_wdata; end if;
 		end if;
@@ -274,7 +276,7 @@ begin
 			end loop;
 			v := memory_data(7 downto 0);
 			if not write and ad >= 16#D280# and ad < 16#D288# then
-				assert v = ref_do report "$" & to_hstring(to_unsigned(ad, 16)) & " reads " & to_hstring(v) & ", not " & to_hstring(ref_do) severity failure;
+				assert v = ref_do_reg report "$" & to_hstring(to_unsigned(ad, 16)) & " reads " & to_hstring(v) & ", not " & to_hstring(ref_do_reg) severity failure;
 			end if;
 			cpu_fetch <= '0';
 			cpu_write_n <= '1';
@@ -300,6 +302,11 @@ begin
 		-- channels as ch: address, length and period in the same way for all four
 		procedure play(adpcm : natural; bits8 : natural; period : natural) is
 		begin
+			-- Stopping starts the period again: a long one. The channels count while they are off, and a count that
+			-- ends just as a channel is turned on makes an extra fetch, which either engine may or may not get done.
+			for ch in 0 to 3 loop
+				sta(16#D288#, ch + 1); sta(16#D28D#, 16#FF#); sta(16#D28E#, 16#0F#);
+			end loop;
 			sta(16#D290#, 0);
 			sta(16#D293#, bits8 * 16 + adpcm);
 			for ch in 0 to 3 loop
