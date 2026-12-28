@@ -18,6 +18,9 @@ use work.CommonFunctions.all;
 -- RAM in SDRAM, follows Wojciech Mostowski's version.
 --
 -- Without any extras this is one POKEY at every 16th address, as in the machine.
+--
+-- The bus has a register each way. The core's address comes from a long path (6502, ANTIC, decoder) and its
+-- read data goes into another (decoder, 6502), and PokeyMAX's registers don't fit between them in one clock.
 ENTITY pokeymax_atari IS
 GENERIC
 (
@@ -42,7 +45,8 @@ PORT
 
 	ENABLE_CYCLE : IN STD_LOGIC;                          -- 1.79MHz
 
-	-- bus: request for one clock, the other inputs held until the ack. The read data is there with the ack
+	-- bus: request for one clock, the other inputs held until the ack. The read data is there with the ack,
+	-- 3 clocks after the request or more
 	REQUEST : IN STD_LOGIC;
 	ADDR : IN STD_LOGIC_VECTOR(7 downto 0);
 	WRITE_N : IN STD_LOGIC;
@@ -90,6 +94,23 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	-- 0: PokeyMAX has only its first 16 addresses
 	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid/=0 or enable_psg=1 or enable_sample=1);
 
+	-- bus registers
+	signal request_reg : std_logic;
+	signal request_next : std_logic;
+	signal addr_reg : std_logic_vector(7 downto 0);
+	signal addr_next : std_logic_vector(7 downto 0);
+	signal write_n_reg : std_logic;
+	signal write_n_next : std_logic;
+	signal write_data_reg : std_logic_vector(7 downto 0);
+	signal write_data_next : std_logic_vector(7 downto 0);
+
+	signal ack_reg : std_logic;
+	signal ack_next : std_logic;
+	signal data_out_reg : std_logic_vector(7 downto 0);
+	signal data_out_next : std_logic_vector(7 downto 0);
+	signal cache_data_out_reg : std_logic_vector(7 downto 0);
+	signal cache_data_out_next : std_logic_vector(7 downto 0);
+
 	signal enable_cycle_half : std_logic;
 	signal enable_double_cycle : std_logic;
 
@@ -116,6 +137,35 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal cache_pokey2_do : std_logic_vector(7 downto 0);
 BEGIN
 	assert enable_sid/=1 report "pokeymax_atari: PokeyMAX's own SID needs its tables, use enable_sid=2" severity failure;
+
+	-- register
+	process(CLK,RESET_N)
+	begin
+		if (RESET_N='0') then
+			request_reg <= '0';
+			addr_reg <= (others=>'0');
+			write_n_reg <= '1';
+			write_data_reg <= (others=>'0');
+			ack_reg <= '0';
+			data_out_reg <= (others=>'0');
+			cache_data_out_reg <= (others=>'0');
+		elsif (CLK'event and CLK='1') then
+			request_reg <= request_next;
+			addr_reg <= addr_next;
+			write_n_reg <= write_n_next;
+			write_data_reg <= write_data_next;
+			ack_reg <= ack_next;
+			data_out_reg <= data_out_next;
+			cache_data_out_reg <= cache_data_out_next;
+		end if;
+	end process;
+
+	-- next state: ack_next, data_out_next are PokeyMAX's outputs
+	request_next <= REQUEST;
+	addr_next <= ADDR;
+	write_n_next <= WRITE_N;
+	write_data_next <= DATA_IN;
+	cache_data_out_next <= cache_pokey2_do when addr_reg(4)='1' else cache_pokey1_do;
 
 	half_cycle : entity work.delay_line
 	GENERIC MAP
@@ -193,12 +243,12 @@ BEGIN
 
 		FANCY_ENABLE => fancy,
 
-		CPU_REQUEST => REQUEST,
-		CPU_ADDR => ADDR,
-		CPU_WRITE_DATA => DATA_IN,
-		CPU_WRITE_N => WRITE_N,
-		CPU_ACK => ACK,
-		DATA_OUT => DATA_OUT,
+		CPU_REQUEST => request_reg,
+		CPU_ADDR => addr_reg,
+		CPU_WRITE_DATA => write_data_reg,
+		CPU_WRITE_N => write_n_reg,
+		CPU_ACK => ack_next,
+		DATA_OUT => data_out_next,
 		DRIVE_DATA_OUT => open,
 
 		IRQ_N => IRQ_N,
@@ -304,7 +354,9 @@ BEGIN
 	end generate pokey2_mirror_off;
 
 	-- output
-	CACHE_DATA_OUT <= cache_pokey2_do when ADDR(4)='1' else cache_pokey1_do;
+	ACK <= ack_reg;
+	DATA_OUT <= data_out_reg;
+	CACHE_DATA_OUT <= cache_data_out_reg;
 
 	-- 2 and 3 are the outputs with everything in them, also GTIA and SIO
 	AUDIO_L <= std_logic_vector(audio(2));
