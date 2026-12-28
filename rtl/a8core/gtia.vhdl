@@ -10,6 +10,13 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 ENTITY gtia IS
+GENERIC
+(
+	-- When a write to PRIOR(7:6) during a line changes the mode. Measurements are in doc/gtia-prior-timing.
+	-- 0,0 is what this core did before. 1,1 is Wojciech Mostowski's timing
+	PRIOR_EARLY : integer := 1; -- 1:the mode changes one colour clock earlier, as measured on a PAL 600XL
+	PRIOR_HOLD : integer := 0 -- 1:the first colour clock after leaving modes 9/11 repeats the previous playfield pixel
+);
 PORT 
 ( 
 	CLK : IN STD_LOGIC;
@@ -297,6 +304,9 @@ ARCHITECTURE vhdl OF gtia IS
 	signal prior_delayed2_reg : std_logic_vector(7 downto 6);
 	signal prior_snap_next : std_logic_vector(7 downto 0);	
 	signal prior_snap_reg : std_logic_vector(7 downto 0);	
+	signal prior6_prev : std_logic;
+	signal prior6_hold : std_logic;
+	signal prior_enable : std_logic;
 	
 	signal vdelay_next : std_logic_vector(7 downto 0);
 	signal vdelay_reg : std_logic_vector(7 downto 0);
@@ -699,7 +709,7 @@ begin
 		port map (addr_in=>addr, addr_decoded=>addr_decoded);
 
 	-- decode antic input
-	process (AN, COLOUR_CLOCK, an_prev_reg, an_prev2_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
+	process (AN, COLOUR_CLOCK, an_prev_reg, an_prev2_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, prior6_hold, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
 	begin	
 		hblank_next <= hblank_reg;
 		reset_counter <= '0';
@@ -778,12 +788,21 @@ begin
 				case prior_delayed_reg(7 downto 6) is
 					when "00" => 
 						-- normal mode
-						active_bk_live <= not(an(2)) and not(an(1)) and not(an(0));
-						active_pf0_live <= an(2) and not(an(1)) and not(an(0));
-						active_pf1_live <= an(2) and not(an(1)) and an(0);
-						active_pf2_live <= an(2) and      an(1) and not(an(0));
-						active_pf2_collision_live <= an(2) and      an(1) and not(an(0));
-						active_pf3_collision_live <= an(2) and      an(1) and an(0);
+						if prior6_hold = '1' then
+							active_bk_live <= not(an_prev_reg(2)) and not(an_prev_reg(1)) and not(an_prev_reg(0));
+							active_pf0_live <= an_prev_reg(2) and not(an_prev_reg(1)) and not(an_prev_reg(0));
+							active_pf1_live <= an_prev_reg(2) and not(an_prev_reg(1)) and an_prev_reg(0);
+							active_pf2_live <= an_prev_reg(2) and      an_prev_reg(1) and not(an_prev_reg(0));
+							active_pf2_collision_live <= an_prev_reg(2) and      an_prev_reg(1) and not(an_prev_reg(0));
+							active_pf3_collision_live <= an_prev_reg(2) and      an_prev_reg(1) and an_prev_reg(0);
+						else
+							active_bk_live <= not(an(2)) and not(an(1)) and not(an(0));
+							active_pf0_live <= an(2) and not(an(1)) and not(an(0));
+							active_pf1_live <= an(2) and not(an(1)) and an(0);
+							active_pf2_live <= an(2) and      an(1) and not(an(0));
+							active_pf2_collision_live <= an(2) and      an(1) and not(an(0));
+							active_pf3_collision_live <= an(2) and      an(1) and an(0);
+						end if;
 					when "01" =>
 						-- 1 colour/16 luminance
 						-- no playfield collisions
@@ -1593,13 +1612,20 @@ begin
 --		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(5 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>prior_delayed_reg(5 downto 0));
 	prior_delayed_reg(5 downto 0) <= prior_snap_reg(5 downto 0);
 
+	prior_enable <= COLOUR_CLOCK_HIGHRES when PRIOR_EARLY=1 else COLOUR_CLOCK;
+	prior6_hold <= prior6_prev when PRIOR_HOLD=1 else '0';
+
 	prior_long_delay : wide_delay_line
 		generic map (COUNT=>1, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(7 downto 6),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>prior_delayed_reg(7 downto 6));
+		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(7 downto 6),enable=>prior_enable,reset_n=>reset_n,data_out=>prior_delayed_reg(7 downto 6));
 
 	prior_longer_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
 		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(7 downto 6),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>prior_delayed2_reg(7 downto 6));		
+
+	prior6_delay : delay_line
+		generic map (COUNT=>1)
+		port map(clk=>clk,sync_reset=>'0',data_in=>prior_delayed_reg(6),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>prior6_prev);
 		
 --	colbk_delay : wide_delay_line
 --		generic map (COUNT=>2, WIDTH=>7)

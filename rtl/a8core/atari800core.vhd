@@ -26,6 +26,8 @@ ENTITY atari800core IS
 		sid : integer := 0; -- 0(none),1(on, only when stereo enabled too)
 		covox : integer := 1;
 		internal_ram : integer := 0; 
+		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
+		gtia_prior_hold : integer := 0;
 		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
 	);
 	PORT
@@ -748,6 +750,7 @@ PORT MAP(CLK => CLK,
 CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
 gtia1 : entity work.gtia
+GENERIC MAP(PRIOR_EARLY => gtia_prior_early, PRIOR_HOLD => gtia_prior_hold)
 PORT MAP(CLK => CLK,
 		 WR_EN => GTIA_WRITE_ENABLE,
 		 ANTIC_FETCH => ANTIC_FETCH, -- for first pmg fetch
