@@ -1,6 +1,6 @@
 #!/bin/bash
 # GHDL (4.x) test of the Rev C state in AMY/amy1_mem_packed.vhd: clear on reset, commands and
-# the core's own accesses to the shared M9K. Run from pokeyv2/. 14 clks per ce is PokeyMAX.
+# the core's own accesses to the shared M9K. Run from rtl/pokeymax/. 14 clks per ce is PokeyMAX.
 set -e -o pipefail
 W=${W:-/tmp/tb_amy_mem}
 mkdir -p $W

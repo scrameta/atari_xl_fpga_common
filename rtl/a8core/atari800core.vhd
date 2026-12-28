@@ -445,7 +445,7 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 NMI_n <= ANTIC_NMI_n and EXT_NMI_N and FREEZER_TRIGGER_NMI_N;
 
-pokey_mixer_both : entity work.pokey_mixer_mux
+pokey_mixer_both : entity work.pokey_mixer_mux_old
 PORT MAP(CLK => CLK,
 		ENABLE_179 => ANTIC_ENABLE_179,
 		 GTIA_SOUND => GTIA_SOUND,

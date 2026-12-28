@@ -26,7 +26,7 @@ if [ ! -e $name.wdb -o "$1" != "-view" ]; then
 
 
         # copy source files
-	cp ../../../comple**.v* .
+	cp ../../../../components/comple*.v* .
 	cp ../../*.v* .
         # copy testbench files
         cp -p ../*.v* .

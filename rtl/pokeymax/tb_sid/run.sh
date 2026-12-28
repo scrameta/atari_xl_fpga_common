@@ -8,7 +8,7 @@ O="--std=08 -fsynopsys -fexplicit -frelaxed --workdir=$W -P$W"
 # the filter isn't compared and takes most of the time: leave it empty
 { sed '/^ARCHITECTURE /I,$d' SID/filter.vhdl; echo "architecture none of SID_filter is begin end architecture;"; } > $W/filter.vhdl
 { sed '/^ARCHITECTURE /I,$d' SID/postFilterSum.vhdl; echo "architecture none of SID_postFilterSum is begin end architecture;"; } > $W/postFilterSum.vhdl
-SAME="complete_address_decoder.vhdl SID/amplitudeModulator.vhdl SID/preFilterSum.vhdl $W/filter.vhdl $W/postFilterSum.vhdl"
+SAME="../components/complete_address_decoder.vhdl SID/amplitudeModulator.vhdl SID/preFilterSum.vhdl $W/filter.vhdl $W/postFilterSum.vhdl"
 ghdl -a $O --work=sidref $SAME tb_sid/ref/{oscillator,wavegen,envelope_tapmatch,envelope,top}.vhdl
 ghdl -a $O $SAME SID/{oscillator,wavegen,envelope_params,envelope_tapmatch,envelope,voices}.vhdl SID/top.vhdl tb_sid/tb_sid.vhdl
 fail=0

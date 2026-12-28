@@ -430,7 +430,7 @@ Quartus, the whole `full_quad` build with `SPLIT` and `MUL`: 15,254 of 15,840 LE
 ## 11. Tools and tests
 
 - **Model and assembler:**
-  - `copper_tools/copper.py`: a Python model of the instruction set and scheduler, with its tests in `tests/` (`test_store.py` for `STORE` and `LDA (R14)+`);
+  - `copper_tools/copper.py` (in atari_xl_fpga, atari_chips/pokeyv2): a Python model of the instruction set and scheduler, with its tests in `tests/` (`test_store.py` for `STORE` and `LDA (R14)+`);
   - `copasm.py`, beside it: an assembler for this spec's syntax. `copasm.md` describes it.
 - `tb_sio_fifo/tb_copper_store.vhd` (GHDL; `tb_sio_fifo/run.sh`) tests `STORE` and `LDA (R14)+`:
   - 40 `STORE`s across a page boundary, then the checksum loop of section 3.3 over them, with the final pointer checked;

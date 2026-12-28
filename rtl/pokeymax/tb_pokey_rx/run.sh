@@ -4,8 +4,8 @@ set -e
 cd "$(dirname "$0")/.."
 W=$(mktemp -d); trap 'rm -rf $W' EXIT
 O="--std=08 -fsynopsys -frelaxed --workdir=$W"
-ghdl -a $O complete_address_decoder.vhdl synchronizer.vhdl delay_line.vhdl latch_delay_line.vhdl \
-  wide_delay_line.vhdl syncreset_enable_divider.vhd enable_divider.vhdl pokey/pokey_*.vhdl pokey/pokey.vhdl \
+ghdl -a $O ../components/complete_address_decoder.vhdl ../components/synchronizer.vhdl ../components/delay_line.vhdl ../components/latch_delay_line.vhdl \
+  ../a8core/wide_delay_line.vhdl ../components/syncreset_enable_divider.vhd ../a8core/enable_divider.vhdl pokey/pokey_*.vhdl pokey/pokey.vhdl \
   tb_pokey_rx/tb_pokey_rx.vhd
 pids=""; fail=0
 for s in 1 2 3 4; do
