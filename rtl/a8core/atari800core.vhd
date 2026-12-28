@@ -23,7 +23,7 @@ ENTITY atari800core IS
 		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on. Not used with enable_vbxe=1
 		enable_vbxe : integer := 0; -- 1:VBXE by Wojciech Mostowski, needs the files in a8core/vbxe and 512KB of fast RAM. VIDEO_R/G/B are then always RGB
 		vbxe_palette_path : string := "a8core/vbxe/"; -- where Quartus finds pal_r.mif, pal_g.mif and pal_b.mif
-		gtia_prior_early : integer := 0; -- timing of mid line writes to PRIOR, see gtia
+		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
