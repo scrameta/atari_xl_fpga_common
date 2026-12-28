@@ -90,7 +90,7 @@ BEGIN
 	
 		if (enable='1') then
 			periodpos_next <= periodpos_reg-1;
-			resetpending_next <='0';
+			resetpending_next <= syncreset; -- one in this very clock isn't seen until the next enable
 
 			if (endperiod='1') then
 				if (twocycles='1') then
