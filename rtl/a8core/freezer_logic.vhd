@@ -87,6 +87,7 @@ end record;
 
 signal output: mem_output;
 
+signal bram_select: boolean;
 signal bram_adr: std_logic_vector(6 downto 0);
 signal bram_data_out: std_logic_vector(7 downto 0);
 signal bram_we: std_logic;
@@ -259,7 +260,13 @@ begin
 	end case;
 end process access_freezer;
 
-memory_glue: process(output, rw, bram_data_out, request, bram_request_complete)
+-- shadow ram at 0xxx, or 1xxx with the default bank: x00-x1F of pages 0, 2, 3 and 4. Straight from the address, as it is late.
+bram_select <= (a(12) = '0' or ram_bank = freezer_def_ram_bank)
+	and (a(11 downto 8) = x"0" or a(11 downto 8) = x"2" or a(11 downto 8) = x"3" or a(11 downto 8) = x"4")
+	and (a(7 downto 5) = "000")
+	and not(use_status_as_ram_address and dualpokey_n = '0');
+
+memory_glue: process(output, rw, bram_data_out, request, bram_request_complete, bram_select)
 begin
 	disable_atari <= output.disable_atari;
 	access_type <= access_type_none;
@@ -283,17 +290,13 @@ begin
 		access_type <= access_type_ram;
 
 		-- map shadow ram access to blockram
-		if (output.adr(16 downto 12) = freezer_def_ram_bank) and (output.adr(7 downto 5) = "000") then
-			case output.adr(11 downto 8) is
-			when x"0" | x"2" | x"3" | x"4" =>
-				access_type <= access_type_data;
-				bram_adr <= output.adr(9)&(output.adr(8) or output.adr(10))&output.adr(4 downto 0);
-				bram_we <= request and not rw;
-				bram_request <= request;
-				request_complete <= bram_request_complete;
-				d_out <= bram_data_out;
-			when others => null;
-			end case;
+		if (bram_select) then
+			access_type <= access_type_data;
+			bram_adr <= output.adr(9)&(output.adr(8) or output.adr(10))&output.adr(4 downto 0);
+			bram_we <= request and not rw;
+			bram_request <= request;
+			request_complete <= bram_request_complete;
+			d_out <= bram_data_out;
 		end if;
 	end if;
 end process memory_glue;

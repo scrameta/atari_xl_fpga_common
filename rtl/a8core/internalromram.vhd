@@ -191,7 +191,7 @@ gen_internal_ram: if internal_ram>0 generate
 			 q => ram_data
 			 );	
 	ram_request_next <= ram_request and not(RAM_WR_ENABLE);
-	ram_request_complete <= ramwe_temp or ram_request_reg;
+	ram_request_complete <= RAM_WR_ENABLE or ram_request_reg; -- only looked at when the RAM is selected, so without the late ram_request
 end generate;
 gen_no_internal_ram : if internal_ram=0 generate
 	ram_request_complete <='1';
