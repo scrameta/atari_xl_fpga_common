@@ -18,8 +18,6 @@ use work.CommonFunctions.all;
 -- config registers, the sound chips and the mixer. pokeymax.vhd connects it to the pins, the
 -- PLLs, the internal flash, the sample RAM and the DACs. The Atari cores do that in
 -- a8core/pokeymax_atari.vhdl, for EclaireXL, Tonnere and the others.
---
--- enable_sid: 1=PokeyMAX's SIDs, with their tables from SID_ROM_*, 2=two sid8580, without tables
 ENTITY pokeymax_core IS
 GENERIC
 (
@@ -236,7 +234,6 @@ ARCHITECTURE vhdl OF pokeymax_core IS
 	signal SID_CLK_ENABLE : std_logic;
 	signal SID_AUDIO_SIGNED : SIGNED_AUDIO_TYPE(1 downto 0);
 	signal SID_EXT_ADC : UNSIGNED_AUDIO_TYPE(1 downto 0);
-	signal SID8580_AUDIO_UNSIGNED : UNSIGNED_AUDIO_TYPE(1 downto 0);
 
 	-- psg
 	signal PSG_AUDIO_UNSIGNED : UNSIGNED_AUDIO_TYPE(1 downto 0);
@@ -266,44 +263,23 @@ ARCHITECTURE vhdl OF pokeymax_core IS
 	signal MIXER_MUTE : std_logic;
 	signal CAPTURE_AUDIO_SIGNED : SIGNED_AUDIO_TYPE(3 downto 0);   -- routed back to the sample engine and the sids
 
-	-- the register map only knows whether there are SIDs, not which
-	constant has_sid : integer := to_int(enable_sid/=0);
-
 	-- mixer L/R channel pairs that exist in this build
 	constant mixer_ch_enable : std_logic_vector(5 downto 0) :=
 	(
 		0 => '1',                                              -- pokey 0/1
 		1 => '1',                                              -- pokey 2/3
 		2 => to_sl(enable_covox=1 or enable_sample=1),         -- covox/sample
-		3 => to_sl(has_sid=1),                                 -- sid
+		3 => to_sl(enable_sid=1),                              -- sid
 		4 => to_sl(enable_psg=1),                              -- psg
 		5 => to_sl(enable_amy=1)                               -- amy
 	);
 
-	-- shared dc blocker channel layout: pokey mixer outputs, then psg, then sio audio, then sid8580
+	-- shared dc blocker channel layout: pokey mixer outputs, then psg, then sio audio
 	constant dcb_psg_base : integer := pokeys;
 	constant dcb_sio_base : integer := dcb_psg_base + 2*to_int(enable_psg=1);
-	constant dcb_sid_base : integer := dcb_sio_base + 1;
-	constant dcb_channels : integer := dcb_sid_base + 2*to_int(enable_sid=2);
+	constant dcb_channels : integer := dcb_sio_base + 1;
 	signal DCB_IN  : UNSIGNED_AUDIO_TYPE(dcb_channels-1 downto 0);
 	signal DCB_OUT : SIGNED_AUDIO_TYPE(dcb_channels-1 downto 0);
-
-	-- A component, because builds without it don't have to have its files
-	component SID8580_pair is
-	PORT
-	(
-		CLK : IN STD_LOGIC;
-		RESET_N : IN STD_LOGIC;
-		ENABLE : IN STD_LOGIC;
-
-		ADDR : IN STD_LOGIC_VECTOR(4 downto 0);
-		WRITE_ENABLE : IN STD_LOGIC_VECTOR(1 downto 0);
-		DI : IN STD_LOGIC_VECTOR(7 downto 0);
-		DO : OUT DO_TYPE(1 downto 0);
-
-		AUDIO_OUT : OUT UNSIGNED_AUDIO_TYPE(1 downto 0)
-	);
-	end component;
 BEGIN
 
 --------------------------------------------------------
@@ -355,7 +331,7 @@ decode : entity work.address_decode
 GENERIC MAP
 (
 	pokeys => pokeys,
-	enable_sid => has_sid,
+	enable_sid => enable_sid,
 	enable_psg => enable_psg,
 	enable_covox => enable_covox,
 	enable_sample => enable_sample,
@@ -417,7 +393,7 @@ GENERIC MAP
 	page2_wired => page2_wired,
 
 	pokeys => pokeys,
-	enable_sid => has_sid,
+	enable_sid => enable_sid,
 	enable_psg => enable_psg,
 	enable_covox => enable_covox,
 	enable_sample => enable_sample,
@@ -675,7 +651,7 @@ PORT MAP
 --------------------------------------------------------
 -- SID and PSG clocks
 --------------------------------------------------------
-sidpsg_on : if has_sid=1 or enable_psg=1 generate
+sidpsg_on : if enable_sid=1 or enable_psg=1 generate
 	clockgen1 : entity work.clockgen
 	PORT MAP
 	(
@@ -693,22 +669,22 @@ end generate sidpsg_on;
 --------------------------------------------------------
 -- SID
 --------------------------------------------------------
-sid_clk_on : if has_sid=1 and ext_clk_enable=0 generate
-	SID_CLK_ENABLE <= MHZ1_ENABLE;
-end generate sid_clk_on;
-
-sid_clk_off : if has_sid=1 and ext_clk_enable=1 generate
-	ext_clk_edge : entity work.ext_clock_enable
-	PORT MAP
-	(
-		CLK => CLK,
-		RESET_N => RESET_N,
-		EXT_CLK => POT_IN(6),
-		ENABLE => SID_CLK_ENABLE
-	);
-end generate sid_clk_off;
-
 sid_on : if enable_sid=1 generate
+	sid_clk_on : if ext_clk_enable=0 generate
+		SID_CLK_ENABLE <= MHZ1_ENABLE;
+	end generate sid_clk_on;
+
+	sid_clk_off : if ext_clk_enable=1 generate
+		ext_clk_edge : entity work.ext_clock_enable
+		PORT MAP
+		(
+			CLK => CLK,
+			RESET_N => RESET_N,
+			EXT_CLK => POT_IN(6),
+			ENABLE => SID_CLK_ENABLE
+		);
+	end generate sid_clk_off;
+
 	SID_EXT_ADC(0) <= signed_to_unsigned(CAPTURE_AUDIO_SIGNED(0));
 	SID_EXT_ADC(1) <= signed_to_unsigned(CAPTURE_AUDIO_SIGNED(1));
 
@@ -751,35 +727,14 @@ sid_on : if enable_sid=1 generate
 	);
 end generate sid_on;
 
-sid8580_on : if enable_sid=2 generate
-	sids : SID8580_pair
-	PORT MAP
-	(
-		CLK => CLK,
-		RESET_N => RESET_N,
-		ENABLE => SID_CLK_ENABLE,
-
-		ADDR => ADDR_IN(4 downto 0),
-		WRITE_ENABLE => SID_WRITE_ENABLE,
-		DI => WRITE_DATA,
-		DO => SID_DO,
-
-		AUDIO_OUT => SID8580_AUDIO_UNSIGNED
-	);
-	SID_DRIVE_DO <= (others=>'1');
-end generate sid8580_on;
-
 sid_off : if enable_sid=0 generate
 	SID_AUDIO_SIGNED <= (others=>to_signed(0,16));
 	SID_DO <= (others=>(others=>'0'));
 	SID_DRIVE_DO <= (others=>'0');
-end generate sid_off;
-
-sid_rom_off : if enable_sid/=1 generate
 	SID_ROM_REQUEST <= (others=>'0');
 	SID_ROM_ADDR1 <= (others=>'0');
 	SID_ROM_ADDR2 <= (others=>'0');
-end generate sid_rom_off;
+end generate sid_off;
 
 --------------------------------------------------------
 -- PSG
@@ -971,7 +926,7 @@ end generate amy_off;
 --------------------------------------------------------
 -- AUDIO mixing
 --------------------------------------------------------
--- One dc blocker datapath shared by all channels (pokey, psg, sio, sid8580)
+-- One dc blocker datapath shared by all channels (pokey, psg, sio)
 shared_dc_blocker : entity work.dc_blocker_shared
 GENERIC MAP
 (
@@ -1006,13 +961,6 @@ end generate dcb_psg_on;
 dcb_psg_off : if enable_psg=0 generate
 	PSG_AUDIO_SIGNED <= (others=>to_signed(0,16));
 end generate dcb_psg_off;
-
-dcb_sid_on : if enable_sid=2 generate
-	DCB_IN(dcb_sid_base) <= SID8580_AUDIO_UNSIGNED(0);
-	DCB_IN(dcb_sid_base+1) <= SID8580_AUDIO_UNSIGNED(1);
-	SID_AUDIO_SIGNED(0) <= DCB_OUT(dcb_sid_base);
-	SID_AUDIO_SIGNED(1) <= DCB_OUT(dcb_sid_base+1);
-end generate dcb_sid_on;
 
 DCB_IN(dcb_sio_base) <= SIO_AUDIO;
 SIO_AUDIO_SIGNED <= DCB_OUT(dcb_sio_base);

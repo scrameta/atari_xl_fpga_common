@@ -28,7 +28,7 @@ GENERIC
 
 	pokeys : integer := 1;                                -- 1, 2 or 4
 	enable_covox : integer := 0;
-	enable_sid : integer := 0;                            -- 2=two sid8580. 1 (PokeyMAX's) needs its tables, which aren't here yet
+	enable_sid : integer := 0;                            -- PokeyMAX's two, 6581 or 8580. For cycle_length 32
 	enable_psg : integer := 0;
 	enable_sample : integer := 0;
 	enable_copper : integer := 0;                         -- with enable_sample
@@ -92,7 +92,7 @@ END pokeymax_atari;
 
 ARCHITECTURE vhdl OF pokeymax_atari IS
 	-- 0: PokeyMAX has only its first 16 addresses
-	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid/=0 or enable_psg=1 or enable_sample=1);
+	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid=1 or enable_psg=1 or enable_sample=1);
 
 	-- bus registers
 	signal request_reg : std_logic;
@@ -123,6 +123,10 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal adpcm_step_request : std_logic;
 	signal adpcm_step_ready : std_logic;
 	signal adpcm_step_addr : std_logic_vector(6 downto 0);
+	signal sid_rom_request : std_logic_vector(1 downto 0);
+	signal sid_rom_ready : std_logic_vector(1 downto 0);
+	signal sid_rom_addr1 : std_logic_vector(16 downto 0);
+	signal sid_rom_addr2 : std_logic_vector(16 downto 0);
 	signal psg_profile_request : std_logic;
 	signal psg_profile_ready : std_logic;
 	signal psg_profile_addr : std_logic_vector(6 downto 0);
@@ -136,7 +140,7 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal cache_pokey1_do : std_logic_vector(7 downto 0);
 	signal cache_pokey2_do : std_logic_vector(7 downto 0);
 BEGIN
-	assert enable_sid/=1 report "pokeymax_atari: PokeyMAX's own SID needs its tables, use enable_sid=2" severity failure;
+	assert enable_sid=0 or cycle_length=32 report "pokeymax_atari: the filter tables of PokeyMAX's SID are for 32 clocks per cycle" severity warning;
 
 	-- register
 	process(CLK,RESET_N)
@@ -189,6 +193,10 @@ BEGIN
 	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
 
 	tables : entity work.pokeymax_tables
+	GENERIC MAP
+	(
+		enable_sid => enable_sid
+	)
 	PORT MAP
 	(
 		CLK => CLK,
@@ -208,6 +216,11 @@ BEGIN
 		PSG_PROFILE_READY => psg_profile_ready,
 		PSG_PROFILE_ADDR => psg_profile_addr,
 
+		SID_ROM_REQUEST => sid_rom_request,
+		SID_ROM_READY => sid_rom_ready,
+		SID_ROM_ADDR1 => sid_rom_addr1,
+		SID_ROM_ADDR2 => sid_rom_addr2,
+
 		DATA_OUT => table_data
 	);
 
@@ -217,6 +230,7 @@ BEGIN
 		pokeys => pokeys,
 		enable_amy => 0,
 		enable_sid => enable_sid,
+		sid_wave_logic => 2, -- the small formula
 		enable_psg => enable_psg,
 		enable_covox => enable_covox,
 		enable_sample => enable_sample,
@@ -304,10 +318,10 @@ BEGIN
 		ADPCM_STEP_READY => adpcm_step_ready,
 		ADPCM_STEP_ADDR => adpcm_step_addr,
 
-		SID_ROM_REQUEST => open,
-		SID_ROM_READY => "00",
-		SID_ROM_ADDR1 => open,
-		SID_ROM_ADDR2 => open,
+		SID_ROM_REQUEST => sid_rom_request,
+		SID_ROM_READY => sid_rom_ready,
+		SID_ROM_ADDR1 => sid_rom_addr1,
+		SID_ROM_ADDR2 => sid_rom_addr2,
 
 		PSG_PROFILE_REQUEST => psg_profile_request,
 		PSG_PROFILE_READY => psg_profile_ready,
