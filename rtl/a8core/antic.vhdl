@@ -45,6 +45,7 @@ PORT
 	AN : OUT STD_LOGIC_VECTOR(2 downto 0);
 	COLOUR_CLOCK_OUT : out std_logic;
 	HIGHRES_COLOUR_CLOCK_OUT : out std_logic; -- 2x to allow for half pixel modes
+	VBXE_COLOUR_CLOCK_OUT : out std_logic; -- 4x to allow for VBXE highres pixel mode
 	
 	-- DMA fetch
 	dma_fetch_out : out std_logic;
@@ -434,6 +435,7 @@ ARCHITECTURE vhdl OF antic IS
 	signal penh_reg : std_logic_vector(7 downto 0);
 	
 	-- colour clocks
+	signal colour_clock_4x : std_logic;
 	signal colour_clock_2x : std_logic;
 	signal colour_clock_1x : std_logic;
 	
@@ -605,6 +607,7 @@ BEGIN
 	process(colour_clock_shift_reg, ANTIC_ENABLE_179)		
 		variable reduce_1x : std_logic_vector(1 downto 0);
 		variable reduce_2x : std_logic_vector(1 downto 0);
+		variable reduce_4x : std_logic_vector(3 downto 0);
 	begin
 		colour_clock_shift_next(cycle_length-1 downto 0) <= colour_clock_shift_reg(cycle_length-2 downto 0)&'0';
 
@@ -622,6 +625,13 @@ BEGIN
 		reduce_2x(1) := colour_clock_shift_reg(3*cycle_length/4-1);
 
 		colour_clock_2x <= or_reduce(reduce_1x&reduce_2x);
+
+		reduce_4x(0) := colour_clock_shift_reg(1*cycle_length/8-1);
+		reduce_4x(1) := colour_clock_shift_reg(3*cycle_length/8-1);
+		reduce_4x(2) := colour_clock_shift_reg(5*cycle_length/8-1);
+		reduce_4x(3) := colour_clock_shift_reg(7*cycle_length/8-1);
+
+		colour_clock_4x <= or_reduce(reduce_1x&reduce_2x&reduce_4x);
 	end process;
 
 	dmactl_delayed_enabled <= dmactl_delayed_reg(5);
@@ -1759,6 +1769,7 @@ BEGIN
 	
 	COLOUR_CLOCK_OUT <= colour_clock_1x;
 	HIGHRES_COLOUR_CLOCK_OUT <= colour_clock_2x;
+	VBXE_COLOUR_CLOCK_OUT <= colour_clock_4x;
 
 	vcount_out <= vcount_reg;
 	hcount_out <= hcount_reg;
