@@ -12,8 +12,8 @@ use ieee.numeric_std.all;
 ENTITY gtia IS
 GENERIC
 (
-	-- When a write to PRIOR(7:6) during a line changes the mode. 0,0 is what this core has always done
-	-- 1,1 is Wojciech Mostowski's timing, which matches the Altirra manual better on paper
+	-- When a write to PRIOR(7:6) during a line changes the mode. Measurements are in doc/gtia-prior-timing.
+	-- 0,0 is what this core did before. 1,1 is Wojciech Mostowski's timing
 	PRIOR_EARLY : integer := 1; -- 1:the mode changes one colour clock earlier, as measured on a PAL 600XL
 	PRIOR_HOLD : integer := 0 -- 1:the first colour clock after leaving modes 9/11 repeats the previous playfield pixel
 );
