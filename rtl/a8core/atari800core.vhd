@@ -32,6 +32,7 @@ ENTITY atari800core IS
 		copper : integer := 0; -- 1:copper, needs sample
 		sample_ram_fast_bits : integer := 0; -- the first 2**n bytes of the sample RAM are in block RAM instead: faster for the copper
 		sio_fifo : integer := 0;
+		amy : integer := 0; -- 1:amy, needs cycle_length 32
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
 		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
 		internal_ram : integer := 0; 
@@ -439,6 +440,7 @@ GENERIC MAP(cycle_length => cycle_length,
 		 enable_copper => copper,
 		 enable_sio_fifo => sio_fifo,
 		 enable_routing => audio_routing,
+		 enable_amy => amy,
 		 sample_ram_fast_bits => sample_ram_fast_bits,
 		 version => pokeymax_version)
 PORT MAP(CLK => CLK,
