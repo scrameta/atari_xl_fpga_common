@@ -5,12 +5,13 @@
 -- please contact me for explicit permission at scrameta (gmail).
 -- This applies for source and binary form and derived works.
 ---------------------------------------------------------------------------
+-- The Atari cores' own mixer. PokeyMAX's is in rtl/pokeymax, and is to replace this one.
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use IEEE.STD_LOGIC_MISC.all;
 
-ENTITY pokey_mixer_mux IS
+ENTITY pokey_mixer_mux_old IS
 PORT 
 ( 
 	CLK : IN STD_LOGIC;
@@ -39,9 +40,9 @@ PORT
 	VOLUME_OUT_L : OUT STD_LOGIC_vector(15 downto 0);
 	VOLUME_OUT_R : OUT STD_LOGIC_vector(15 downto 0)
 );
-END pokey_mixer_mux;
+END pokey_mixer_mux_old;
 
-ARCHITECTURE vhdl OF pokey_mixer_mux IS
+ARCHITECTURE vhdl OF pokey_mixer_mux_old IS
 	signal LEFT_CHANNEL_NEXT : STD_LOGIC;
 	signal LEFT_CHANNEL_REG : STD_LOGIC;
 
@@ -116,7 +117,7 @@ BEGIN
 END PROCESS;
 
 -- shared mixer
-shared_pokey_mixer : entity work.pokey_mixer
+shared_pokey_mixer : entity work.pokey_mixer_old
 	port map
 	(
 		CLK => CLK, -- takes 2 cycles...

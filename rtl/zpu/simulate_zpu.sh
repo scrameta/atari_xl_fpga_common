@@ -37,13 +37,13 @@ if [ ! -e $name.wdb -o "$1" != "-view" ]; then
 	cp "../../components/syncreset_enable_divider.vhd" .
 	cp "../../components/synchronizer.vhdl" .
 
-	cp "../../a8core/pokey.vhdl" .
-	cp "../../a8core/pokey_keyboard_scanner.vhdl" .
-	cp "../../a8core/pokey_countdown_timer.vhdl" .
-	cp "../../a8core/pokey_noise_filter.vhdl" .
-	cp "../../a8core/pokey_poly_4.vhdl" .
-	cp "../../a8core/pokey_poly_5.vhdl" .
-	cp "../../a8core/pokey_poly_17_9.vhdl" .
+	cp "../../pokeymax/pokey/pokey.vhdl" .
+	cp "../../pokeymax/pokey/pokey_keyboard_scanner.vhdl" .
+	cp "../../pokeymax/pokey/pokey_countdown_timer.vhdl" .
+	cp "../../pokeymax/pokey/pokey_noise_filter.vhdl" .
+	cp "../../pokeymax/pokey/pokey_poly_4.vhdl" .
+	cp "../../pokeymax/pokey/pokey_poly_5.vhdl" .
+	cp "../../pokeymax/pokey/pokey_poly_17_9.vhdl" .
 
         # set up project definition file
 	ls *.vhd* | perl -e 'while (<>){s/(.*)/vhdl work $1/;print $_;}' | cat > $name.prj

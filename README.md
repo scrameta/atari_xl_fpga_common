@@ -40,6 +40,7 @@ controller, board-specific I/O) wrapped around what lives here.
 | Path | Description |
 | --- | --- |
 | `rtl/a8core` | The main Atari 800XL/5200 core RTL. |
+| `rtl/pokeymax` | The PokeyMAX core (`pokeymax_core.vhdl`): POKEY, SID, PSG, AMY, samples with the copper, Covox and the mixer, with test benches (`tb_*/run.sh`). `rtl/a8core` takes its POKEY from `rtl/pokeymax/pokey`. The PokeyMAX board is in atari_xl_fpga. |
 | `rtl/components` | Shared, largely Atari-agnostic building blocks used by the core. |
 | `rtl/zpu` | ZPU soft-core plus the extra functionality (drive emulator, timers, menus, etc.). |
 | `rtl/romgen` | ROM generation helpers. |
