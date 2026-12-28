@@ -162,8 +162,7 @@ signal p2_next : std_logic_vector(7 downto 0);
 signal p3_reg : std_logic_vector(7 downto 0);
 signal p3_next : std_logic_vector(7 downto 0);
 
-signal memc_window_address_start : std_logic_vector(15 downto 0);
-signal memc_window_address_end : std_logic_vector(15 downto 0);
+signal memac_window_a : std_logic_vector(15 downto 0); -- which 4K pages window A covers
 signal memac_check_a : std_logic;
 signal memac_check_b : std_logic;
 
@@ -585,56 +584,33 @@ port map (
 	blitter_irqc => blitter_irqc
 );
 
-memc_window_address_start <= memc_reg(7 downto 4) & x"000";
-memc_window_address_end <=
-	memc_reg(7 downto 4) & x"FFF" when memc_reg(1 downto 0) = "00" else
-	x"1FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"0" else
-	x"2FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"1" else
-	x"3FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"2" else
-	x"4FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"3" else
-	x"5FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"4" else
-	x"6FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"5" else
-	x"7FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"6" else
-	x"8FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"7" else
-	x"9FFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"8" else
-	x"AFFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"9" else
-	x"BFFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"A" else
-	x"CFFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"B" else
-	x"DFFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"C" else
-	x"EFFF" when memc_reg(1 downto 0) = "01" and memc_reg(7 downto 4) = x"D" else
-	x"FFFF" when memc_reg(1 downto 0) = "01" else
-	x"3FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"0" else
-	x"4FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"1" else
-	x"5FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"2" else
-	x"6FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"3" else
-	x"7FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"4" else
-	x"8FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"5" else
-	x"9FFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"6" else
-	x"AFFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"7" else
-	x"BFFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"8" else
-	x"CFFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"9" else
-	x"DFFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"A" else
-	x"EFFF" when memc_reg(1 downto 0) = "10" and memc_reg(7 downto 4) = x"B" else
-	x"FFFF" when memc_reg(1 downto 0) = "10" else
-	x"7FFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"0" else
-	x"8FFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"1" else
-	x"9FFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"2" else
-	x"AFFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"3" else
-	x"BFFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"4" else
-	x"CFFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"5" else
-	x"DFFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"6" else
-	x"EFFF" when memc_reg(1 downto 0) = "11" and memc_reg(7 downto 4) = x"7" else
-	x"FFFF";
+-- Window A is 1, 2, 4 or 8 pages from memc_reg(7 downto 4), and stops at the top of memory. Worked out from the
+-- registers alone, so the address, which is late, only has to pick a bit.
+process(memc_reg)
+	variable first_page : integer range 0 to 15;
+	variable pages : integer range 1 to 8;
+begin
+	first_page := to_integer(unsigned(memc_reg(7 downto 4)));
+	case memc_reg(1 downto 0) is
+	when "00" => pages := 1;
+	when "01" => pages := 2;
+	when "10" => pages := 4;
+	when others => pages := 8;
+	end case;
+	memac_window_a <= (others=>'0');
+	for i in 0 to 15 loop
+		if i >= first_page and i < first_page + pages then
+			memac_window_a(i) <= '1';
+		end if;
+	end loop;
+end process;
 
 r_out <= data_color_r & '0';
 g_out <= data_color_g & '0';
 b_out <= data_color_b & '0';
 
-memac_check_a <= '1' when
-	(unsigned(memac_address) >= unsigned(memc_window_address_start)) and
-	(unsigned(memac_address) <= unsigned(memc_window_address_end)) and
-	((mems_reg(7) and ((memc_reg(3) and memac_cpu_access) or (memc_reg(2) and memac_antic_access))) = '1')
-	else '0';
+memac_check_a <= memac_window_a(to_integer(unsigned(memac_address(15 downto 12)))) and
+	mems_reg(7) and ((memc_reg(3) and memac_cpu_access) or (memc_reg(2) and memac_antic_access));
 
 memac_check_b <= 
 	not(memac_address(15)) and memac_address(14) and ((memb_reg(7) and memac_cpu_access) or (memb_reg(6) and memac_antic_access));
