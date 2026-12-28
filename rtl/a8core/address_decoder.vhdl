@@ -137,7 +137,7 @@ PORT
 	RAM_REQUEST : out std_logic;
 	ROM_REQUEST : out std_logic;
 	PBI_REQUEST : out std_logic;
-	POKEY_REQUEST : out std_logic; -- PokeyMAX takes a clock longer than the other chips, or more
+	POKEY_REQUEST : out std_logic; -- PokeyMAX takes 3 clocks longer than the other chips, or more
 	POKEY_ADDR : out std_logic_vector(7 downto 0);
 	POKEY_WRITE_N : out std_logic;
 	
