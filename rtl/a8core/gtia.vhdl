@@ -38,7 +38,6 @@ PORT
 	GTIA_XCOLOR : IN STD_LOGIC := '0';
 
 	-- ANTIC interface
-	COLOUR_CLOCK_ORIGINAL : in std_logic;
 	COLOUR_CLOCK : in std_logic;
 	COLOUR_CLOCK_HIGHRES : in std_logic;
 	AN : IN STD_LOGIC_VECTOR(2 downto 0);
@@ -367,7 +366,6 @@ ARCHITECTURE vhdl OF gtia IS
 	signal prior6_prev : std_logic;
 	signal prior6_hold : std_logic;
 	signal prior_enable : std_logic;
-	signal prior_longer_enable : std_logic;	
 
 	signal vdelay_next : std_logic_vector(7 downto 0);
 	signal vdelay_reg : std_logic_vector(7 downto 0);
@@ -483,8 +481,6 @@ ARCHITECTURE vhdl OF gtia IS
 	signal invisible_clip_adj : std_logic;
 
 	-- antic input decode
-	signal an_prev3_next : std_logic_vector(2 downto 0);
-	signal an_prev3_reg : std_logic_vector(2 downto 0);	
 	signal an_prev2_next : std_logic_vector(2 downto 0);
 	signal an_prev2_reg : std_logic_vector(2 downto 0);	
 	signal an_prev_next : std_logic_vector(2 downto 0);
@@ -550,8 +546,6 @@ ARCHITECTURE vhdl OF gtia IS
 	constant pmg_dma_instruction : std_logic_vector(2 downto 0) := "110";	
 
 	-- work out which an section we are in for gtia modes
-	signal hpos_alt_reg : std_logic;
-	signal hpos_alt_next : std_logic;
 
 	signal set_prior_adj : std_logic_vector(4 downto 0);
 	signal set_bk_adj : std_logic;
@@ -687,7 +681,6 @@ begin
 			
 			an_prev_reg <= (others=>'0');
 			an_prev2_reg <= (others=>'0');
-			an_prev3_reg <= (others=>'0');
 			
 			highres_reg <= '0';
 			active_hr_reg <= (others=>'0');
@@ -743,7 +736,6 @@ begin
 			 colbk_snap_reg <= (others=>'0');
 			 prior_snap_reg <= (others=>'0');
 
-			hpos_alt_reg <= '0';
 			
 			invisible_live_reg <= '0';
 			gtia_prior_reg <= (others => '0');
@@ -809,7 +801,6 @@ begin
 			
 			an_prev_reg <= an_prev_next;
 			an_prev2_reg <= an_prev2_next;
-			an_prev3_reg <= an_prev3_next;
 	
 			highres_reg <= highres_next;
 			active_hr_reg <= active_hr_next;
@@ -865,7 +856,6 @@ begin
 			 colbk_snap_reg <=  colbk_snap_next;
 			 prior_snap_reg <=  prior_snap_next;
 
-			hpos_alt_reg <= hpos_alt_next;
 
 			invisible_live_reg <= invisible_live_next;
 			gtia_prior_reg <= gtia_prior_next;
@@ -878,22 +868,8 @@ begin
 		generic map(width=>5)
 		port map (addr_in=>addr, addr_decoded=>addr_decoded);
 
-	-- odd/even hpos - for gtia modes
-	process(hpos_alt_reg, colour_clock, reset_counter)
-	begin
-		hpos_alt_next <= hpos_alt_reg;
-		if (colour_clock='1') then
-			hpos_alt_next <= not(hpos_alt_reg);
-		end if;
-
-		if (reset_counter='1') then
-			hpos_alt_next <= '0';
-		end if;
-	end process;
-	
-		
 	-- decode antic input
-	process (AN, COLOUR_CLOCK, COLOUR_CLOCK_ORIGINAL, an_prev_reg, an_prev2_reg, an_prev3_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, prior6_hold, hpos_alt_reg, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
+	process (AN, COLOUR_CLOCK, an_prev_reg, an_prev2_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, prior6_hold, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
 	begin	
 		hblank_next <= hblank_reg;
 		reset_counter <= '0';
@@ -910,7 +886,6 @@ begin
 		-- for gtia modes
 		an_prev_next <= an_prev_reg;
 		an_prev2_next <= an_prev2_reg;
-		an_prev3_next <= an_prev3_reg;
 		
 		-- decoded AN
 		visible_live <= '0';
@@ -937,7 +912,6 @@ begin
 			hblank_next <= '0';
 			an_prev_next <= an;
 			an_prev2_next <= an_prev_reg;
-			an_prev3_next <= an_prev2_reg;
 			
 			active_pm0_live <= active_p0_live or (active_m0_live and not(prior_delayed_reg(4)));
 			active_pm1_live <= active_p1_live or (active_m1_live and not(prior_delayed_reg(4)));
@@ -1000,7 +974,7 @@ begin
 						active_pf3_collision_live <= '0';						
 						active_bk_live <= '1';
 						
-						if (hpos_alt_reg = '1') then
+						if (hpos_reg(0) = '1') then
 							active_bk_modify_next(3 downto 0) <= an_prev_reg(1 downto 0)&an(1 downto 0);
 						else
 							active_bk_modify_next(3 downto 0) <= active_bk_modify_reg(3 downto 0);
@@ -1010,7 +984,7 @@ begin
 						-- playfield collisions
 						-- no missile/player collisions from 'playfield' data though		
 						-- offset by 1 colour clock...
-						if (hpos_alt_reg = '1') then
+						if (hpos_reg(0) = '1') then
 							active_bk_live <= '0';
 							active_pf0_live <= '0';
 							active_pf1_live <= '0';
@@ -1088,7 +1062,7 @@ begin
 						active_pf2_live <= '0';
 						active_pf2_collision_live <= '0';
 						active_pf3_collision_live <= '0';	
-						if (hpos_alt_reg = '1') then
+						if (hpos_reg(0) = '1') then
 							active_bk_modify_next(7 downto 4) <= an_prev_reg(1 downto 0)&an(1 downto 0);
 						else
 							active_bk_modify_next(7 downto 4) <= active_bk_modify_reg(7 downto 4);
@@ -1155,7 +1129,7 @@ begin
 			end if;
 			
 			-- during vblank we reset our own counter - since Antic does not clear hblank_reg
-			if (hpos_reg = X"E3" and COLOUR_CLOCK_ORIGINAL='1') then
+			if (hpos_reg = X"E3") then
 				reset_counter <= '1';
 				counter_load_value <= X"00";
 			end if;
@@ -1166,7 +1140,7 @@ begin
 	-- hpos
 	counter_hpos : simple_counter
 		generic map (COUNT_WIDTH=>8)
-		port map (clk=>clk, reset_n=>reset_n, increment=>COLOUR_CLOCK_ORIGINAL, load=>reset_counter, load_value=>counter_load_value, current_value=>hpos_reg);
+		port map (clk=>clk, reset_n=>reset_n, increment=>COLOUR_CLOCK, load=>reset_counter, load_value=>counter_load_value, current_value=>hpos_reg);
 	
 	-- visible region treatment, from Antic and from the user
 	process(hpos_reg, clip_sides)
@@ -1239,15 +1213,15 @@ begin
 
 	hsync_delay : delay_line
 		generic map (COUNT=>15)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hsync_start,enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hsync_end);	
+		port map(clk=>clk,sync_reset=>'0',data_in=>hsync_start,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hsync_end);	
 		
 	csync_delay : delay_line
 		generic map (COUNT=>15)
-		port map(clk=>clk,sync_reset=>'0',data_in=>csync_start,enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>csync_end);			
+		port map(clk=>clk,sync_reset=>'0',data_in=>csync_start,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>csync_end);			
 
 	burst_delay : delay_line
 		generic map (COUNT=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>burst_start,enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>burst_end);	
+		port map(clk=>clk,sync_reset=>'0',data_in=>burst_start,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>burst_end);	
 
 	-- pmg dma
 	process(CPU_ENABLE_ORIGINAL,antic_fetch,memory_data_in,hsync_start,pmg_dma_state_reg,gractl_reg,odd_scanline_reg,vdelay_reg,grafm_reg, visible_live,hpos_reg, hblank_reg)
@@ -1332,26 +1306,26 @@ begin
 	-- pmg display - same for all pmgs
 	-- TODO: priority
 	player0 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposp0_delayed_reg,size=>sizep0_delayed_reg(1 downto 0),bitmap=>grafp0_reg, output=>active_p0_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp0_delayed_reg,size=>sizep0_delayed_reg(1 downto 0),bitmap=>grafp0_reg, output=>active_p0_live);	
 	player1 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposp1_delayed_reg,size=>sizep1_delayed_reg(1 downto 0),bitmap=>grafp1_reg, output=>active_p1_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp1_delayed_reg,size=>sizep1_delayed_reg(1 downto 0),bitmap=>grafp1_reg, output=>active_p1_live);	
 	player2 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposp2_delayed_reg,size=>sizep2_delayed_reg(1 downto 0),bitmap=>grafp2_reg, output=>active_p2_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp2_delayed_reg,size=>sizep2_delayed_reg(1 downto 0),bitmap=>grafp2_reg, output=>active_p2_live);	
 	player3 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposp3_delayed_reg,size=>sizep3_delayed_reg(1 downto 0),bitmap=>grafp3_reg, output=>active_p3_live);				
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp3_delayed_reg,size=>sizep3_delayed_reg(1 downto 0),bitmap=>grafp3_reg, output=>active_p3_live);				
 
 	grafm_reg10_extended <= grafm_reg(1 downto 0)&"000000";
 	grafm_reg32_extended <= grafm_reg(3 downto 2)&"000000";
 	grafm_reg54_extended <= grafm_reg(5 downto 4)&"000000";
 	grafm_reg76_extended <= grafm_reg(7 downto 6)&"000000";
 	missile0 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposm0_delayed_reg,size=>sizem_delayed_reg(1 downto 0),bitmap=>grafm_reg10_extended, output=>active_m0_live);
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposm0_delayed_reg,size=>sizem_delayed_reg(1 downto 0),bitmap=>grafm_reg10_extended, output=>active_m0_live);
 	missile1 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposm1_delayed_reg,size=>sizem_delayed_reg(3 downto 2),bitmap=>grafm_reg32_extended, output=>active_m1_live);
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposm1_delayed_reg,size=>sizem_delayed_reg(3 downto 2),bitmap=>grafm_reg32_extended, output=>active_m1_live);
 	missile2 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposm2_delayed_reg,size=>sizem_delayed_reg(5 downto 4),bitmap=>grafm_reg54_extended, output=>active_m2_live);
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposm2_delayed_reg,size=>sizem_delayed_reg(5 downto 4),bitmap=>grafm_reg54_extended, output=>active_m2_live);
 	missile3 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK_ORIGINAL,live_position=>hpos_reg,player_position=>hposm3_delayed_reg,size=>sizem_delayed_reg(7 downto 6),bitmap=>grafm_reg76_extended, output=>active_m3_live);
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposm3_delayed_reg,size=>sizem_delayed_reg(7 downto 6),bitmap=>grafm_reg76_extended, output=>active_m3_live);
 		
 	-- calculate atari colour
 	priority_store : gtia_priority_store
@@ -1924,8 +1898,7 @@ begin
 
 	prior_delayed_reg(5 downto 0) <= prior_snap_reg(5 downto 0);
 
-	prior_enable <= COLOUR_CLOCK_HIGHRES when PRIOR_EARLY=1 else COLOUR_CLOCK_ORIGINAL;
-	prior_longer_enable <= COLOUR_CLOCK when PRIOR_EARLY=1 else COLOUR_CLOCK_ORIGINAL;
+	prior_enable <= COLOUR_CLOCK_HIGHRES when PRIOR_EARLY=1 else COLOUR_CLOCK;
 	prior6_hold <= prior6_prev when PRIOR_HOLD=1 else '0';
 
 	prior_long_delay : wide_delay_line
@@ -1934,7 +1907,7 @@ begin
 
 	prior_longer_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(7 downto 6),enable=>prior_longer_enable,reset_n=>reset_n,data_out=>prior_delayed2_reg(7 downto 6));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>prior_snap_reg(7 downto 6),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>prior_delayed2_reg(7 downto 6));		
 
 	prior6_delay : delay_line
 		generic map (COUNT=>1)
@@ -1970,48 +1943,47 @@ begin
 		generic map (COUNT=>1, WIDTH=>8)
 		port map(clk=>clk,sync_reset=>'0',data_in=>colpf3_snap_reg,enable=>COLOUR_CLOCK_HIGHRES,reset_n=>reset_n,data_out=>colpf3_adj);
 
-	-- TODO - shouldn't these be COLOUR_CLOCK delayed?
 	hposp0_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposp0_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposp0_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposp0_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposp0_delayed_reg(7 downto 0));		
 	hposp1_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposp1_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposp1_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposp1_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposp1_delayed_reg(7 downto 0));		
 	hposp2_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposp2_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposp2_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposp2_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposp2_delayed_reg(7 downto 0));		
 	hposp3_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposp3_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposp3_delayed_reg(7 downto 0));				
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposp3_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposp3_delayed_reg(7 downto 0));				
 
 	hposm0_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposm0_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposm0_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposm0_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposm0_delayed_reg(7 downto 0));		
 	hposm1_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposm1_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposm1_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposm1_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposm1_delayed_reg(7 downto 0));		
 	hposm2_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposm2_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposm2_delayed_reg(7 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposm2_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposm2_delayed_reg(7 downto 0));		
 	hposm3_delay : wide_delay_line
 		generic map (COUNT=>3, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>hposm3_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>hposm3_delayed_reg(7 downto 0));				
+		port map(clk=>clk,sync_reset=>'0',data_in=>hposm3_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>hposm3_delayed_reg(7 downto 0));				
 		
 	sizep0_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>sizep0_snap_reg(1 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>sizep0_delayed_reg(1 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>sizep0_snap_reg(1 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizep0_delayed_reg(1 downto 0));		
 	sizep1_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>sizep1_snap_reg(1 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>sizep1_delayed_reg(1 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>sizep1_snap_reg(1 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizep1_delayed_reg(1 downto 0));		
 	sizep2_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>sizep2_snap_reg(1 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>sizep2_delayed_reg(1 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>sizep2_snap_reg(1 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizep2_delayed_reg(1 downto 0));		
 	sizep3_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>2)
-		port map(clk=>clk,sync_reset=>'0',data_in=>sizep3_snap_reg(1 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>sizep3_delayed_reg(1 downto 0));		
+		port map(clk=>clk,sync_reset=>'0',data_in=>sizep3_snap_reg(1 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizep3_delayed_reg(1 downto 0));		
 	sizem_delay : wide_delay_line
 		generic map (COUNT=>2, WIDTH=>8)
-		port map(clk=>clk,sync_reset=>'0',data_in=>sizem_snap_reg(7 downto 0),enable=>COLOUR_CLOCK_ORIGINAL,reset_n=>reset_n,data_out=>sizem_delayed_reg(7 downto 0));				
+		port map(clk=>clk,sync_reset=>'0',data_in=>sizem_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizem_delayed_reg(7 downto 0));				
 		
 	-- joystick
 	process(trig_reg, trig, gractl_reg)
