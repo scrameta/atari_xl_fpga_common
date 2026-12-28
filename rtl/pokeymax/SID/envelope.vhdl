@@ -14,7 +14,7 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use IEEE.STD_LOGIC_MISC.all;
 
-ENTITY SID_envelope_step IS
+ENTITY SID_envelope IS
 PORT
 (
 	CLK : IN STD_LOGIC;
@@ -36,9 +36,9 @@ PORT
 	DELAY_LFSR : OUT STD_LOGIC_VECTOR(14 downto 0);
 	TAPKEY : OUT STD_LOGIC_VECTOR(3 downto 0)
 );
-END SID_envelope_step;
+END SID_envelope;
 
-ARCHITECTURE vhdl OF SID_envelope_step IS
+ARCHITECTURE vhdl OF SID_envelope IS
 	constant state_attack : std_logic_vector(1 downto 0) := "00";
 	constant state_decay : std_logic_vector(1 downto 0) := "10";
 	constant state_release : std_logic_vector(1 downto 0) := "11";
