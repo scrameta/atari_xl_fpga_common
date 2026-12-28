@@ -119,6 +119,10 @@ ARCHITECTURE vhdl OF sample_ram_slow IS
 	signal read_data_reg : std_logic_vector(7 downto 0);
 	signal read_data_next : std_logic_vector(7 downto 0);
 
+	signal ram_request_reg : std_logic;
+	signal ram_request_next : std_logic;
+	signal ram_urgent_reg : std_logic;
+	signal ram_urgent_next : std_logic;
 	signal ram_ready_reg : std_logic;
 	signal ram_ready_next : std_logic;
 	signal ram_data_reg : std_logic_vector(7 downto 0);
@@ -146,6 +150,8 @@ BEGIN
 			dma_ready_reg <= '0';
 			copper_ready_reg <= '0';
 			read_data_reg <= (others=>'0');
+			ram_request_reg <= '0';
+			ram_urgent_reg <= '1';
 			ram_ready_reg <= '0';
 			ram_data_reg <= (others=>'0');
 		elsif (clk'event and clk='1') then
@@ -164,6 +170,8 @@ BEGIN
 			dma_ready_reg <= dma_ready_next;
 			copper_ready_reg <= copper_ready_next;
 			read_data_reg <= read_data_next;
+			ram_request_reg <= ram_request_next;
+			ram_urgent_reg <= ram_urgent_next;
 			ram_ready_reg <= ram_ready_next;
 			ram_data_reg <= ram_data_next;
 		end if;
@@ -323,6 +331,10 @@ BEGIN
 
 	data_in <= fast_data when fast_reg='1' else ram_data_reg;
 
+	-- next state: the RAM's request, in registers as the arbitration in the Atari core is on its longest path
+	ram_request_next <= '1' when client_next/=client_none and fast_next='0' and ram_ready_next='0' else '0';
+	ram_urgent_next <= cpu_write_next or not(cpu_read_valid_next);
+
 	-- output
 	CPU_READ_DATA <= cpu_read_data_reg;
 	CPU_WRITE_BUSY <= cpu_write_reg;
@@ -332,8 +344,8 @@ BEGIN
 	COPPER_READY <= copper_ready_reg;
 	READ_DATA <= read_data_reg;
 
-	RAM_REQUEST <= '1' when client_reg/=client_none and fast_reg='0' and ram_ready_reg='0' else '0';
-	RAM_URGENT <= cpu_write_reg or not(cpu_read_valid_reg);
+	RAM_REQUEST <= ram_request_reg;
+	RAM_URGENT <= ram_urgent_reg;
 	RAM_WRITE_ENABLE <= write_enable_reg;
 	RAM_ADDR <= addr_reg;
 	RAM_WRITE_DATA <= write_data_reg;
