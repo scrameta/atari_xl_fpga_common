@@ -36,6 +36,7 @@ GENERIC
 	enable_covox : integer := 0;
 	enable_sample : integer := 0;
 	enable_flash : integer := 0;
+	enable_settings : integer := 0;                       -- 1: load the saved settings also without enable_flash
 	enable_adc : integer := 0;
 	enable_routing : integer := 0;
 	enable_amy : integer := 0;
@@ -62,7 +63,7 @@ PORT
 	FLASH_REGS_DO : IN STD_LOGIC_VECTOR(7 downto 0);      -- B, D-F: config_flash
 	SIO_EXT_DO : IN STD_LOGIC_VECTOR(7 downto 0);         -- SIOBORDER, SIOCTL, SIODIV, SIOTHR: POKEY 1
 
-	-- saved settings from flash, two words
+	-- saved settings, two words
 	LOAD_ENABLE : IN STD_LOGIC;
 	LOAD_ADDR : IN STD_LOGIC_VECTOR(0 downto 0);
 	LOAD_DATA : IN STD_LOGIC_VECTOR(31 downto 0);
@@ -264,7 +265,7 @@ BEGIN
 		restrict2_next <= restrict2_reg;
 		channel_en_next <= channel_en_reg;
 
-		if (enable_flash=1 and LOAD_ENABLE='1') then
+		if ((enable_flash=1 or enable_settings=1) and LOAD_ENABLE='1') then
 			case LOAD_ADDR is
 				when "0" =>
 					saturate_next <= LOAD_DATA(0);

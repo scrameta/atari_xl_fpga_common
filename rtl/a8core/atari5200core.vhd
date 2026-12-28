@@ -41,8 +41,7 @@ ENTITY atari5200core IS
 		VIDEO_START_OF_FIELD : out std_logic;
 		VIDEO_ODD_LINE : out std_logic;
 
-		-- AUDIO OUT - Pokey/GTIA 1-bit and Covox all mixed
-		-- TODO - choose stereo/mono pokey
+		-- AUDIO OUT - Pokey, signed
 		AUDIO_L : OUT std_logic_vector(15 downto 0);
 		AUDIO_R : OUT std_logic_vector(15 downto 0);
 
@@ -210,11 +209,10 @@ SIGNAL	POKEY_IRQ :  STD_LOGIC;
 
 SIGNAL	POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CACHE_POKEY_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
-SIGNAL	POKEY_WRITE_ENABLE :  STD_LOGIC;
-signal POKEY1_CHANNEL0 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL1 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL2 : std_logic_vector(3 downto 0);
-signal POKEY1_CHANNEL3 : std_logic_vector(3 downto 0);
+SIGNAL	POKEY_REQUEST :  STD_LOGIC;
+SIGNAL	POKEY_REQUEST_COMPLETE :  STD_LOGIC;
+SIGNAL	POKEY_ADDR :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	POKEY_WRITE_N :  STD_LOGIC;
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -292,26 +290,44 @@ PORT MAP(CLK => CLK,
 		 DATA_OUT => ANTIC_DO,
 		 dma_address_out => ANTIC_ADDR);
 
-pokey_mixer : entity work.pokey_mixer_mux_old
+-- PokeyMAX with nothing but one pokey
+pokeymax1 : entity work.pokeymax_atari
+GENERIC MAP(cycle_length => cycle_length)
 PORT MAP(CLK => CLK,
-		 ENABLE_179 => ENABLE_179_MEMWAIT,
+		 RESET_N => RESET_N,
+		 ENABLE_CYCLE => ENABLE_179_MEMWAIT,
+		 REQUEST => POKEY_REQUEST,
+		 ADDR => POKEY_ADDR,
+		 WRITE_N => POKEY_WRITE_N,
+		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
+		 ACK => POKEY_REQUEST_COMPLETE,
+		 DATA_OUT => POKEY_DO,
+		 CACHE_DATA_OUT => CACHE_POKEY_DO,
+		 IRQ_N => POKEY_IRQ,
+		 PAL => '0',
+		 SETTINGS => x"1F003F2204BC5031",
+		 SIO_RXD => SIO_RXD,
+		 SIO_TXD => SIO_TXD,
+		 SIO_CLOCKIN_IN => '1',
+		 SIO_CLOCKIN_OUT => open,
+		 SIO_CLOCKIN_OE => open,
+		 SIO_CLOCKOUT => open,
+		 KEYBOARD_SCAN => KEYBOARD_SCAN,
+		 KEYBOARD_RESPONSE => KEYBOARD_RESPONSE,
+		 POT_IN => POT_IN,
+		 POT_RESET => POT_RESET,
 		 GTIA_SOUND => '0',
 		 SIO_AUDIO => "00000000",
-		 CHANNEL_L_0 => POKEY1_CHANNEL0,
-		 CHANNEL_L_1 => POKEY1_CHANNEL1,
-		 CHANNEL_L_2 => POKEY1_CHANNEL2,
-		 CHANNEL_L_3 => POKEY1_CHANNEL3,
-		 COVOX_CHANNEL_L_0 => (others=>'0'),
-		 COVOX_CHANNEL_L_1 => (others=>'0'),
-		 CHANNEL_R_0 => POKEY1_CHANNEL0,
-		 CHANNEL_R_1 => POKEY1_CHANNEL1,
-		 CHANNEL_R_2 => POKEY1_CHANNEL2,
-		 CHANNEL_R_3 => POKEY1_CHANNEL3,
-		 COVOX_CHANNEL_R_0 => (others=>'0'),
-		 COVOX_CHANNEL_R_1 => (others=>'0'),
-		 VOLUME_OUT_L => AUDIO_L,
-		 VOLUME_OUT_R => AUDIO_R);
-		 
+		 AUDIO_L => AUDIO_L,
+		 AUDIO_R => AUDIO_R,
+		 SAMPLE_RAM_REQUEST => open,
+		 SAMPLE_RAM_URGENT => open,
+		 SAMPLE_RAM_READY => '0',
+		 SAMPLE_RAM_ADDR => open,
+		 SAMPLE_RAM_WRITE_ENABLE => open,
+		 SAMPLE_RAM_WRITE_DATA => open,
+		 SAMPLE_RAM_READ_DATA => "00000000");
+
 -- TODO, this is freddy, replace with 5200 equiv rather than generic
 -- Also remove dma logic from here if possible
 mmu1 : entity work.address_decoder
@@ -360,7 +376,10 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY_DMA => MEMORY_READY_DMA,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 GTIA_WR_ENABLE => GTIA_WRITE_ENABLE,
-		 POKEY_WR_ENABLE => POKEY_WRITE_ENABLE,
+		 POKEY_REQUEST => POKEY_REQUEST,
+		 POKEY_REQUEST_COMPLETE => POKEY_REQUEST_COMPLETE,
+		 POKEY_ADDR => POKEY_ADDR,
+		 POKEY_WRITE_N => POKEY_WRITE_N,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => open,
 		 PIA_RD_ENABLE => open,
@@ -382,35 +401,11 @@ PORT MAP(CLK => CLK,
 		 ROM_ADDR => ROM_ADDR,
 		 SDRAM_ADDR => SDRAM_ADDR,
 		 WRITE_DATA => WRITE_DATA,
-		 d6_wr_enable => open,
 		 cart_select => (others=>'0'),
 		 rom_in_ram => ROM_IN_RAM,
 		 freezer_enable => '0',
 		 freezer_activate => '0');
 
-pokey1 : entity work.pokey
-PORT MAP(CLK => CLK,
-		 ENABLE_179 => ENABLE_179_MEMWAIT,
-		 WR_EN => POKEY_WRITE_ENABLE,
-		 RESET_N => RESET_N,
-		 SIO_IN1 => SIO_RXD,
-		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
-		 DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 keyboard_response => KEYBOARD_RESPONSE,
-		 POT_IN => POT_IN,
-		 IRQ_N_OUT => POKEY_IRQ,
-		 SIO_OUT1 => SIO_TXD,
-		 SIO_OUT2 => open,
-		 SIO_OUT3 => open,
-		 POT_RESET => POT_RESET,
-		 CHANNEL_0_OUT => POKEY1_CHANNEL0,
-		 CHANNEL_1_OUT => POKEY1_CHANNEL1,
-		 CHANNEL_2_OUT => POKEY1_CHANNEL2,
-		 CHANNEL_3_OUT => POKEY1_CHANNEL3,
-		 DATA_OUT => POKEY_DO,
-		 keyboard_scan => KEYBOARD_SCAN);
-
-		 	 
 gtia1 : entity work.gtia
 PORT MAP(CLK => CLK,
 		 WR_EN => GTIA_WRITE_ENABLE,
@@ -459,16 +454,6 @@ VIDEO_B(video_bits-1 downto 0) <= VIDEO_B_WIDE(7 downto 8-video_bits);
 IRQ_n <= POKEY_IRQ;
 		 
 -- TODO - generic ram infer?
-pokey1_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
-port map(
-	CLK => CLK,
-	ADDR => PBI_ADDR_INT(3 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
-	WR_EN => POKEY_WRITE_ENABLE,
-	DATA_OUT => CACHE_POKEY_DO
-);	 
-
 gtia_mirror : entity work.reg_file
 generic map(BYTES=>32,WIDTH=>5)
 port map(

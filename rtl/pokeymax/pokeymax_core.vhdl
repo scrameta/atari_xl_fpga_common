@@ -16,8 +16,8 @@ use work.CommonFunctions.all;
 
 -- The PokeyMAX, without its board: the register bus with the 6502 and copper arbiter, the
 -- config registers, the sound chips and the mixer. pokeymax.vhd connects it to the pins, the
--- PLLs, the internal flash, the sample RAM and the DACs. Other systems (Tonnere, MiSTer) need
--- to provide their own versions of these.
+-- PLLs, the internal flash, the sample RAM and the DACs. The Atari cores do that in
+-- a8core/pokeymax_atari.vhdl, for EclaireXL, Tonnere and the others.
 ENTITY pokeymax_core IS
 GENERIC
 (
@@ -28,6 +28,7 @@ GENERIC
 	enable_covox : integer := 0;
 	enable_sample : integer := 0;
 	enable_flash : integer := 0;
+	enable_settings : integer := 0;  -- load the settings at reset (CONFIG_FLASH_*) also without enable_flash
 	enable_adc : integer := 0;
 	enable_routing : integer := 0;
 	enable_copper : integer := 0;
@@ -42,6 +43,8 @@ GENERIC
 	sid_wave_base : integer := 42496; --to_integer(unsigned(x"a600"));
 	sid_wave_logic : integer := 0;   -- SID combined waves from: 0=the 64KB at sid_wave_base, 1=logic, 2=a formula (small, not exact)
 	sample_ram_size : integer := 43008; -- 42K or 64K (65536): CAPABILITY2 has no others
+	sample_ram_slow : integer := 0;  -- 1=SAMPLE_RAM_REQUEST/READY, for a RAM shared with others (sample/ram_slow.vhdl)
+	sample_ram_fast_bits : integer := 0; -- sample_ram_slow: the first 2**n bytes are in block RAM here, 0=none
 	flash_addr_bits : integer := 16;
 
 	version : STRING := "DEVELOPR" -- 8 char string atascii
@@ -97,7 +100,17 @@ PORT
 	SAMPLE_RAM_WRITE_ENABLE : OUT STD_LOGIC;
 	SAMPLE_RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
 	SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
-	SAMPLE_RAM_BUSY : IN STD_LOGIC;
+	SAMPLE_RAM_BUSY : IN STD_LOGIC;                          -- not with sample_ram_slow
+
+	-- sample_ram_slow only
+	SAMPLE_RAM_REQUEST : OUT STD_LOGIC;                      -- held until the ready
+	SAMPLE_RAM_URGENT : OUT STD_LOGIC;                       -- must go before the 6502's next access
+	SAMPLE_RAM_READY : IN STD_LOGIC := '0';                  -- done, with the read data
+
+	-- POKEY writes, for a mirror of the registers
+	POKEY_WRITE : OUT STD_LOGIC_VECTOR(3 downto 0);
+	POKEY_ADDR : OUT STD_LOGIC_VECTOR(3 downto 0);
+	POKEY_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
 
 	-- flash, for the 6502's updates and for the settings at power on
 	CPU_FLASH_REQUEST : OUT STD_LOGIC;
@@ -231,6 +244,8 @@ ARCHITECTURE vhdl OF pokeymax_core IS
 	signal SAMPLE_IRQ : std_logic;
 	signal SAMPLE_READ_STEPPED : std_logic;
 	signal SAMPLE_STEP_BACK : std_logic;
+	signal SAMPLE_WRITE_BUSY : std_logic;
+	signal SAMPLE_CPU_BUSY : std_logic;
 
 	-- amy
 	signal AMY_AUDIO_SIGNED : SIGNED_AUDIO_TYPE(1 downto 0);
@@ -295,7 +310,8 @@ PORT MAP
 
 	AMY_FULL => AMY_FULL,
 	SAMPLE_VISIBLE => RESTRICT_CAPABILITY(4),
-	SAMPLE_RAM_BUSY => SAMPLE_RAM_BUSY,
+	SAMPLE_RAM_BUSY => SAMPLE_CPU_BUSY,
+	SAMPLE_WRITE_BUSY => SAMPLE_WRITE_BUSY,
 	SAMPLE_READ_STEPPED => SAMPLE_READ_STEPPED,
 	SAMPLE_STEP_BACK => SAMPLE_STEP_BACK,
 
@@ -304,6 +320,12 @@ PORT MAP
 	WRITE_DATA => WRITE_DATA,
 	WRITE_N => WRITE_N
 );
+
+SAMPLE_CPU_BUSY <= SAMPLE_RAM_BUSY when sample_ram_slow=0 else '0';
+
+POKEY_WRITE <= POKEY_WRITE_ENABLE;
+POKEY_ADDR <= ADDR_IN(3 downto 0);
+POKEY_WRITE_DATA <= WRITE_DATA;
 
 decode : entity work.address_decode
 GENERIC MAP
@@ -376,6 +398,7 @@ GENERIC MAP
 	enable_covox => enable_covox,
 	enable_sample => enable_sample,
 	enable_flash => enable_flash,
+	enable_settings => enable_settings,
 	enable_adc => enable_adc,
 	enable_routing => enable_routing,
 	enable_amy => enable_amy,
@@ -470,9 +493,45 @@ config_flash_off : if enable_flash=0 generate
 	CPU_FLASH_CFG <= '0';
 	CPU_FLASH_DATA <= (others=>'0');
 	CPU_FLASH_WRITE_N <= '1';
+end generate config_flash_off;
+
+-- the settings without the flash registers
+config_settings_on : if enable_flash=0 and enable_settings=1 generate
+	config_flash1 : entity work.config_flash
+	GENERIC MAP
+	(
+		flash_addr_bits => flash_addr_bits
+	)
+	PORT MAP
+	(
+		CLK => CLK,
+		RESET_N => RESET_N,
+
+		ADDR_DECODED => (others=>'0'),
+		PAGE2 => '0',
+		WRITE_ENABLE => '0',
+		WRITE_DATA => (others=>'0'),
+		DATA_OUT => open,
+
+		FLASH_DO => FLASH_DO,
+
+		CPU_FLASH_REQUEST => open,
+		CPU_FLASH_COMPLETE => '0',
+		CPU_FLASH_ADDR => open,
+		CPU_FLASH_CFG => open,
+		CPU_FLASH_DATA => open,
+		CPU_FLASH_WRITE_N => open,
+
+		CONFIG_FLASH_REQUEST => CONFIG_FLASH_REQUEST,
+		CONFIG_FLASH_COMPLETE => CONFIG_FLASH_COMPLETE,
+		CONFIG_FLASH_ADDR => CONFIG_LOAD_ADDR
+	);
+end generate config_settings_on;
+
+config_settings_off : if enable_flash=0 and enable_settings=0 generate
 	CONFIG_FLASH_REQUEST <= '0';
 	CONFIG_LOAD_ADDR <= "0";
-end generate config_flash_off;
+end generate config_settings_off;
 
 CONFIG_FLASH_ADDR <= CONFIG_LOAD_ADDR;
 
@@ -751,7 +810,9 @@ sample_on : if enable_sample=1 generate
 	GENERIC MAP
 	(
 		enable_record => enable_routing,
-		enable_copper => enable_copper
+		enable_copper => enable_copper,
+		slow_ram => sample_ram_slow,
+		slow_ram_fast_bits => sample_ram_fast_bits
 	)
 	PORT MAP
 	(
@@ -781,6 +842,10 @@ sample_on : if enable_sample=1 generate
 		RAM_DATA => SAMPLE_RAM_READ_DATA,
 		RAM_BUSY => SAMPLE_RAM_BUSY,
 		RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		RAM_URGENT => SAMPLE_RAM_URGENT,
+		RAM_READY => SAMPLE_RAM_READY,
+		RAM_CPU_WRITE_BUSY => SAMPLE_WRITE_BUSY,
 		RAM_READ_STEPPED => SAMPLE_READ_STEPPED,
 		RAM_STEP_BACK => SAMPLE_STEP_BACK,
 
@@ -807,6 +872,9 @@ sample_off : if enable_sample=0 generate
 	SAMPLE_RAM_ADDRESS <= (others=>'0');
 	SAMPLE_RAM_WRITE_ENABLE <= '0';
 	SAMPLE_RAM_WRITE_DATA <= (others=>'0');
+	SAMPLE_RAM_REQUEST <= '0';
+	SAMPLE_RAM_URGENT <= '0';
+	SAMPLE_WRITE_BUSY <= '0';
 	ADPCM_STEP_REQUEST <= '0';
 	ADPCM_STEP_ADDR <= (others=>'0');
 	COPPER_REQUEST <= '0';

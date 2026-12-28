@@ -19,7 +19,8 @@ GENERIC
 	low_memory : integer := 0; -- if 0, we assume 8MB SDRAM, if 1, we assume 1MB 'SDRAM', if 2 we assume 512KB 'SDRAM'.
 	system : integer := 0; -- 0=Atari XL/XE, 10=Atari5200 (space left for more systems)
 	--sdram_start_bank : integer := 0 -- 0=sdram only, 5=512k ram. (2^n*16)
-	internal_ram : integer := 0 -- must be power of 2...
+	internal_ram : integer := 0; -- must be power of 2...
+	covox : integer := 0 -- 1=writes to $D6xx go to PokeyMAX's covox
 );
 PORT 
 ( 
@@ -43,6 +44,14 @@ PORT
 	DMA_8BIT_WRITE_ENABLE : in std_logic; -- for hardware regs	
 	DMA_WRITE_DATA : in std_logic_vector(31 downto 0);
 	
+	-- PokeyMAX's sample RAM: 64K of SDRAM, low_memory=0 only. Request, address and data held until ready
+	SAMPLE_RAM_REQUEST : in std_logic := '0';
+	SAMPLE_RAM_URGENT : in std_logic := '0'; -- the 6502 waits until this is 0 again
+	SAMPLE_RAM_WRITE_ENABLE : in std_logic := '0';
+	SAMPLE_RAM_ADDR : in std_logic_vector(15 downto 0) := (others=>'0');
+	SAMPLE_RAM_WRITE_DATA : in std_logic_vector(7 downto 0) := (others=>'0');
+	SAMPLE_RAM_READY : out std_logic; -- one clock, read data on SDRAM_DATA(7 downto 0)
+	
 	-- sources of data
 	ROM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);	-- flash rom
 	GTIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -63,6 +72,7 @@ PORT
 	RAM_REQUEST_COMPLETE : IN STD_LOGIC;
 	ROM_REQUEST_COMPLETE : IN STD_LOGIC;
 	PBI_REQUEST_COMPLETE : IN STD_LOGIC;
+	POKEY_REQUEST_COMPLETE : IN STD_LOGIC;
 	
 	-- configuration options	
 	PORTB : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -93,14 +103,12 @@ PORT
 	-- For reads not an issue, but for writes we need to only write to a single place!
 		-- these all take 1 cycle, so fine to leave device selected in general
 	GTIA_WR_ENABLE : OUT STD_LOGIC;
-	POKEY_WR_ENABLE : OUT STD_LOGIC;
 	ANTIC_WR_ENABLE : OUT STD_LOGIC;
 	PIA_WR_ENABLE : OUT STD_LOGIC;
 	PIA_RD_ENABLE : OUT STD_LOGIC; -- ... except PIA takes action on reads!
 	RAM_WR_ENABLE : OUT STD_LOGIC;	
 	ROM_WR_ENABLE : OUT STD_LOGIC;	
 	PBI_WR_ENABLE : OUT STD_LOGIC;
-	D6_WR_ENABLE : OUT STD_LOGIC;
  	
 	-- ROM and RAM have extended address busses to allow for bank switching etc.
 	ROM_ADDR : OUT STD_LOGIC_VECTOR(21 downto 0);
@@ -110,6 +118,9 @@ PORT
 	RAM_REQUEST : out std_logic;
 	ROM_REQUEST : out std_logic;
 	PBI_REQUEST : out std_logic;
+	POKEY_REQUEST : out std_logic; -- PokeyMAX takes 3 clocks longer than the other chips, or more
+	POKEY_ADDR : out std_logic_vector(7 downto 0);
+	POKEY_WRITE_N : out std_logic;
 	
 	CART_TRIG3_OUT: out std_logic;
 	
@@ -169,14 +180,17 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal pbi_cycle_reg : std_logic;
 	
 	signal extended_access_addr : std_logic;
-	signal extended_access_cpu_or_antic : std_logic;
-	signal extended_access_antic : std_logic;
-	signal extended_access_cpu: std_logic; -- 130XE and compy shop switch antic seperately
-	
-	signal extended_access_either: std_logic; -- RAMBO switches both together using CPU bit
-
 	signal extended_self_test : std_logic;
 	signal extended_bank : std_logic_vector(8 downto 0); -- ONLY "000" - "103" valid...
+	signal extended_access : std_logic; -- extended_bank is from banked_bank
+	signal banked_bank : std_logic_vector(8 downto 0); -- the bank at 0x4000-0x7fff when switched in
+	signal banked_any : std_logic; -- switched in for all accesses
+	signal banked_antic : std_logic; -- for antic
+	signal banked_cpu : std_logic; -- for the 6502
+	signal banked_self_test : std_logic;
+	signal banked_sdram_only : std_logic;
+	signal base_bank : std_logic_vector(8 downto 0);
+	signal base_sdram_only : std_logic;
 
 	signal basic_next : std_logic;
 	signal basic_reg : std_logic;
@@ -188,12 +202,13 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal axlon_bank_next : std_logic_vector(7 downto 0);
 	
 	-- even though we have 3 targets (flash, ram, rom) and 3 masters, only allow access to one a a time - simpler.
-	signal state_next : std_logic_vector(1 downto 0);
-	signal state_reg : std_logic_vector(1 downto 0);
-	constant state_idle : std_logic_vector(1 downto 0) := "00";
-	constant state_waiting_cpu : std_logic_vector(1 downto 0) := "01";
-	constant state_waiting_DMA : std_logic_vector(1 downto 0) := "10";
-	constant state_waiting_antic : std_logic_vector(1 downto 0) := "11";
+	signal state_next : std_logic_vector(2 downto 0);
+	signal state_reg : std_logic_vector(2 downto 0);
+	constant state_idle : std_logic_vector(2 downto 0) := "000";
+	constant state_waiting_cpu : std_logic_vector(2 downto 0) := "001";
+	constant state_waiting_DMA : std_logic_vector(2 downto 0) := "010";
+	constant state_waiting_antic : std_logic_vector(2 downto 0) := "011";
+	constant state_waiting_sample : std_logic_vector(2 downto 0) := "100";
 		
 	signal ram_chip_select : std_logic;
 	signal sdram_chip_select : std_logic;
@@ -203,6 +218,14 @@ ARCHITECTURE vhdl OF address_decoder IS
 --	signal SDRAM_REQUEST_COMPLETE	: std_logic;
 	
 	signal fetch_priority : std_logic_vector(2 downto 0);
+	
+	signal sample_fetch : std_logic;
+	signal sample_turn : std_logic;
+	signal cpu_or_sample_fetch : std_logic;
+	signal cpu_or_sample_addr : std_logic_vector(23 downto 0);
+	signal cpu_or_sample_data : std_logic_vector(7 downto 0);
+	signal sample_last_next : std_logic; -- the last access was the sample RAM's
+	signal sample_last_reg : std_logic;
 	
 	signal fetch_wait_next : std_logic_vector(8 downto 0);
 	signal fetch_wait_reg : std_logic_vector(8 downto 0);	
@@ -272,6 +295,7 @@ BEGIN
 			cpu_fetch_real_reg <= '0';
 			antic_fetch_real_reg <= '0';	
 			pbi_cycle_reg <= '0';
+			sample_last_reg <= '0';
 
 			last_bus_reg <= (others=>'0');
 
@@ -293,6 +317,7 @@ BEGIN
 			cpu_fetch_real_reg <= cpu_fetch_real_next;
 			antic_fetch_real_reg <= antic_fetch_real_next;
 			pbi_cycle_reg <= pbi_cycle_next;
+			sample_last_reg <= sample_last_next;
 
 			last_bus_reg <= last_bus_next;
 
@@ -356,6 +381,10 @@ BEGIN
 		cctl_dout_enable => emu_cart_cctl_dout_enable
 	);
 
+	-- these only matter where the cart is selected below, so they don't need the rest of the selection
+	emu_cart_s4_n <= '0' when addr_next(15 downto 13)="100" else '1';
+	emu_cart_s5_n <= '0' when addr_next(15 downto 13)="101" else '1';
+
 	process(cart_select)
 	begin
 		if (cart_select(5 downto 0) = "000000") then
@@ -412,14 +441,24 @@ BEGIN
 	
 	-- state machine impl
 	pbi_takeover_adj <= (pbi_takeover) when (freezer_enable='0' or not(freezer_disable_atari)) else '0';
-	fetch_priority <= ANTIC_FETCH&DMA_FETCH&CPU_FETCH;
-	process(fetch_wait_reg, state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, fetch_priority, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, CPU_WRITE_DATA, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, pbi_takeover, pbi_takeover_adj, pbi_release, pbi_cycle_reg)
+	-- the sample RAM comes after antic and DMA, and takes turns with the 6502. When urgent the 6502's last access
+	-- isn't finished yet, so the next one waits.
+	sample_fetch <= SAMPLE_RAM_REQUEST when low_memory=0 else '0';
+	-- Its turn is known early, so it shares the 6502's place in the late choice below.
+	sample_turn <= sample_fetch and (SAMPLE_RAM_URGENT or not(sample_last_reg));
+	cpu_or_sample_fetch <= sample_turn or (CPU_FETCH and not(SAMPLE_RAM_URGENT));
+	cpu_or_sample_addr <= x"F8"&SAMPLE_RAM_ADDR when sample_turn='1' else x"00"&cpu_ADDR;
+	cpu_or_sample_data <= SAMPLE_RAM_WRITE_DATA when sample_turn='1' else cpu_WRITE_DATA;
+	fetch_priority <= ANTIC_FETCH&DMA_FETCH&cpu_or_sample_fetch;
+	process(fetch_wait_reg, state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, fetch_priority, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, pbi_takeover, pbi_takeover_adj, pbi_release, pbi_cycle_reg, sample_turn, sample_last_reg, SAMPLE_RAM_WRITE_ENABLE, cpu_or_sample_addr, cpu_or_sample_data)
 	begin
 		start_request <= '0';
 		pbi_request <= '0';
 		notify_antic <= '0';
 		notify_cpu <= '0';
 		notify_DMA <= '0';
+		SAMPLE_RAM_READY <= '0';
+		sample_last_next <= sample_last_reg;
 		state_next <= state_reg;
 		fetch_wait_next <= std_logic_vector(unsigned(fetch_wait_reg) + to_unsigned(1,9));
 		pbi_cycle_next <= pbi_cycle_reg;
@@ -439,6 +478,7 @@ BEGIN
 		case state_reg is
 			when state_idle =>
 				fetch_wait_next <= (others=>'0');
+				sample_last_next <= '0';
 				write_enable_next <= '0';
 				write_enable_freezer_next <= '0';
 				width_8bit_next <= '0';
@@ -484,25 +524,34 @@ BEGIN
 					-- (specifically important for DMA based XEX loader)
 					antic_fetch_real_next <= '0';
 					cpu_fetch_real_next <= not(or_reduce(DMA_ADDR(23 downto 18)));
-				when "001" => -- 6502 wins
-					start_request <= not(pbi_takeover_adj);
-					pbi_request <= pbi_takeover_adj;
-					pbi_cycle_next <= pbi_takeover_adj;
-					addr_next <= "00000000"&cpu_ADDR;
-					data_WRITE_next(7 downto 0) <= cpu_WRITE_DATA;
+				when "001" => -- 6502 or sample RAM wins
+					addr_next <= cpu_or_sample_addr;
+					data_WRITE_next(7 downto 0) <= cpu_or_sample_data;
 					width_8bit_next <= '1';
-					write_enable_next <= not(cpu_WRITE_N) and not(pbi_takeover_adj);
-					write_enable_freezer_next <= not(cpu_WRITE_N);
-					pbi_wr_enable <= not(cpu_WRITE_N) and pbi_takeover_adj;
-					if (pbi_takeover_adj='0' and request_complete = '1') then
-						notify_cpu <= '1';
+					if (sample_turn='1') then -- not the cpu's or antic's, so leave their *_fetch_real
+						start_request <= '1';
+						write_enable_next <= SAMPLE_RAM_WRITE_ENABLE;
+						sample_last_next <= '1';
+						if (request_complete = '1') then
+							SAMPLE_RAM_READY <= '1';
+						else
+							state_next <= state_waiting_sample;
+						end if;
 					else
-						state_next <= state_waiting_cpu;
+						start_request <= not(pbi_takeover_adj);
+						pbi_request <= pbi_takeover_adj;
+						pbi_cycle_next <= pbi_takeover_adj;
+						write_enable_next <= not(cpu_WRITE_N) and not(pbi_takeover_adj);
+						write_enable_freezer_next <= not(cpu_WRITE_N);
+						pbi_wr_enable <= not(cpu_WRITE_N) and pbi_takeover_adj;
+						if (pbi_takeover_adj='0' and request_complete = '1') then
+							notify_cpu <= '1';
+						else
+							state_next <= state_waiting_cpu;
+						end if;
+						cpu_fetch_real_next <= '1';
+						antic_fetch_real_next <= '0';
 					end if;
-					cpu_fetch_real_next <= '1';
-					antic_fetch_real_next <= '0';
-				when "000" =>
-					-- no requests
 				when others =>
 					-- nop
 				end case;
@@ -523,8 +572,13 @@ BEGIN
 					state_next <= state_idle;
 					pbi_cycle_next <= '0';
 				end if;
+			when state_waiting_sample =>
+				SAMPLE_RAM_READY <= request_complete;
+				if (request_complete = '1') then
+					state_next <= state_idle;
+				end if;
 			when others =>
-				-- NOP
+				state_next <= state_idle;
 		end case;
 	end process;
 	
@@ -552,32 +606,86 @@ BEGIN
 	
 	-- Calculate which memory area to use
 	extended_access_addr <= addr_next(14) and not(addr_next(15)); --0x4000 to 0x7fff
-	extended_access_cpu_or_antic <= extended_access_antic or extended_access_cpu;
-	extended_access_antic <= (extended_access_addr and antic_fetch_real_next and not(portb(5)));
-	extended_access_cpu <= (extended_access_addr and cpu_fetch_real_next and not(portb(4)));
-	extended_access_either <= extended_access_addr and not(portb(4));
 
-	process (extended_bank)
+	-- The bank for each mode depends only on settings, so it is ready before the address is. The address, which is
+	-- late, then only selects between this bank and the base 64k. This is the longest path of the core.
+	process(ram_select,portb,atari800mode,axlon_bank_reg)
+	begin
+		banked_bank <= (others=>'0');
+		banked_any <= '0';
+		banked_antic <= '0';
+		banked_cpu <= '0';
+		banked_self_test <= '1';
+
+		if (atari800mode='1') then
+			banked_self_test <= '0';
+			if (ram_select="101") then -- 4MB Axlon
+				banked_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
+				banked_any <= '1';
+			end if;
+		else
+			case ram_select is
+				when "001" => -- 128k
+					banked_bank(2 downto 0) <= '1'&portb(3 downto 2);
+					banked_antic <= not(portb(5));
+					banked_cpu <= not(portb(4));
+				when "010" => -- 320k compy shop
+					banked_bank(4 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 2);
+					banked_antic <= not(portb(5));
+					banked_cpu <= not(portb(4));
+					banked_self_test <= '0';
+				when "011" => -- 320k rambo
+					banked_bank(4 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 2);
+					banked_any <= not(portb(4));
+				when "100" => -- 576k compy shop
+					banked_bank(5 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 1);
+					banked_antic <= not(portb(5));
+					banked_cpu <= not(portb(4));
+					banked_self_test <= '0';
+				when "101" => -- 576k rambo
+					banked_bank(5 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 1);
+					banked_any <= not(portb(4));
+				when "110" => -- 1088k rambo
+					banked_bank(5 downto 0) <= portb(7 downto 5)&portb(3 downto 1);
+					banked_bank(6) <= not(or_reduce(portb(7 downto 5)&portb(3)));
+					banked_any <= not(portb(4));
+					banked_self_test <= '0';
+				when "111" => -- 4MB Axlon
+					banked_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
+					banked_any <= '1';
+				when others => -- 64k
+					-- TODO - portc!
+			end case;
+		end if;
+	end process;
+
+	extended_access <= extended_access_addr and (banked_any or (banked_antic and antic_fetch_real_next) or (banked_cpu and cpu_fetch_real_next));
+
+	base_bank <= "0000000"&addr_next(15 downto 14);
+	extended_bank <= banked_bank when extended_access='1' else base_bank;
+	sdram_only_bank <= banked_sdram_only when extended_access='1' else base_sdram_only;
+	extended_self_test <= banked_self_test when (extended_access='1' or atari800mode='1') else '1';
+
+	process (banked_bank,base_bank)
 		variable sdram_start_bank : integer;
 	begin
 		if (internal_ram=0) then
-			sdram_only_bank <= '1';
+			banked_sdram_only <= '1';
+			base_sdram_only <= '1';
 		else
 			sdram_start_bank := integer(realmax(0.0,ceil(log2(real(internal_ram))-14.0)));
-			sdram_only_bank <= or_reduce(extended_bank(8 downto sdram_start_bank));
+			banked_sdram_only <= or_reduce(banked_bank(8 downto sdram_start_bank));
+			base_sdram_only <= or_reduce(base_bank(8 downto sdram_start_bank));
 		end if;
 	end process;
-	
-	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode,axlon_bank_reg)
+
+	process(addr_next,ram_select,portb,atari800mode)
 	begin	
-		extended_bank <= "0000000"&addr_next(15 downto 14);
-		extended_self_test <= '1';
 		basic_latched_when_banking <= '0';
 		ram_c000 <= '0';
 		has_ram <= '1';
 
 		if (atari800mode='1') then
-			extended_self_test <= '0';
 			ram_c000 <= '1';
 			case ram_select is
 				when "000" => -- 8k
@@ -590,57 +698,16 @@ BEGIN
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
 				when "100" => -- 52k
 					-- yes we have 64k here, but its hidden!
-				when "101" => -- 4MB Axlon
-					-- 48K Basic RAM
+				when "101" => -- 4MB Axlon, 48K Basic RAM
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
-					-- Plus full Axlon extension
-					if (extended_access_addr='1') then
-						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
-					end if;
 				when others =>
 			end case;
 		else
 			ram_c000 <= not(portb(0));
 			case ram_select is
-				when "000" => -- 64k
-					-- default
-				when "001" => -- 128k			
-					if (extended_access_cpu_or_antic='1') then
-						extended_bank(2 downto 0) <= '1'&portb(3 downto 2);
-					end if;
-				when "010" => -- 320k compy shop
-					if (extended_access_cpu_or_antic='1') then
-						extended_bank(4 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 2);
-						extended_self_test <= '0';
-					end if;
-				when "011" => -- 320k rambo
-					if (extended_access_either='1')then
-						extended_bank(4 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 2);
-					end if;
-				when "100" => -- 576k compy shop
-					if (extended_access_cpu_or_antic='1') then
-						extended_bank(5 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 1);
-						extended_self_test <= '0';
-					end if;
+				when "100"|"101"|"110" => -- 576k compy shop, 576k rambo, 1088k rambo
 					basic_latched_when_banking <= '1';
-				when "101" => -- 576k rambo
-					if (extended_access_either='1') then
-						extended_bank(5 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 1);
-					end if;
-					basic_latched_when_banking <= '1';
-				when "110" => -- 1088k rambo
-					if (extended_access_either='1') then
-						extended_bank(5 downto 0) <= portb(7 downto 5)&portb(3 downto 1);
-						extended_bank(6) <= not(or_reduce(portb(7 downto 5)&portb(3)));
-						extended_self_test <= '0';
-					end if;
-					basic_latched_when_banking <= '1';
-				when "111" => -- 4MB Axlon
-					if (extended_access_addr='1') then
-						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
-					end if;
 				when others =>
-					-- TODO - portc!
 			end case;
 		end if;
 	end process;
@@ -677,6 +744,7 @@ gen_normal_memory : if low_memory=0 generate
 	SDRAM_BASIC_ROM_ADDR <= "111"&"000000"   &"00000000000000";
 	SDRAM_OS_ROM_ADDR    <= "111"&"000001" &"00000000000000";
 	-- SYSTEM        -              "111 1000 0000 0000 0000 0000" (BOT) - LAST 512K
+	-- SAMPLE RAM    -              "111 1000 YYYY YYYY YYYY YYYY" (64k)
 
 end generate;
 
@@ -737,7 +805,7 @@ end generate;
 		
 		-- input data from n sources complete?
 		-- hardware regs take 1 cycle, so always complete		
-		ram_request_complete,sdram_request_complete,rom_request_complete,pbi_request_complete,
+		ram_request_complete,sdram_request_complete,rom_request_complete,pbi_request_complete,pokey_request_complete,
 
 		pbi_cycle_reg,
 		
@@ -769,19 +837,16 @@ end generate;
 		request_complete <= '0';
 		
 		GTIA_WR_ENABLE <= '0';
-		POKEY_WR_ENABLE <= '0';
+		POKEY_REQUEST <= '0';
+		POKEY_ADDR <= addr_next(7 downto 0);
 		ANTIC_WR_ENABLE <= '0';
 		PIA_WR_ENABLE <= '0';
 		PIA_RD_ENABLE <= '0';
-		D6_WR_ENABLE <= '0';
 		ROM_WR_ENABLE <= '0';
 
 		RAM_WR_ENABLE <= write_enable_next;
 		SDRAM_WRITE_EN <= write_enable_next;		
 		
-		emu_cart_s4_n <= '1';
-		emu_cart_s5_n <= '1';
-
 		emu_cart_cctl_n <= '1';
 
 		if (write_enable_next = '1') then
@@ -863,10 +928,10 @@ end generate;
 			
 				-- POKEY
 				when X"D2" =>				
-					POKEY_WR_ENABLE <= write_enable_next;
+					POKEY_REQUEST <= start_request;
 					MEMORY_DATA_INT(7 downto 0) <= POKEY_DATA;
 					MEMORY_DATA_INT(15 downto 8) <= CACHE_POKEY_DATA;
-					request_complete <= '1';
+					request_complete <= POKEY_REQUEST_COMPLETE;
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';					
 	
@@ -912,11 +977,15 @@ end generate;
 					end if;
 					
 				when X"D6" =>
-					D6_WR_ENABLE <= write_enable_next;
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';	
 					request_complete <= '1';
+					if (covox=1 and write_enable_next='1') then
+						POKEY_REQUEST <= start_request;
+						POKEY_ADDR <= "100000"&addr_next(1 downto 0);
+						request_complete <= POKEY_REQUEST_COMPLETE;
+					end if;
 										
 				-- SELF TEST ROM 0x5000->0x57ff and XE RAM
 				when 
@@ -955,7 +1024,6 @@ end generate;
 					|X"90"|X"91"|X"92"|X"93"|X"94"|X"95"|X"96"|X"97"|X"98"|X"99"|X"9A"|X"9B"|X"9C"|X"9D"|X"9E"|X"9F" =>
 		
 					if (emu_cart_enable = '1' and emu_cart_rd4 = '1') then
-						emu_cart_s4_n <= '0';
 						-- remap to SDRAM
 						if (emu_cart_address_enable) then
 							SDRAM_ADDR <= SDRAM_CART_ADDR;
@@ -977,7 +1045,6 @@ end generate;
 					|X"B0"|X"B1"|X"B2"|X"B3"|X"B4"|X"B5"|X"B6"|X"B7"|X"B8"|X"B9"|X"BA"|X"BB"|X"BC"|X"BD"|X"BE"|X"BF" =>
 					
 					if (emu_cart_enable = '1' and emu_cart_rd5 = '1') then
-						emu_cart_s5_n <= '0';
 						-- remap to SDRAM
 						if (emu_cart_address_enable) then
 							SDRAM_ADDR <= SDRAM_CART_ADDR;
@@ -1168,10 +1235,10 @@ end generate;
 				-- POKEY
 				when
 					X"e8"|X"e9"|X"ea"|X"eb"|X"ec"|X"ed"|X"ee"|X"ef" =>
-					POKEY_WR_ENABLE <= write_enable_next;
+					POKEY_REQUEST <= start_request;
 					MEMORY_DATA_INT(7 downto 0) <= POKEY_DATA;
 					MEMORY_DATA_INT(15 downto 8) <= CACHE_POKEY_DATA;
-					request_complete <= '1';
+					request_complete <= POKEY_REQUEST_COMPLETE;
 					sdram_chip_select <= '0';
 					ram_chip_select <= '0';					
 
@@ -1314,6 +1381,8 @@ end generate;
 		
 	end process;
 
-	state_reg_out <= state_reg;
+	POKEY_WRITE_N <= not(write_enable_next);
+
+	state_reg_out <= state_reg(1 downto 0);
 	memory_data <= MEMORY_DATA_INT;
 END vhdl;
