@@ -36,6 +36,8 @@ ENTITY atari800core IS
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
 		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
 		internal_ram : integer := 0; 
+		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
+		gtia_prior_hold : integer := 0;
 		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
 	);
 	PORT
@@ -134,7 +136,7 @@ ENTITY atari800core IS
 		-- ANTIC lightpen
 		ANTIC_LIGHTPEN : IN std_logic;
 		ANTIC_REFRESH : out STD_LOGIC; -- 1 'original' cycle high when antic doing refresh cycle...
-		ANTIC_TURBO : out STD_LOGIC; -- if we are in high colour clock modes
+		ANTIC_TURBO : out STD_LOGIC; -- always 0: the high colour clock modes have gone, kept for the boards that connect it
 		ANTIC_RNMI_N : IN std_logic := '1';
 
 		-- EXTERNAL NMI
@@ -247,7 +249,6 @@ SIGNAL	ANTIC_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CACHE_ANTIC_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	ANTIC_FETCH :  STD_LOGIC;
 SIGNAL	ANTIC_HIGHRES_COLOUR_CLOCK_OUT :  STD_LOGIC;
-SIGNAL	ANTIC_ORIGINAL_COLOUR_CLOCK_OUT :  STD_LOGIC;
 SIGNAL	ANTIC_RDY :  STD_LOGIC;
 SIGNAL	ANTIC_WRITE_ENABLE :  STD_LOGIC;
 SIGNAL	BREAK_PRESSED :  STD_LOGIC;
@@ -353,6 +354,8 @@ constant pokeys : integer := number_of_pokeys;
 
 BEGIN 
 
+ANTIC_TURBO <= '0';
+
 PBI_WIDTH_8bit_ACCESS <= WIDTH_8bit_access;
 PBI_WIDTH_16bit_ACCESS <= WIDTH_16bit_access;
 PBI_WIDTH_32bit_ACCESS <= WIDTH_32bit_access;
@@ -414,14 +417,12 @@ PORT MAP(CLK => CLK,
 		 MEMORY_DATA_IN => MEMORY_DATA(7 DOWNTO 0),
 		 NMI_N_OUT => ANTIC_NMI_n,
 		 ANTIC_READY => ANTIC_RDY,
-		 COLOUR_CLOCK_ORIGINAL_OUT => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_OUT => ANTIC_COLOUR_CLOCK_OUT,
 		 HIGHRES_COLOUR_CLOCK_OUT => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
 		 dma_fetch_out => ANTIC_FETCH,
 		 hcount_out => hcount_temp,
 		 vcount_out => vcount_temp,
 		 refresh_out => ANTIC_REFRESH_CYCLE,
-		 turbo_out => ANTIC_TURBO,
 		 vblank_out => ANTIC_VBLANK,
 		 AN => ANTIC_AN,
 		 DATA_OUT => ANTIC_DO,
@@ -607,6 +608,7 @@ PORT MAP(CLK => CLK,
 CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
 gtia1 : entity work.gtia
+GENERIC MAP(PRIOR_EARLY => gtia_prior_early, PRIOR_HOLD => gtia_prior_hold)
 PORT MAP(CLK => CLK,
 		 WR_EN => GTIA_WRITE_ENABLE,
 		 ANTIC_FETCH => ANTIC_FETCH, -- for first pmg fetch
@@ -614,7 +616,6 @@ PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
 		 PAL => PAL,
 		 ENABLE_179 => ANTIC_ENABLE_179,
-		 COLOUR_CLOCK_ORIGINAL => ANTIC_ORIGINAL_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_HIGHRES => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
 		 CONSOL_OUT => CONSOL_OUT,

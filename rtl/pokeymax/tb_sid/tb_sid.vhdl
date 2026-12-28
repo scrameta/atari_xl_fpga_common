@@ -11,6 +11,57 @@
 ---------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
+
+-- a combined wave within 1ns, as SID_wave_logic_mux (wave_logic=1) or SID_wave_formula_mux (2) gives it
+entity tb_sid_wave is
+	generic(wave_logic : integer);
+	port
+	(
+		sidtype : in std_logic;
+		waveselect : in std_logic_vector(2 downto 0);
+		osc : in std_logic_vector(11 downto 0);
+		wave : out std_logic_vector(7 downto 0)
+	);
+end tb_sid_wave;
+
+architecture test of tb_sid_wave is
+	signal clk, reset_n : std_logic := '0';
+	signal fade : std_logic_vector(1 downto 0);
+	signal below_nearest, above_nearest, limit_falls : std_logic;
+	signal limit : std_logic_vector(5 downto 0);
+begin
+	exact : if wave_logic/=2 generate
+		logic : entity work.SID_wave_logic
+		port map(SIDTYPE=>sidtype, WAVESELECT=>waveselect, OSC=>osc, WAVE=>wave);
+	end generate;
+
+	formula_on : if wave_logic=2 generate
+		constants : entity work.SID_wave_constants
+		port map(SIDTYPE=>sidtype, WAVESELECT=>waveselect, FADE=>fade, BELOW_NEAREST=>below_nearest,
+			ABOVE_NEAREST=>above_nearest, LIMIT_FALLS=>limit_falls, LIMIT=>limit);
+		formula : entity work.SID_wave_formula
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>sidtype, WAVESELECT=>waveselect, OSC=>osc,
+			FADE=>fade, BELOW_NEAREST=>below_nearest, ABOVE_NEAREST=>above_nearest, LIMIT_FALLS=>limit_falls, LIMIT=>limit,
+			REQUEST=>'1', READY=>open, WAVE=>wave);
+		-- the whole formula, from reset, each time that the inputs change
+		process
+		begin
+			reset_n <= '0';
+			wait for 10 ps;
+			reset_n <= '1';
+			for i in 1 to 13 loop
+				wait for 10 ps;
+				clk <= '1';
+				wait for 10 ps;
+				clk <= '0';
+			end loop;
+			wait on sidtype, waveselect, osc;
+		end process;
+	end generate;
+end test;
+
+library ieee;
+use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 library sidref;
@@ -21,12 +72,17 @@ entity tb_sid is
 		seed : integer := 1;
 		ticks : integer := 100000;
 		-- slow flash: combined waves come in at any time, also after the next ENABLE. Those aren't compared.
-		slow_flash : integer := 0
+		slow_flash : integer := 0;
+		-- the new SID has its combined waves from SID_wave_logic_mux, which another requester shares. The
+		-- old SID has the same waves in its flash. (tb_sid_waves tests the waves themselves.)
+		-- 2 is the same with SID_wave_formula_mux
+		wave_logic : integer := 0;
+		wave_formula_bits : integer := 1;
+		period : integer := 57                            -- clocks per ENABLE
 	);
 end tb_sid;
 
 architecture test of tb_sid is
-	constant period : integer := 57; -- clocks per ENABLE
 	type addr_array is array(0 to 1) of std_logic_vector(16 downto 0);
 	type data_array is array(0 to 1) of std_logic_vector(31 downto 0);
 	type wave_array is array(0 to 2) of std_logic_vector(11 downto 0);
@@ -47,6 +103,24 @@ architecture test of tb_sid is
 	type int_array is array(0 to 1) of integer;
 	signal reads : int_array := (0,0);
 	signal finished : boolean := false;
+
+	-- wave logic, port 0: the new SID, port 1: other requests
+	signal wave_request, wave_ready : std_logic_vector(1 downto 0) := "00";
+	signal wave_osc, other_osc : std_logic_vector(11 downto 0) := (others=>'0');
+	signal wave_select : std_logic_vector(2 downto 0);
+	signal other_select : std_logic_vector(2 downto 0) := "011";
+	signal other_type : std_logic := '0';
+	signal wave_types : std_logic_vector(1 downto 0);
+	signal wave_data, other_expected : std_logic_vector(7 downto 0);
+	signal logic_reads, other_reads : integer := 0;
+
+	-- the waves in the flash of the old SID, the address is type, wave, oscillator(11:1)
+	type flash_addr_array is array(0 to 1) of std_logic_vector(13 downto 0);
+	signal flash_addrs : flash_addr_array := (others=>(others=>'0'));  -- only the first is used
+	signal flash_addr : std_logic_vector(13 downto 0);
+	signal flash_select : std_logic_vector(2 downto 0);
+	signal flash_osc_even, flash_osc_odd : std_logic_vector(11 downto 0);
+	signal flash_even, flash_odd : std_logic_vector(7 downto 0);
 begin
 	clk <= not(clk) after 5 ns when not(finished) else '0';
 
@@ -58,11 +132,82 @@ begin
 		FILTER_F_BP=>(others=>'0'), FILTER_F_HP=>(others=>'0'));
 
 	new_sid : entity work.SID_top
-	generic map(wave_base=>"01000000000000000")
+	generic map(wave_base=>"01000000000000000", wave_logic=>wave_logic)
 	port map(CLK=>clk, RESET_N=>reset_n, ENABLE=>enable, ADDR=>addr, READ_ENABLE=>'0', WRITE_ENABLE=>we,
 		POT_X=>'0', POT_Y=>'0', DI=>di, SIDTYPE=>sidtype, EXT=>"00", EXT_ADC=>x"0000", DEBUG_AM1=>am_new,
 		ROM_ADDR=>rom_addr(1), ROM_DATA=>rom_data(1), ROM_REQUEST=>rom_request(1), ROM_READY=>rom_ready(1),
+		WAVE_REQUEST=>wave_request(0), WAVE_OSC=>wave_osc, WAVE_SELECT=>wave_select, WAVE_READY=>wave_ready(0), WAVE_DATA=>wave_data,
 		FILTER_F_BP=>(others=>'0'), FILTER_F_HP=>(others=>'0'));
+
+	wave_types <= other_type & sidtype;
+	wave_logic_on : if wave_logic/=2 generate
+		wave_mux : entity work.SID_wave_logic_mux
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>wave_types, REQUEST=>wave_request,
+		OSC1=>wave_osc, OSC2=>other_osc, WAVESELECT1=>wave_select, WAVESELECT2=>other_select,
+		READY=>wave_ready, WAVE=>wave_data);
+	end generate;
+	wave_formula_on : if wave_logic=2 generate
+		wave_mux : entity work.SID_wave_formula_mux
+		generic map(bits=>wave_formula_bits)
+		port map(CLK=>clk, RESET_N=>reset_n, SIDTYPE=>wave_types, REQUEST=>wave_request,
+		OSC1=>wave_osc, OSC2=>other_osc, WAVESELECT1=>wave_select, WAVESELECT2=>other_select,
+		READY=>wave_ready, WAVE=>wave_data);
+	end generate;
+	logic_reads <= logic_reads+1 when rising_edge(clk) and wave_ready(0)='1';
+
+	other_logic : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
+	port map(SIDTYPE=>other_type, WAVESELECT=>other_select, OSC=>other_osc, WAVE=>other_expected);
+
+	process
+		variable s1 : positive := seed + 3;
+		variable s2 : positive := 5;
+		impure function rnd(n : integer) return integer is
+			variable r : real;
+		begin
+			uniform(s1, s2, r);
+			return integer(floor(r*real(n)));
+		end function;
+	begin
+		wait until rising_edge(clk) and reset_n='1';
+		loop
+			for i in 1 to rnd(8) loop
+				wait until rising_edge(clk);
+			end loop;
+			other_osc <= std_logic_vector(to_unsigned(rnd(4096),12));
+			other_type <= to_unsigned(rnd(2),1)(0);
+			case rnd(4) is
+			when 0 => other_select <= "011";
+			when 1 => other_select <= "101";
+			when 2 => other_select <= "110";
+			when others => other_select <= "111";
+			end case;
+			wave_request(1) <= '1';
+			for i in 1 to 40 loop
+				wait until rising_edge(clk);
+				exit when wave_ready(1)='1';
+			end loop;
+			assert wave_ready(1)='1' report "no answer from the wave logic" severity failure;
+			assert wave_data=other_expected report "wrong wave for the other SID" severity failure;
+			other_reads <= other_reads+1;
+			wave_request(1) <= '0';
+		end loop;
+	end process;
+
+	flash_addr <= flash_addrs(0);
+	with flash_addr(12 downto 11) select flash_select <=
+		"011" when "00",
+		"101" when "01",
+		"110" when "10",
+		"111" when others;
+	flash_osc_even <= flash_addr(10 downto 0) & '0';
+	flash_osc_odd <= flash_addr(10 downto 0) & '1';
+	flash_logic_even : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
+	port map(SIDTYPE=>flash_addr(13), WAVESELECT=>flash_select, OSC=>flash_osc_even, WAVE=>flash_even);
+	flash_logic_odd : entity work.tb_sid_wave
+	generic map(wave_logic=>wave_logic)
+	port map(SIDTYPE=>flash_addr(13), WAVESELECT=>flash_select, OSC=>flash_osc_odd, WAVE=>flash_odd);
 
 	-- flash: some function of the address
 	flash : for s in 0 to 1 generate
@@ -88,6 +233,12 @@ begin
 			assert s=0 or rom_addr(s)=a report "address changed during a request" severity failure;
 			h := unsigned(a)*to_unsigned(40503,17);
 			rom_data(s) <= std_logic_vector(h(31 downto 0) xor ("0" & h(31 downto 1)));
+			if (wave_logic/=0 and a(16)='0' and a(15)='1') then
+				assert s=0 report "wave read from flash" severity failure;
+				flash_addrs(s) <= a(13 downto 0);
+				wait for 1 ns;
+				rom_data(s) <= x"0" & flash_odd & x"00" & flash_even & x"0";
+			end if;
 			rom_ready(s) <= '1';
 			if (a(16)='0' and a(15)='1') then
 				reads(s) <= reads(s)+1;
@@ -257,9 +408,10 @@ begin
 			end loop;
 		end loop;
 
-		assert waves>ticks/10 and envelopes>ticks/50 and reads(1)>ticks/100 report "not much happened" severity failure;
+		assert waves>ticks/10 and envelopes>ticks/50 and reads(1)+logic_reads>ticks/100
+			and (wave_logic=0 or other_reads>ticks/2) report "not much happened" severity failure;
 		report "PASSED seed " & integer'image(seed) & ": " & integer'image(ticks) & " ticks, " & integer'image(waves) & " wave changes, " &
-			integer'image(envelopes) & " envelope changes, " & integer'image(reads(1)) & " combined waves read";
+			integer'image(envelopes) & " envelope changes, " & integer'image(reads(1)+logic_reads) & " combined waves read, wave_logic=" & integer'image(wave_logic);
 		finished <= true;
 		wait;
 	end process;

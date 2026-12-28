@@ -18,7 +18,8 @@ ENTITY SID_top IS
 	GENERIC
 	(
 		wave_base: std_logic_vector(16 downto 0);
-		paddles : integer := 1 -- 0: no paddles on POT_X/POT_Y, the pot registers read $FF
+		paddles : integer := 1; -- 0: no paddles on POT_X/POT_Y, the pot registers read $FF
+		wave_logic : integer := 0 -- 0: combined waves from the rom, others: from the WAVE_ port (see SID_pair)
 	);
 	PORT
 	(
@@ -53,6 +54,13 @@ ENTITY SID_top IS
 		rom_data : in std_logic_vector(31 downto 0);
 		rom_request : out std_logic;
 		rom_ready : in std_logic;
+
+		-- combined waves, if wave_logic isn't 0. The request stays up until ready.
+		WAVE_REQUEST : out std_logic;
+		WAVE_OSC : out std_logic_vector(11 downto 0);
+		WAVE_SELECT : out std_logic_vector(2 downto 0);
+		WAVE_READY : in std_logic := '0';
+		WAVE_DATA : in std_logic_vector(7 downto 0) := (others=>'0');
 
 		FILTER_BP_OUT : out signed(17 downto 8);
 		FILTER_HP_OUT : out signed(17 downto 8);
@@ -136,6 +144,9 @@ ARCHITECTURE vhdl OF SID_top IS
 	signal wavegen_data_ready : std_logic;
 	signal wavegen_data_osc : std_logic_vector(11 downto 0);
 	signal wavegen_data_select : std_logic_vector(2 downto 0);
+	signal wavegen_data : std_logic_vector(11 downto 0);
+	signal wave_source_request : std_logic;
+	signal wave_source_ready : std_logic;
 
 	-- which channels are filtered?
 	signal filter_en_reg : std_logic_vector(3 downto 0);
@@ -473,6 +484,10 @@ decode_addr1 : entity work.complete_address_decoder
 
 	-- the three voices: oscillator, wave generator and envelope
 	voices : entity work.SID_voices
+	GENERIC MAP
+	(
+		wave_logic => wave_logic
+	)
 	PORT MAP
 	(
 		CLK => clk,
@@ -504,7 +519,7 @@ decode_addr1 : entity work.complete_address_decoder
 		WAVE_DATA_OSC => wavegen_data_osc,
 		WAVE_DATA_SELECT => wavegen_data_select,
 		WAVE_DATA_READY => wavegen_data_ready,
-		WAVE_DATA => rom_data_word(11 downto 0),
+		WAVE_DATA => wavegen_data,
 
 		WAVE_OUT_A => wave_a_reg,
 		WAVE_OUT_B => wave_b_reg,
@@ -554,7 +569,7 @@ decode_addr1 : entity work.complete_address_decoder
 		statevariable_f_changed, statevariable_f_dirty_reg,
 		statevariable_q_changed, statevariable_q_dirty_reg,
 		rom_data, rom_data_word, rom_high_word, rom_ready,
-		wavegen_data_needed)
+		wavegen_data_needed, wave_source_ready)
 	begin
 		statevariable_f_dirty_next <= statevariable_f_dirty_reg or statevariable_f_changed;
 		statevariable_F_next <= statevariable_F_reg;
@@ -562,6 +577,7 @@ decode_addr1 : entity work.complete_address_decoder
 		statevariable_1q_next <= statevariable_1q_reg;
 		rom_state_next <= rom_state_reg;
 		rom_request <= '0';
+		wave_source_request <= '0';
 
 		wavegen_data_start <= '0';
 		wavegen_data_ready <= '0';
@@ -592,9 +608,12 @@ decode_addr1 : entity work.complete_address_decoder
 					rom_state_next <= rom_state_init;
 				end if;
 			when rom_state_romrequest_wave =>
-				rom_request <= '1';
-				wavegen_data_ready <= rom_ready;
-				if (rom_ready = '1') then
+				wave_source_request <= '1';
+				if (wave_logic=0) then
+					rom_request <= '1';
+				end if;
+				wavegen_data_ready <= wave_source_ready;
+				if (wave_source_ready = '1') then
 					rom_state_next <= rom_state_init;
 				end if;
 			when rom_state_romrequest_statevariable_q =>
@@ -608,6 +627,22 @@ decode_addr1 : entity work.complete_address_decoder
 				rom_state_next <= rom_state_init;
 		end case;
 	end process;
+
+	-- combined waves: from the rom, or from logic outside this entity
+	wave_rom : if wave_logic=0 generate
+		wave_source_ready <= rom_ready;
+		wavegen_data <= rom_data_word(11 downto 0);
+		WAVE_REQUEST <= '0';
+	end generate wave_rom;
+
+	wave_no_rom : if wave_logic/=0 generate
+		wave_source_ready <= WAVE_READY;
+		wavegen_data <= WAVE_DATA & "0000";
+		WAVE_REQUEST <= wave_source_request;
+	end generate wave_no_rom;
+
+	WAVE_OSC <= wavegen_data_osc;
+	WAVE_SELECT <= wavegen_data_select;
 
 	rom_addr_mux <= rom_state_reg(2 downto 0);
 
@@ -652,7 +687,9 @@ decode_addr1 : entity work.complete_address_decoder
 		when "001" =>
 			rom_osc <= wavegen_data_osc(11 downto 1);
 			rom_wave_3bit <= wavegen_data_select;
-			rom_addr <= rom_wave_addr;
+			if (wave_logic=0) then
+				rom_addr <= rom_wave_addr;
+			end if;
 			rom_high_word <= wavegen_data_osc(0);
 		when "100" =>
 			rom_addr <= "000000010000"&sidtype2(0 downto 0)&statevariable_q_reg;
