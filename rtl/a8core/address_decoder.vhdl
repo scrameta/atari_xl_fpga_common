@@ -572,7 +572,7 @@ BEGIN
 	begin	
 		extended_bank <= "0000000"&addr_next(15 downto 14);
 		extended_self_test <= '1';
-		basic_latched_when_banking <= '1';
+		basic_latched_when_banking <= '0';
 		ram_c000 <= '0';
 		has_ram <= '1';
 
@@ -589,10 +589,7 @@ BEGIN
 				when "011" => -- 48k
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
 				when "100" => -- 52k
-					-- TODO atari800mode_16k should be true when a 16K OS rom extension for pure 800 is emulated
-					-- (useful for the new combined XL/800 OS)
-					-- has_ram <= not(atari800mode_16k) or not(addr_next(15)) or not(addr_next(14));
-					has_ram <= not(addr_next(15)) or not(addr_next(14));
+					-- yes we have 64k here, but its hidden!
 				when "101" => -- 4MB Axlon
 					-- 48K Basic RAM
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
@@ -625,19 +622,19 @@ BEGIN
 						extended_bank(5 downto 0) <= '1'&portb(7 downto 6)&portb(3 downto 1);
 						extended_self_test <= '0';
 					end if;
-					basic_latched_when_banking <= '0';
+					basic_latched_when_banking <= '1';
 				when "101" => -- 576k rambo
 					if (extended_access_either='1') then
 						extended_bank(5 downto 0) <= '1'&portb(6 downto 5)&portb(3 downto 1);
 					end if;
-					basic_latched_when_banking <= '0';
+					basic_latched_when_banking <= '1';
 				when "110" => -- 1088k rambo
 					if (extended_access_either='1') then
 						extended_bank(5 downto 0) <= portb(7 downto 5)&portb(3 downto 1);
 						extended_bank(6) <= not(or_reduce(portb(7 downto 5)&portb(3)));
 						extended_self_test <= '0';
 					end if;
-					basic_latched_when_banking <= '0';
+					basic_latched_when_banking <= '1';
 				when "111" => -- 4MB Axlon
 					if (extended_access_addr='1') then
 						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
@@ -645,6 +642,16 @@ BEGIN
 				when others =>
 					-- TODO - portc!
 			end case;
+		end if;
+	end process;
+
+	-- Basic enable. The 576k and 1088k modes use portb(1) as a bank bit, so there
+	-- hold the last basic setting while the CPU has extended ram switched in.
+	process(basic_reg,basic_latched_when_banking,portb)
+	begin
+		basic_next <= basic_reg;
+		if (portb(4) = '1' or basic_latched_when_banking = '0') then
+			basic_next <= not(portb(1));
 		end if;
 	end process;
 
@@ -711,7 +718,6 @@ end generate;
 		atari800mode,
 		ram_c000,
 		has_ram,
-		axlon_bank_reg,
 		atari_dma_access,
 
 		-- cart stuff
@@ -742,7 +748,7 @@ end generate;
 		
 		-- SDRAM base addresses
 		extended_self_test,extended_bank,sdram_only_bank,
-		basic_reg,basic_latched_when_banking,
+		basic_next,
 		SDRAM_BASIC_ROM_ADDR,
 		SDRAM_CART_ADDR,
 		SDRAM_OS_ROM_ADDR,
@@ -986,7 +992,7 @@ end generate;
 							ram_chip_select <= '0';
 						end if;
 					else
-						if (atari800mode = '0' and basic_reg = '1') then
+						if (atari800mode = '0' and basic_next = '1') then
 							sdram_chip_select <= '0';
 							ram_chip_select <= '0';							
 							--request_complete <= ROM_REQUEST_COMPLETE;
