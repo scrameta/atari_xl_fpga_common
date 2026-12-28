@@ -32,6 +32,10 @@ use ieee.numeric_std.all;
 use IEEE.STD_LOGIC_MISC.all;
 
 ENTITY SID_voices IS
+GENERIC
+(
+	wave_logic : integer := 0                          -- see SID_pair. 2: slow, so the voices take turns for it
+);
 PORT
 (
 	CLK : IN STD_LOGIC;
@@ -348,11 +352,11 @@ BEGIN
 		rom_select_next <= rom_select_reg;
 
 		if (WAVE_DATA_START='1') then
-			if (needed(2)='1') then
+			if (needed(2)='1' and not(wave_logic=2 and (rom_voice_reg="10" or (rom_voice_reg="01" and needed(0)='1')) and needed(1 downto 0)/="00")) then
 				rom_voice_next <= "10";
 				rom_osc_next <= osc_before;
 				rom_select_next <= WAVESELECT_C(2 downto 0);
-			elsif (needed(1)='1') then
+			elsif (needed(1)='1' and not(wave_logic=2 and rom_voice_reg="01" and needed(0)='1')) then
 				rom_voice_next <= "01";
 				rom_osc_next <= osc_after;
 				rom_select_next <= WAVESELECT_B(2 downto 0);
