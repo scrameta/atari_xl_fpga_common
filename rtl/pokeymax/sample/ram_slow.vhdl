@@ -60,7 +60,8 @@ PORT
 
 	READ_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
 
-	-- RAM. Request, address and data held until ready. The data comes with ready
+	-- RAM. Request, address and data held until ready. The data comes with ready. Both go straight into a
+	-- register, as they may come from far away: in an Atari core from the SDRAM through the address decoder
 	RAM_REQUEST : OUT STD_LOGIC;
 	RAM_URGENT : OUT STD_LOGIC;
 	RAM_WRITE_ENABLE : OUT STD_LOGIC;
@@ -118,6 +119,11 @@ ARCHITECTURE vhdl OF sample_ram_slow IS
 	signal read_data_reg : std_logic_vector(7 downto 0);
 	signal read_data_next : std_logic_vector(7 downto 0);
 
+	signal ram_ready_reg : std_logic;
+	signal ram_ready_next : std_logic;
+	signal ram_data_reg : std_logic_vector(7 downto 0);
+	signal ram_data_next : std_logic_vector(7 downto 0);
+
 	signal data_in : std_logic_vector(7 downto 0);
 	signal fast_data : std_logic_vector(7 downto 0);
 BEGIN
@@ -140,6 +146,8 @@ BEGIN
 			dma_ready_reg <= '0';
 			copper_ready_reg <= '0';
 			read_data_reg <= (others=>'0');
+			ram_ready_reg <= '0';
+			ram_data_reg <= (others=>'0');
 		elsif (clk'event and clk='1') then
 			client_reg <= client_next;
 			addr_reg <= addr_next;
@@ -156,10 +164,15 @@ BEGIN
 			dma_ready_reg <= dma_ready_next;
 			copper_ready_reg <= copper_ready_next;
 			read_data_reg <= read_data_next;
+			ram_ready_reg <= ram_ready_next;
+			ram_data_reg <= ram_data_next;
 		end if;
 	end process;
 
-	done <= '1' when client_reg/=client_none and (fast_reg='1' or RAM_READY='1') else '0';
+	ram_ready_next <= RAM_READY;
+	ram_data_next <= RAM_READ_DATA;
+
+	done <= '1' when client_reg/=client_none and (fast_reg='1' or ram_ready_reg='1') else '0';
 
 	-- next state: choose the next access
 	process(
@@ -308,7 +321,7 @@ BEGIN
 		fast_data <= (others=>'0');
 	end generate fast_off;
 
-	data_in <= fast_data when fast_reg='1' else RAM_READ_DATA;
+	data_in <= fast_data when fast_reg='1' else ram_data_reg;
 
 	-- output
 	CPU_READ_DATA <= cpu_read_data_reg;
@@ -319,7 +332,7 @@ BEGIN
 	COPPER_READY <= copper_ready_reg;
 	READ_DATA <= read_data_reg;
 
-	RAM_REQUEST <= '1' when client_reg/=client_none and fast_reg='0' else '0';
+	RAM_REQUEST <= '1' when client_reg/=client_none and fast_reg='0' and ram_ready_reg='0' else '0';
 	RAM_URGENT <= cpu_write_reg or not(cpu_read_valid_reg);
 	RAM_WRITE_ENABLE <= write_enable_reg;
 	RAM_ADDR <= addr_reg;
