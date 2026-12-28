@@ -35,7 +35,7 @@ begin
       operation_mode                     => "BIDIR_DUAL_PORT",
       intended_device_family             => "MAX 10",
       lpm_type                           => "altsyncram",
-      ram_block_type                     => "M9K",
+      ram_block_type                     => "AUTO",              -- M9K, or M10K on Cyclone V
       width_a                            => DW,
       widthad_a                          => AW,
       numwords_a                         => 2 ** AW,

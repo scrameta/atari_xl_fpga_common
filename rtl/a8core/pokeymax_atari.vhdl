@@ -34,6 +34,7 @@ GENERIC
 	enable_copper : integer := 0;                         -- with enable_sample
 	enable_sio_fifo : integer := 0;
 	enable_routing : integer := 0;
+	enable_amy : integer := 0;                            -- needs cycle_length 32: AMY's clock is CLK/14
 	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
 
 	version : string := "ATARI   "                        -- 8 char string atascii
@@ -92,7 +93,7 @@ END pokeymax_atari;
 
 ARCHITECTURE vhdl OF pokeymax_atari IS
 	-- 0: PokeyMAX has only its first 16 addresses
-	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid=1 or enable_psg=1 or enable_sample=1);
+	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid=1 or enable_psg=1 or enable_sample=1 or enable_amy=1);
 
 	-- bus registers
 	signal request_reg : std_logic;
@@ -131,6 +132,10 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal psg_profile_ready : std_logic;
 	signal psg_profile_addr : std_logic_vector(6 downto 0);
 
+	signal amy_rom_request : std_logic;
+	signal amy_rom_ready : std_logic;
+	signal amy_rom_addr : std_logic_vector(16 downto 0);
+
 	signal sio_audio_wide : unsigned(15 downto 0);
 	signal audio : SIGNED_AUDIO_TYPE(3 downto 0);
 
@@ -141,6 +146,7 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal cache_pokey2_do : std_logic_vector(7 downto 0);
 BEGIN
 	assert enable_sid=0 or cycle_length=32 report "pokeymax_atari: the filter tables of PokeyMAX's SID are for 32 clocks per cycle" severity warning;
+	assert enable_amy=0 or cycle_length=32 report "pokeymax_atari: AMY needs cycle_length 32" severity failure;
 
 	-- register
 	process(CLK,RESET_N)
@@ -195,7 +201,8 @@ BEGIN
 	tables : entity work.pokeymax_tables
 	GENERIC MAP
 	(
-		enable_sid => enable_sid
+		enable_sid => enable_sid,
+		enable_amy => enable_amy
 	)
 	PORT MAP
 	(
@@ -216,6 +223,10 @@ BEGIN
 		PSG_PROFILE_READY => psg_profile_ready,
 		PSG_PROFILE_ADDR => psg_profile_addr,
 
+		AMY_ROM_REQUEST => amy_rom_request,
+		AMY_ROM_READY => amy_rom_ready,
+		AMY_ROM_ADDR => amy_rom_addr(10 downto 0),
+
 		SID_ROM_REQUEST => sid_rom_request,
 		SID_ROM_READY => sid_rom_ready,
 		SID_ROM_ADDR1 => sid_rom_addr1,
@@ -228,7 +239,7 @@ BEGIN
 	GENERIC MAP
 	(
 		pokeys => pokeys,
-		enable_amy => 0,
+		enable_amy => enable_amy,
 		enable_sid => enable_sid,
 		sid_wave_logic => 2, -- the small formula
 		enable_psg => enable_psg,
@@ -331,9 +342,9 @@ BEGIN
 		POKEY_PROFILE_READY => '0',
 		POKEY_PROFILE_ADDR => open,
 
-		AMY_ROM_REQUEST => open,
-		AMY_ROM_READY => '0',
-		AMY_ROM_ADDR => open,
+		AMY_ROM_REQUEST => amy_rom_request,
+		AMY_ROM_READY => amy_rom_ready,
+		AMY_ROM_ADDR => amy_rom_addr,
 
 		FLASH_DO => table_data
 	);
