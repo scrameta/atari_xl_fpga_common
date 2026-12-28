@@ -23,7 +23,7 @@ ENTITY atari800core IS
 		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
-		sid : integer := 0; -- 0(none),1(two sid8580)
+		sid : integer := 0; -- 0(none),1(two sid8580),2(PokeyMAX's two: 6581 or 8580. 6 block RAMs, cycle_length 32)
 		covox : integer := 1;
 		-- the rest of PokeyMAX, see rtl/pokeymax
 		quad : integer := 0; -- 1:four pokeys
@@ -434,7 +434,7 @@ pokeymax1 : entity work.pokeymax_atari
 GENERIC MAP(cycle_length => cycle_length,
 		 pokeys => pokeys,
 		 enable_covox => covox,
-		 enable_sid => 2*sid,
+		 enable_sid => (3-sid) mod 3, -- PokeyMAX has 1 and 2 the other way round
 		 enable_psg => psg,
 		 enable_sample => sample,
 		 enable_copper => copper,
