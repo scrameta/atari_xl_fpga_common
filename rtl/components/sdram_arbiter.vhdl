@@ -16,9 +16,9 @@ use work.sdram_pkg.all;
 -- * row: which bank opens or closes a row, for a port that can't use the row that is open now
 --
 -- Each has an input for each port in each group, highest priority first:
--- * group 0: port 0 and the ports that have waited too long
--- * group 1: the other ports
--- * group 2, only for rows: the requests after those being done
+-- * group 0: the requests being done
+-- * group 1, only for rows: the requests after those
+-- Within a group port 0 is first, then 1, 2... If a port has waited too long then only port 0 and such ports are served.
 -- An input can't use a bank that is claimed, which means that an input before it needs that bank. Of those that are
 -- left the first is chosen. "Before" is done by sdram_or_before, so there are no long chains.
 ENTITY sdram_arbiter IS
@@ -57,9 +57,11 @@ ARCHITECTURE vhdl OF sdram_arbiter IS
 	constant row_low : natural := column_width+1;
 	constant bank_low : natural := column_width+1+row_width;
 
-	-- the inputs for the row. The first 2 groups are those for the column
-	constant columns : natural := 2*ports;
-	constant inputs : natural := 3*ports;
+	-- the inputs for the row. The first group is that for the column
+	constant columns : natural := ports;
+	constant inputs : natural := 2*ports;
+	signal waiting : std_logic_vector(ports-1 downto 1);       -- too long
+	signal served : std_logic_vector(ports-1 downto 0);
 	signal valid : std_logic_vector(inputs-1 downto 0);
 	signal bank : sdram_bank_array(0 to inputs-1);
 	signal row : sdram_row_array(0 to inputs-1);
@@ -112,25 +114,22 @@ BEGIN
 	-- inputs
 	inputs_of_port : for i in 0 to ports-1 generate
 		first_port : if i=0 generate
-			valid(0) <= HEAD(0).valid;
-			valid(ports) <= '0';
+			served(0) <= '1';
 		end generate;
 		other_port : if i>0 generate
-			valid(i) <= HEAD(i).valid and AGED(i);
-			valid(ports+i) <= HEAD(i).valid and not(AGED(i));
+			waiting(i) <= AGED(i); -- only with a request
+			served(i) <= AGED(i) when unsigned(waiting)/=0 else '1';
 		end generate;
-		valid(2*ports+i) <= FOLLOWING(i).valid;
+		valid(i) <= HEAD(i).valid and served(i);
+		valid(ports+i) <= FOLLOWING(i).valid and served(i);
 
 		bank(i) <= decode(HEAD(i).addr(bank_low+1 downto bank_low));
-		bank(ports+i) <= bank(i);
-		bank(2*ports+i) <= decode(FOLLOWING(i).addr(bank_low+1 downto bank_low));
+		bank(ports+i) <= decode(FOLLOWING(i).addr(bank_low+1 downto bank_low));
 
 		row(i) <= std_logic_vector(resize(unsigned(HEAD(i).addr(bank_low-1 downto row_low)),13));
-		row(ports+i) <= row(i);
-		row(2*ports+i) <= std_logic_vector(resize(unsigned(FOLLOWING(i).addr(bank_low-1 downto row_low)),13));
+		row(ports+i) <= std_logic_vector(resize(unsigned(FOLLOWING(i).addr(bank_low-1 downto row_low)),13));
 
 		is_write(i) <= HEAD(i).write;
-		is_write(ports+i) <= HEAD(i).write;
 	end generate;
 
 	hits : for k in 0 to inputs-1 generate
@@ -160,13 +159,14 @@ BEGIN
 	GENERIC MAP(width=>columns)
 	PORT MAP(D=>col_ends, Q=>col_ended);
 
-	port_grant <= col_grant(ports-1 downto 0) or col_grant(2*ports-1 downto ports);
+	port_grant <= col_grant;
 
-	-- activate or precharge, in a bank that has no read or write in this clock
+	-- activate or precharge. A bank that has a read or write in this clock is claimed by that port, as a port before it
+	-- that needed another row would have kept it from the bank
 	row_inputs : for k in 0 to inputs-1 generate
 		row_claimed(k) <= any(bank(k) and
 			(row_claims_before(3)(k)&row_claims_before(2)(k)&row_claims_before(1)(k)&row_claims_before(0)(k)));
-		row_can(k) <= valid(k) and not(hit(k)) and not(row_claimed(k)) and any(bank(k) and ROW_READY and not(col_bank));
+		row_can(k) <= valid(k) and not(hit(k)) and not(row_claimed(k)) and any(bank(k) and ROW_READY);
 		row_grant(k) <= row_can(k) and not(row_ended(k)) and not(STOP);
 	end generate;
 
