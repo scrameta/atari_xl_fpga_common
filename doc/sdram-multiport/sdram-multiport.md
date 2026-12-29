@@ -202,4 +202,4 @@ Reaching 32x needs a read in every clock. The 6502's next address depends on the
 
 1. Done: EclaireXL v3 with only the Atari's port. It passes XRAM21 at 1x and 32x on the board.
 2. Done: PokeyMAX's samples on their own port and bank, playing and recording on the board.
-3. VBXE on ports 1 and 3, and MEMAC on port 0. Simulated, not yet run on a board.
+3. VBXE on ports 1 and 3, and MEMAC on port 0. A demo runs on the board at 2x and 32x, 1x is still to be tried. The PBI and cartridge port are off in that build.
