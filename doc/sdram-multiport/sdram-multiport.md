@@ -56,6 +56,17 @@ The solid parts are written and simulated, but no core uses them yet. The contro
 
 This is also how low latency and high bandwidth mix. A long burst is a run of 32-bit words, and the controller picks the port again for each word. The 6502 gets in between two words of a VBXE burst rather than waiting for its end. The Atari's port always goes first. Among the others, a port that has waited too long goes first.
 
+Its parts are separate entities:
+
+| Entity | What it is |
+| --- | --- |
+| `sdram_port` | For each port: the request being done, the next one, and how long it has waited |
+| `sdram_bank` | For each bank: its open row, and three `sdram_timer` for the waits |
+| `sdram_arbiter` | Two priority chains, no registers: one picks the read or write, one the row to open or close |
+| `sdram_refresh` | Counts the refreshes due and says when to do one |
+| `sdram_init` | The start-up sequence |
+| `sdram_pins` | The registers on the SDRAM clock |
+
 **The cache** ([`sdram_cache.vhdl`](../../rtl/components/sdram_cache.vhdl)) sits between the address decoder and port 0, with the same signals as `sdram_statemachine`. It is 8KB, direct mapped, with 16 byte lines.
 
 - A hit answers in the next clock, like block RAM.

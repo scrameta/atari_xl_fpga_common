@@ -8,50 +8,6 @@
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-
--- One write port and one read port on the same clock. Reading what is written in that clock gives anything.
-ENTITY sdram_cache_ram IS
-GENERIC
-(
-	address_width : natural;
-	data_width : natural
-);
-PORT
-(
-	CLK : IN STD_LOGIC;
-	WRITE_ENABLE : IN STD_LOGIC;
-	WRITE_ADDR : IN STD_LOGIC_VECTOR(address_width-1 downto 0);
-	WRITE_DATA : IN STD_LOGIC_VECTOR(data_width-1 downto 0);
-	READ_ADDR : IN STD_LOGIC_VECTOR(address_width-1 downto 0);
-	READ_DATA : OUT STD_LOGIC_VECTOR(data_width-1 downto 0)
-);
-END sdram_cache_ram;
-
-ARCHITECTURE vhdl OF sdram_cache_ram IS
-	type mem_t is array(0 to 2**address_width-1) of std_logic_vector(data_width-1 downto 0);
-	signal mem : mem_t;
-	attribute ramstyle : string;
-	attribute ramstyle of mem : signal is "no_rw_check";
-BEGIN
-	process(CLK)
-	begin
-		if (CLK'event and CLK='1') then
-			if (WRITE_ENABLE='1') then
-				mem(to_integer(unsigned(WRITE_ADDR))) <= WRITE_DATA;
-			end if;
-			READ_DATA <= mem(to_integer(to_01(unsigned(READ_ADDR))));
-			-- synthesis translate_off
-			if (WRITE_ENABLE='1' and WRITE_ADDR=READ_ADDR) then
-				READ_DATA <= (others=>'X');
-			end if;
-			-- synthesis translate_on
-		end if;
-	end process;
-END vhdl;
-
-LIBRARY ieee;
-USE ieee.std_logic_1164.all;
-use ieee.numeric_std.all;
 use work.sdram_pkg.all;
 
 -- A cache between the address decoder and a port of sdram_multiport. The decoder's side is that of
@@ -112,8 +68,24 @@ ARCHITECTURE vhdl OF sdram_cache IS
 	-- the access being done, and one that came while a posted write was still being done
 	signal now_reg, now_next : access_t;
 	signal then_reg, then_next : access_t;
+	signal access_in : access_t;                          -- from the decoder
+	signal advance : std_logic;                           -- now_reg is free in the next clock
+	signal post : std_logic;                              -- a write now is complete at once
 	signal first_reg, first_next : std_logic;             -- first clock of now_reg: the tag and data are there
-	signal hit_reg, hit_next : std_logic;                 -- after that
+
+	-- where is it?
+	signal tag_match : std_logic;
+	signal hit : std_logic;                               -- its line is in the RAM
+	signal hit_reg, hit_next : std_logic;                 -- ... after the first clock
+	signal in_line : std_logic;                           -- it is in the line that was read last
+	signal word_here : std_logic;                         -- ... and this word has come, or comes now
+
+	-- what happens in this clock
+	signal active : std_logic;
+	signal read_done : std_logic;
+	signal write_ask, write_done : std_logic;
+	signal fill_ask, fill_start : std_logic;
+	signal done : std_logic;
 
 	-- the last line that was read
 	type line_t is array(0 to 3) of std_logic_vector(31 downto 0);
@@ -121,18 +93,21 @@ ARCHITECTURE vhdl OF sdram_cache IS
 	signal line_addr_reg, line_addr_next : std_logic_vector(22 downto 4);
 	signal line_got_reg, line_got_next : std_logic_vector(3 downto 0);
 	signal line_valid_reg, line_valid_next : std_logic;   -- it is that of line_addr_reg
-	signal line_word_reg, line_word_next : unsigned(1 downto 0); -- comes next
+	signal line_word_reg, line_word_next : std_logic_vector(1 downto 0); -- comes next
+	signal line_come : std_logic_vector(3 downto 0);      -- comes in this clock
 	signal filling : std_logic;
 
 	-- the last write to the data RAM, if it was in the clock that now_reg was read
 	signal last_write_reg, last_write_next : std_logic_vector(3 downto 0);
 	signal last_addr_reg, last_addr_next : std_logic_vector(size_bits-1 downto 2);
 	signal last_data_reg, last_data_next : std_logic_vector(31 downto 0);
+	signal last_same : std_logic;
 
 	-- after reset all tags are cleared
-	signal clear_reg, clear_next : unsigned(line_bits downto 0);
+	signal clear_reg, clear_next : std_logic_vector(line_bits downto 0);
 	signal clearing : std_logic;
 
+	-- RAM
 	signal read_addr : std_logic_vector(22 downto 0);
 	signal tag_read : std_logic_vector(tag_bits downto 0);
 	signal tag_write : std_logic;
@@ -143,24 +118,11 @@ ARCHITECTURE vhdl OF sdram_cache IS
 	signal data_write_addr : std_logic_vector(size_bits-1 downto 2);
 	signal data_write_data : std_logic_vector(31 downto 0);
 
-	function rotate_left(d : std_logic_vector(31 downto 0); a : std_logic_vector(1 downto 0)) return std_logic_vector is
-	begin
-		case a is
-			when "01" => return d(23 downto 0)&d(31 downto 24);
-			when "10" => return d(15 downto 0)&d(31 downto 16);
-			when "11" => return d(7 downto 0)&d(31 downto 8);
-			when others => return d;
-		end case;
-	end;
-	function rotate_right(d : std_logic_vector(31 downto 0); a : std_logic_vector(1 downto 0)) return std_logic_vector is
-	begin
-		case a is
-			when "01" => return d(7 downto 0)&d(31 downto 8);
-			when "10" => return d(15 downto 0)&d(31 downto 16);
-			when "11" => return d(23 downto 0)&d(31 downto 24);
-			when others => return d;
-		end case;
-	end;
+	-- read data
+	signal data_ram : std_logic_vector(31 downto 0);
+	signal data_line : std_logic_vector(31 downto 0);
+	signal data_aligned : std_logic_vector(31 downto 0);
+	signal line_got_word : std_logic;
 BEGIN
 	-- register
 	process(CLK,RESET_N)
@@ -196,6 +158,149 @@ BEGIN
 		end if;
 	end process;
 
+	-- the decoder's access, with the data moved to its byte lanes
+	access_in.valid <= REQUEST;
+	access_in.write <= WRITE_EN;
+	access_in.posted <= WRITE_EN and post;
+	access_in.addr(22 downto 1) <= ADDRESS_IN(22 downto 1);
+	access_in.addr(0) <= ADDRESS_IN(0) and (BYTE_ACCESS or WORD_ACCESS); -- ignored for a long, as in sdram_statemachine
+
+	with access_in.addr(1 downto 0) select access_in.data <=
+		DATA_IN when "00",
+		DATA_IN(23 downto 0)&DATA_IN(31 downto 24) when "01",
+		DATA_IN(15 downto 0)&DATA_IN(31 downto 16) when "10",
+		DATA_IN(7 downto 0)&DATA_IN(31 downto 8) when others;
+
+	process(ADDRESS_IN,BYTE_ACCESS,WORD_ACCESS)
+	begin
+		access_in.be <= "1111";
+		if (BYTE_ACCESS='1') then
+			case ADDRESS_IN(1 downto 0) is
+				when "00" => access_in.be <= "0001";
+				when "01" => access_in.be <= "0010";
+				when "10" => access_in.be <= "0100";
+				when others => access_in.be <= "1000";
+			end case;
+		elsif (WORD_ACCESS='1') then
+			case ADDRESS_IN(1 downto 0) is
+				when "00" => access_in.be <= "0011";
+				when "01" => access_in.be <= "0110";
+				when "10" => access_in.be <= "1100";
+				when others => access_in.be <= "1001";
+			end case;
+		end if;
+	end process;
+
+	-- queue
+	advance <= done or not(now_reg.valid);
+	post <= not(now_reg.valid or then_reg.valid or clearing);
+	first_next <= advance;
+
+	process(now_reg,then_reg,advance,access_in)
+	begin
+		now_next <= now_reg;
+		then_next <= then_reg;
+		if (advance='1') then
+			now_next <= access_in;
+			if (then_reg.valid='1') then
+				now_next <= then_reg;
+				then_next.valid <= '0';
+			end if;
+		elsif (access_in.valid='1') then
+			then_next <= access_in;
+		end if;
+	end process;
+
+	COMPLETE <= (done and not(now_reg.posted)) or (WRITE_EN and post);
+
+	-- where is it?
+	tag_match <= '1' when tag_read='1'&now_reg.addr(22 downto size_bits) else '0';
+	hit <= not(clearing) and tag_match when first_reg='1' else not(clearing) and hit_reg;
+	hit_next <= hit;
+	in_line <= line_valid_reg when line_addr_reg=now_reg.addr(22 downto 4) else '0';
+	line_got_word <= line_got_reg(to_integer(unsigned(now_reg.addr(3 downto 2))));
+	word_here <= line_got_word or line_come(to_integer(unsigned(now_reg.addr(3 downto 2))));
+
+	-- what happens in this clock
+	active <= now_reg.valid and not(clearing);
+	read_done <= active and not(now_reg.write) and ((in_line and word_here) or (not(in_line) and first_reg and hit));
+	-- not into a line that is coming in, as the SDRAM gives the old data
+	write_ask <= active and now_reg.write and not(RSP.rvalid) and not(in_line and filling);
+	write_done <= write_ask and RSP.ready;
+	fill_ask <= active and not(now_reg.write) and not(in_line) and not(first_reg and hit) and not(filling);
+	fill_start <= fill_ask and RSP.ready;
+	done <= read_done or write_done;
+
+	-- to the SDRAM: a write, or a read of the line that starts with this word
+	REQ.valid <= write_ask or fill_ask;
+	REQ.write <= write_ask;
+	REQ.addr <= base&now_reg.addr(22 downto 2);
+	REQ.len <= "011";
+	REQ.data <= now_reg.data;
+	REQ.be <= now_reg.be;
+
+	-- the last line that was read
+	filling <= '0' when line_got_reg="1111" else '1';
+
+	process(line_word_reg,RSP)
+	begin
+		line_come <= "0000";
+		line_come(to_integer(unsigned(line_word_reg))) <= RSP.rvalid;
+	end process;
+
+	line_words : for w in 0 to 3 generate
+		signal line_write : std_logic;
+	begin
+		line_write <= write_done and in_line when unsigned(now_reg.addr(3 downto 2))=w else '0';
+		line_lanes : for i in 0 to 3 generate
+			line_next(w)(i*8+7 downto i*8) <=
+				RSP.rdata(i*8+7 downto i*8) when line_come(w)='1' else
+				now_reg.data(i*8+7 downto i*8) when (line_write and now_reg.be(i))='1' else
+				line_reg(w)(i*8+7 downto i*8);
+		end generate;
+	end generate;
+
+	process(line_addr_reg,line_got_reg,line_valid_reg,line_word_reg,line_come,fill_start,now_reg,RSP)
+	begin
+		line_addr_next <= line_addr_reg;
+		line_valid_next <= line_valid_reg;
+		line_got_next <= line_got_reg or line_come;
+		line_word_next <= line_word_reg;
+		if (fill_start='1') then
+			line_addr_next <= now_reg.addr(22 downto 4);
+			line_valid_next <= '1';
+			line_got_next <= "0000";
+			line_word_next <= now_reg.addr(3 downto 2);
+		elsif (RSP.rvalid='1') then
+			line_word_next <= std_logic_vector(unsigned(line_word_reg)+1);
+		end if;
+	end process;
+
+	-- after reset all tags are cleared
+	clearing <= not(clear_reg(line_bits));
+	clear_next <= std_logic_vector(unsigned(clear_reg)+1) when clearing='1' else clear_reg;
+
+	-- RAM
+	read_addr <= then_reg.addr when then_reg.valid='1' else ADDRESS_IN;
+
+	tag_write <= clearing or fill_start;
+	tag_write_addr <= clear_reg(line_bits-1 downto 0) when clearing='1' else now_reg.addr(size_bits-1 downto 4);
+	tag_write_data <= (others=>'0') when clearing='1' else '1'&now_reg.addr(22 downto size_bits);
+
+	process(RSP,line_addr_reg,line_word_reg,write_done,hit,now_reg)
+	begin
+		data_write <= "0000";
+		data_write_addr <= now_reg.addr(size_bits-1 downto 2);
+		data_write_data <= now_reg.data;
+		if (RSP.rvalid='1') then
+			data_write <= "1111";
+			data_write_addr <= line_addr_reg(size_bits-1 downto 4)&line_word_reg;
+			data_write_data <= RSP.rdata;
+		elsif ((write_done and hit)='1') then
+			data_write <= now_reg.be;
+		end if;
+	end process;
+
 	tags : entity work.sdram_cache_ram
 	GENERIC MAP
 	(
@@ -228,182 +333,24 @@ BEGIN
 			READ_ADDR => read_addr(size_bits-1 downto 2),
 			READ_DATA => data_read(i*8+7 downto i*8)
 		);
+
+		-- the RAM can't be read in the clock that it is written, so that data is kept here
+		data_ram(i*8+7 downto i*8) <= last_data_reg(i*8+7 downto i*8) when (last_write_reg(i) and last_same)='1'
+			else data_read(i*8+7 downto i*8);
 	end generate;
 
-	clearing <= not(clear_reg(line_bits));
-	filling <= '0' when line_got_reg="1111" else '1';
-	read_addr <= then_reg.addr when then_reg.valid='1' else ADDRESS_IN;
+	last_write_next <= now_reg.be when (write_done and hit)='1' else "0000";
+	last_addr_next <= now_reg.addr(size_bits-1 downto 2);
+	last_data_next <= now_reg.data;
+	last_same <= '1' when last_addr_reg=now_reg.addr(size_bits-1 downto 2) else '0';
 
-	process(now_reg,then_reg,first_reg,hit_reg,line_reg,line_addr_reg,line_got_reg,line_valid_reg,line_word_reg,filling,
-		last_write_reg,last_addr_reg,last_data_reg,clear_reg,clearing,tag_read,data_read,
-		DATA_IN,ADDRESS_IN,WRITE_EN,REQUEST,BYTE_ACCESS,WORD_ACCESS,RSP)
-		variable new_access : access_t;
-		variable post : std_logic;                            -- a write now is complete at once
-		variable done : std_logic;
-		variable hit : std_logic;
-		variable in_line : std_logic;
-		variable word : natural range 0 to 3;
-		variable data : std_logic_vector(31 downto 0);
-	begin
-		now_next <= now_reg;
-		then_next <= then_reg;
-		first_next <= '0';
-		line_next <= line_reg;
-		line_addr_next <= line_addr_reg;
-		line_got_next <= line_got_reg;
-		line_valid_next <= line_valid_reg;
-		line_word_next <= line_word_reg;
-		clear_next <= clear_reg;
+	-- read data: from the line, from the SDRAM now, or from the RAM
+	data_line <= line_reg(to_integer(unsigned(now_reg.addr(3 downto 2)))) when line_got_word='1' else RSP.rdata;
+	data_aligned <= data_line when in_line='1' else data_ram;
 
-		tag_write <= clearing;
-		tag_write_addr <= std_logic_vector(clear_reg(line_bits-1 downto 0));
-		tag_write_data <= (others=>'0');
-		data_write <= "0000";
-		data_write_addr <= line_addr_reg(size_bits-1 downto 4)&std_logic_vector(line_word_reg);
-		data_write_data <= RSP.rdata;
-
-		REQ <= sdram_request_none;
-		REQ.addr <= base&now_reg.addr(22 downto 2);
-		REQ.data <= now_reg.data;
-		REQ.be <= now_reg.be;
-
-		if (clearing='1') then
-			clear_next <= clear_reg+1;
-		end if;
-
-		-- is it here?
-		word := to_integer(unsigned(now_reg.addr(3 downto 2)));
-		in_line := '0';
-		if (line_valid_reg='1' and line_addr_reg=now_reg.addr(22 downto 4)) then
-			in_line := '1';
-		end if;
-		hit := hit_reg;
-		if (first_reg='1') then
-			hit := '0';
-			if (tag_read='1'&now_reg.addr(22 downto size_bits)) then
-				hit := '1';
-			end if;
-		end if;
-		if (clearing='1') then
-			hit := '0';
-		end if;
-		hit_next <= hit;
-
-		-- the data for a read, wherever it is
-		data := data_read;
-		for i in 0 to 3 loop
-			if (last_write_reg(i)='1' and last_addr_reg=now_reg.addr(size_bits-1 downto 2)) then
-				data(i*8+7 downto i*8) := last_data_reg(i*8+7 downto i*8);
-			end if;
-		end loop;
-		if (in_line='1') then
-			data := line_reg(word);
-			if (line_got_reg(word)='0') then
-				data := RSP.rdata;
-			end if;
-		end if;
-
-		-- the line comes in
-		if (RSP.rvalid='1') then
-			line_next(to_integer(line_word_reg)) <= RSP.rdata;
-			line_got_next(to_integer(line_word_reg)) <= '1';
-			line_word_next <= line_word_reg+1;
-			data_write <= "1111";
-		end if;
-
-		-- do the access
-		done := '0';
-		if (now_reg.valid='1' and clearing='0') then
-			if (now_reg.write='1') then
-				-- not into a line that is coming in, as the SDRAM gives the old data
-				if (RSP.rvalid='0' and not(in_line='1' and filling='1')) then
-					REQ.valid <= '1';
-					REQ.write <= '1';
-					if (RSP.ready='1') then
-						done := '1';
-						data_write_addr <= now_reg.addr(size_bits-1 downto 2);
-						data_write_data <= now_reg.data;
-						if (hit='1') then
-							data_write <= now_reg.be;
-						end if;
-						if (in_line='1') then
-							for i in 0 to 3 loop
-								if (now_reg.be(i)='1') then
-									line_next(word)(i*8+7 downto i*8) <= now_reg.data(i*8+7 downto i*8);
-								end if;
-							end loop;
-						end if;
-					end if;
-				end if;
-			elsif (in_line='1') then
-				if (line_got_reg(word)='1' or (RSP.rvalid='1' and line_word_reg=word)) then
-					done := '1';
-				end if;
-			elsif (first_reg='1' and hit='1') then
-				done := '1';
-			elsif (filling='0') then
-				REQ.valid <= '1';
-				REQ.len <= "011";
-				if (RSP.ready='1') then
-					line_addr_next <= now_reg.addr(22 downto 4);
-					line_valid_next <= '1';
-					line_got_next <= "0000";
-					line_word_next <= unsigned(now_reg.addr(3 downto 2));
-					tag_write <= '1';
-					tag_write_addr <= now_reg.addr(size_bits-1 downto 4);
-					tag_write_data <= '1'&now_reg.addr(22 downto size_bits);
-				end if;
-			end if;
-		end if;
-
-		-- take the next access
-		post := not(now_reg.valid) and not(then_reg.valid) and not(clearing);
-		new_access.valid := REQUEST;
-		new_access.write := WRITE_EN;
-		new_access.posted := WRITE_EN and post;
-		new_access.addr := ADDRESS_IN;
-		new_access.data := rotate_left(DATA_IN,ADDRESS_IN(1 downto 0));
-		new_access.be := "1111";
-		if (BYTE_ACCESS='1') then
-			case ADDRESS_IN(1 downto 0) is
-				when "00" => new_access.be := "0001";
-				when "01" => new_access.be := "0010";
-				when "10" => new_access.be := "0100";
-				when others => new_access.be := "1000";
-			end case;
-		elsif (WORD_ACCESS='1') then
-			case ADDRESS_IN(1 downto 0) is
-				when "00" => new_access.be := "0011";
-				when "01" => new_access.be := "0110";
-				when "10" => new_access.be := "1100";
-				when others => new_access.be := "1001";
-			end case;
-		else -- a(0) is ignored, as in sdram_statemachine
-			new_access.addr(0) := '0';
-			new_access.data := rotate_left(DATA_IN,ADDRESS_IN(1)&'0');
-		end if;
-
-		if (now_reg.valid='0' or done='1') then
-			first_next <= '1';
-			if (then_reg.valid='1') then
-				now_next <= then_reg;
-				then_next.valid <= '0';
-			else
-				now_next <= new_access;
-			end if;
-		elsif (REQUEST='1') then
-			then_next <= new_access;
-		end if;
-
-		-- the data RAM writes in this clock, and may read it too
-		last_write_next <= "0000";
-		last_addr_next <= now_reg.addr(size_bits-1 downto 2);
-		last_data_next <= now_reg.data;
-		if (done='1' and now_reg.write='1' and hit='1') then
-			last_write_next <= now_reg.be;
-		end if;
-
-		COMPLETE <= (done and not(now_reg.posted)) or (WRITE_EN and post);
-		DATA_OUT <= rotate_right(data,now_reg.addr(1 downto 0));
-	end process;
+	with now_reg.addr(1 downto 0) select DATA_OUT <=
+		data_aligned when "00",
+		data_aligned(7 downto 0)&data_aligned(31 downto 8) when "01",
+		data_aligned(15 downto 0)&data_aligned(31 downto 16) when "10",
+		data_aligned(23 downto 0)&data_aligned(31 downto 24) when others;
 END vhdl;

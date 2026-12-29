@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 GHDL=${GHDL:-ghdl}
 W=$(mktemp -d); trap 'rm -rf $W' EXIT
 O="--std=08 -frelaxed -Wno-hide -Wno-shared -Wno-specs --workdir=$W"
-$GHDL -a $O sdram_pkg.vhdl sdram_multiport.vhdl sdram_cache.vhdl tb_sdram/sdram_model.vhd tb_sdram/tb_sdram.vhd
+$GHDL -a $O sdram_pkg.vhdl sdram_{timer,bank,port,refresh,arbiter,init,pins,multiport,cache_ram,cache}.vhdl tb_sdram/sdram_model.vhd tb_sdram/tb_sdram.vhd
 cd $W; $GHDL -e $O tb_sdram
 run() { $GHDL -r $O tb_sdram $* > log.$n 2>&1 || echo FAILED >> log.$n; }
 n=0; start() { n=$((n+1)); echo "== $*" > name.$n; run $* & }

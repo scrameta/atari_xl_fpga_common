@@ -38,4 +38,46 @@ PACKAGE sdram_pkg IS
 
 	constant sdram_request_none : sdram_request_t :=
 		(valid=>'0', write=>'0', addr=>(others=>'0'), len=>(others=>'0'), data=>(others=>'0'), be=>(others=>'0'));
+
+	-- The rest is for the parts of sdram_multiport.
+
+	-- RAS_n,CAS_n,WE_n
+	constant sdram_command_nop : std_logic_vector(2 downto 0) := "111";
+	constant sdram_command_read : std_logic_vector(2 downto 0) := "101";
+	constant sdram_command_write : std_logic_vector(2 downto 0) := "100";
+	constant sdram_command_activate : std_logic_vector(2 downto 0) := "011";
+	constant sdram_command_precharge : std_logic_vector(2 downto 0) := "010";
+	constant sdram_command_refresh : std_logic_vector(2 downto 0) := "001";
+	constant sdram_command_mode : std_logic_vector(2 downto 0) := "000";
+
+	type sdram_command_t is record
+		command : std_logic_vector(2 downto 0);
+		ba : std_logic_vector(1 downto 0);
+		addr : std_logic_vector(12 downto 0);
+	end record;
+	constant sdram_command_none : sdram_command_t := (command=>sdram_command_nop, ba=>"00", addr=>(others=>'0'));
+
+	type sdram_write_t is record
+		enable : std_logic;
+		data : std_logic_vector(31 downto 0);
+		be : std_logic_vector(3 downto 0);
+	end record;
+	constant sdram_write_none : sdram_write_t := (enable=>'0', data=>(others=>'0'), be=>"0000");
+
+	type sdram_row_array is array(natural range <>) of std_logic_vector(12 downto 0);
+	type sdram_bank_array is array(natural range <>) of std_logic_vector(3 downto 0); -- a bit for each bank
+
+	-- Constants for the timers. These are in clocks of CLK_SDRAM and go down by 2 in each CLK_SYSTEM. A command in
+	-- slot 0 or 1 of this clock, that needs t clocks, leaves this much at slot 0 of the next.
+	function sdram_left(t : natural; slot : natural) return std_logic_vector;
+END sdram_pkg;
+
+PACKAGE BODY sdram_pkg IS
+	function sdram_left(t : natural; slot : natural) return std_logic_vector is
+	begin
+		if (t+slot>2) then
+			return std_logic_vector(to_unsigned(t+slot-2,4));
+		end if;
+		return "0000";
+	end;
 END sdram_pkg;
