@@ -18,9 +18,9 @@ GENERIC
 	cycle_length : integer := 32;
 	line_length : integer := 114;
 	min_lines : integer := 0;
-	max_lines : integer := 227;
+	max_lines : integer := 228;
 	reverse : integer := 0;
-	force_to : signed(7 downto 0) := to_signed(100,8)
+	force_to : signed(7 downto 0) := to_signed(127,8)
 );
 PORT 
 ( 
@@ -46,7 +46,8 @@ ARCHITECTURE vhdl OF pot_from_signed IS
 	signal pot_out_reg : std_logic;
 	signal pot_out_next : std_logic;
 	
-	constant count_cycles : integer :=(max_lines-min_lines)*line_length/256; -- i.e. how many machines cycles for every change in POS
+	constant count_cycles : integer := 1 + ((max_lines-min_lines)*line_length+128)/256; -- i.e. how many machines cycles for every change in POS
+	signal pot_clock_reset_n : std_logic;
 BEGIN
 
 enable_179_clock_div : entity work.enable_divider
@@ -55,9 +56,11 @@ enable_179_clock_div : entity work.enable_divider
 
 ---- 114K to 386k (51 to 172) 121 lines.  i.e. 121*114 cycles/256 values = ~54
 ---- TODO linear or not?
+-- restarted on POTGO, so that a pot that is held still always reads the same
+pot_clock_reset_n <= reset_n and not(pot_reset);
 pot_clock_div : entity work.enable_divider
 	generic map (COUNT=>count_cycles)
-	port map(clk=>clk,reset_n=>reset_n,enable_in=>enable_179,enable_out=>count_enable);
+	port map(clk=>clk,reset_n=>pot_clock_reset_n,enable_in=>enable_179,enable_out=>count_enable);
 
 	process(clk, reset_n)
 	begin
