@@ -26,7 +26,8 @@ entity VBXE is
 generic ( 
 	cycle_length : integer := 16; -- Currently unused, but leave just in case
 	atmap_bram : boolean := true;
-	palette_path : string := "rtl/vbxe/"
+	palette_path : string := "rtl/vbxe/";
+	split_memory : integer := 0 -- 1:for memory that is sometimes slow. vram_* is then only for what is displayed, MEMAC and the blitter have their own signals
 );
 port (
 	clk : in std_logic;
@@ -104,7 +105,29 @@ port (
 	vram_data_in : in std_logic_vector(7 downto 0);
 	vram_request : out std_logic;
 	vram_wr_en : out std_logic;
-	vram_request_complete : in std_logic
+	vram_request_complete : in std_logic;
+
+	-- Only with split_memory=1. See vbxe_sdram, which these are for
+	vram_stream : out std_logic_vector(1 downto 0); -- what vram_* is for. 0:overlay, 1:XDL, 2:colour map, 3:font
+	overlay_next : out std_logic_vector(18 downto 0); -- the byte that will be read next
+	xdl_next : out std_logic_vector(18 downto 0);
+	map_next : out std_logic_vector(18 downto 0);
+	read_ahead : out std_logic_vector(2 downto 0); -- a bit for each of these 3
+	drop : out std_logic_vector(2 downto 0); -- read them again, once a line
+
+	memac_vram_addr : out std_logic_vector(18 downto 0);
+	memac_vram_data : out std_logic_vector(7 downto 0);
+	memac_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+	memac_vram_request : out std_logic; -- until complete
+	memac_vram_wr_en : out std_logic;
+	memac_vram_request_complete : in std_logic := '0';
+
+	blitter_vram_addr : out std_logic_vector(18 downto 0);
+	blitter_vram_data_out : out std_logic_vector(7 downto 0);
+	blitter_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+	blitter_vram_request : out std_logic; -- one clock
+	blitter_vram_wr_en : out std_logic;
+	blitter_vram_request_complete : in std_logic := '0'
 );
 end VBXE;
 
@@ -122,6 +145,28 @@ PORT
 	DATA_OUT : OUT STD_LOGIC
 );
 end component;	
+
+-- A component, so that the file is only needed with split_memory=1
+component vbxe_blitter_slots is
+port (
+	CLK : in std_logic;
+	RESET_N : in std_logic;
+	SLOT : in std_logic;
+	RUNNING : in std_logic;
+	STEP : out std_logic;
+	STEP_ADDR : in std_logic_vector(18 downto 0);
+	STEP_WRITE : in std_logic;
+	STEP_DATA : in std_logic_vector(7 downto 0);
+	LAST_DATA : out std_logic_vector(7 downto 0);
+	BUSY : out std_logic;
+	REQUEST : out std_logic;
+	ADDR : out std_logic_vector(18 downto 0);
+	WRITE_ENABLE : out std_logic;
+	WRITE_DATA : out std_logic_vector(7 downto 0);
+	COMPLETE : in std_logic;
+	READ_DATA : in std_logic_vector(7 downto 0)
+);
+end component;
 
 signal color_index_in : std_logic_vector(9 downto 0);
 signal color_index_out : std_logic_vector(9 downto 0);
@@ -178,12 +223,32 @@ signal memac_pending_next : std_logic;
 signal memac_request_reg : std_logic_vector(1 downto 0);
 signal memac_request_next : std_logic_vector(1 downto 0);
 signal memac_request_complete_snap : std_logic;
+signal memac_dma_complete : std_logic;
+signal memac_dma_data : std_logic_vector(7 downto 0);
+signal memac_vram_address : std_logic_vector(18 downto 0);
+signal memac_wants_slot : std_logic;
+signal memac_took_slot : std_logic;
+-- with split_memory
+signal memac_slot_reg : std_logic; -- an access was done, and no slot has been counted for it
+signal memac_slot_next : std_logic;
+signal memac_ask_reg : std_logic;
+signal memac_ask_next : std_logic;
+signal memac_vram_address_reg : std_logic_vector(18 downto 0);
+signal memac_vram_data_reg : std_logic_vector(7 downto 0);
 
 signal blitter_addr_reg : std_logic_vector(18 downto 0);
 signal blitter_addr_next : std_logic_vector(18 downto 0);
 signal blitter_status : std_logic_vector(1 downto 0);
 signal blitter_collision : std_logic_vector(7 downto 0);
 signal blitter_enable : std_logic;
+signal blitter_step : std_logic; -- blitter_enable, or that of vbxe_blitter_slots
+signal blitter_step_data : std_logic_vector(7 downto 0);
+signal blitter_last_data : std_logic_vector(7 downto 0);
+signal blitter_slot : std_logic; -- a free memory slot, with split_memory
+signal blitter_slot_step : std_logic;
+signal blitter_running : std_logic;
+signal blitter_busy : std_logic; -- with split_memory: its last access isn't complete
+signal blitter_status_read : std_logic_vector(1 downto 0);
 signal blitter_request : std_logic_vector(1 downto 0);
 signal blitter_vram_wren : std_logic;
 signal blitter_vram_data : std_logic_vector(7 downto 0);
@@ -570,11 +635,11 @@ port map (
 	reset_n => reset_n,
 	soft_reset => soft_reset,
 	ver_127 => ver_127,
-	blitter_enable => blitter_enable,
+	blitter_enable => blitter_step,
 	blitter_start_request => blitter_request(0),
 	blitter_stop_request => blitter_request(1),
 	blitter_address => blitter_addr_reg,
-	blitter_vram_data_in => blitter_vram_data_in_next,
+	blitter_vram_data_in => blitter_step_data,
 	blitter_vram_wren => blitter_vram_wren,
 	blitter_vram_data => blitter_vram_data,
 	blitter_vram_address => blitter_vram_address,
@@ -583,6 +648,118 @@ port map (
 	blitter_irq => blitter_irq,
 	blitter_irqc => blitter_irqc
 );
+
+blitter_running <= or_reduce(blitter_status);
+
+-- All memory accesses in turn, in the slots of the DMA state machine below
+one_memory : if split_memory = 0 generate
+	blitter_step <= blitter_enable;
+	blitter_step_data <= blitter_vram_data_in_next;
+	blitter_status_read <= blitter_status;
+	blitter_busy <= '0';
+	blitter_slot_step <= '0';
+	blitter_last_data <= (others => '0');
+
+	memac_request_complete_snap <= memac_dma_complete;
+	memac_data_out <= memac_dma_data;
+	memac_wants_slot <= memac_request_next(0);
+
+	blitter_vram_addr <= (others => '0');
+	blitter_vram_data_out <= (others => '0');
+	blitter_vram_request <= '0';
+	blitter_vram_wr_en <= '0';
+	memac_vram_addr <= (others => '0');
+	memac_vram_data <= (others => '0');
+	memac_vram_request <= '0';
+	memac_vram_wr_en <= '0';
+end generate;
+
+-- The slots are only counted for MEMAC and the blitter, to keep the original speed. Their accesses go to their own signals
+split : if split_memory = 1 generate
+	blitter_slots : vbxe_blitter_slots
+	port map (
+		CLK => clk,
+		RESET_N => reset_n,
+		SLOT => blitter_slot,
+		RUNNING => blitter_running,
+		STEP => blitter_slot_step,
+		STEP_ADDR => blitter_vram_address,
+		STEP_WRITE => blitter_vram_wren,
+		STEP_DATA => blitter_vram_data,
+		LAST_DATA => blitter_last_data,
+		BUSY => blitter_busy,
+		REQUEST => blitter_vram_request,
+		ADDR => blitter_vram_addr,
+		WRITE_ENABLE => blitter_vram_wr_en,
+		WRITE_DATA => blitter_vram_data_out,
+		COMPLETE => blitter_vram_request_complete,
+		READ_DATA => blitter_vram_data_in
+	);
+	blitter_step <= blitter_slot_step;
+	blitter_step_data <= blitter_last_data;
+	blitter_status_read(0) <= blitter_status(0);
+	blitter_status_read(1) <= blitter_status(1) or (blitter_busy and not(blitter_status(0)));
+
+	memac_request_complete_snap <= memac_ask_reg and memac_vram_request_complete;
+	memac_data_out <= memac_vram_data_in when memac_vram_request_complete = '1' else (others => '0');
+	memac_wants_slot <= memac_slot_reg;
+	memac_vram_addr <= memac_vram_address_reg;
+	memac_vram_data <= memac_vram_data_reg;
+	memac_vram_request <= memac_ask_reg;
+	memac_vram_wr_en <= memac_request_reg(1);
+end generate;
+
+memac_ask_next <= memac_request_next(0);
+memac_slot_next <= (memac_ask_reg and memac_vram_request_complete) or (memac_slot_reg and not(memac_took_slot));
+
+process(clk, reset_n)
+begin
+	if (reset_n = '0') then
+		memac_ask_reg <= '0';
+		memac_slot_reg <= '0';
+		memac_vram_address_reg <= (others => '0');
+		memac_vram_data_reg <= (others => '0');
+	elsif rising_edge(clk) then
+		memac_ask_reg <= memac_ask_next;
+		memac_slot_reg <= memac_slot_next;
+		memac_vram_address_reg <= memac_vram_address;
+		memac_vram_data_reg <= memac_data_in;
+	end if;
+end process;
+
+-- where the streams are, to read ahead. The overlay and the map are read again after the line, the XDL a little before
+-- its end, as that is the first to be used
+overlay_next <= std_logic_vector(xdl_ov_fetch_reg);
+xdl_next <= xdl_fetch_reg;
+map_next <= std_logic_vector(xdl_map_fetch_reg);
+read_ahead(0) <= xdl_ov_active_reg;
+read_ahead(1) <= xdl_active_reg;
+read_ahead(2) <= xdl_map_read_reg;
+drop(0) <= xdl_field_end2;
+drop(1) <= '1' when gtia_hpos = x"C8" else '0';
+drop(2) <= xdl_field_end2;
+
+-- MEMAC's address in VBXE's memory
+process(memac_check_a, memac_address, memc_reg, mems_reg, memb_reg)
+	variable page : std_logic_vector(3 downto 0);
+begin
+	page := std_logic_vector(unsigned(memac_address(15 downto 12)) - unsigned(memc_reg(7 downto 4)));
+	if memac_check_a = '1' then
+		memac_vram_address <= mems_reg(6 downto 0) & memac_address(11 downto 0);
+		case memc_reg(1 downto 0) is
+		when "00" =>
+			null;
+		when "01" =>
+			memac_vram_address(12) <= page(0);
+		when "10" =>
+			memac_vram_address(13 downto 12) <= page(1 downto 0);
+		when others =>
+			memac_vram_address(14 downto 12) <= page(2 downto 0);
+		end case;
+	else -- memac_check_b = '1'
+		memac_vram_address <= memb_reg(4 downto 0) & memac_address(13 downto 0);
+	end if;
+end process;
 
 -- Window A is 1, 2, 4 or 8 pages from memc_reg(7 downto 4), and stops at the top of memory. Worked out from the
 -- registers alone, so the address, which is late, only has to pick a bit.
@@ -829,7 +1006,7 @@ begin
 end process;
 
 -- Read registers
-process(addr, memc_reg, mems_reg, blitter_status, blitter_collision, blitter_irq, blitter_irqen_reg, coldetect_reg,
+process(addr, memc_reg, mems_reg, blitter_status_read, blitter_collision, blitter_irq, blitter_irqen_reg, coldetect_reg,
 	gtia_pfeat_reg, clip_reg, xcolor_reg, xcolor2_reg, gtia_palette_reg, ver_127)
 begin
 	data_out <= X"FF";
@@ -847,7 +1024,7 @@ begin
 		when "10000" => -- $50 collision_code
 			data_out <= blitter_collision;
 		when "10011" => -- $53 blitter busy
-			data_out <= "000000" & blitter_status(1 downto 0);
+			data_out <= "000000" & blitter_status_read;
 		when "10100" => -- $54 irq status
 			data_out <= "0000000" & (blitter_irq and blitter_irqen_reg);
 		-- MEMAC A registers are readable
@@ -880,6 +1057,7 @@ begin
 			xdl_pending_reg <= '0';
 			xdl_cmd_reg <= (others => '0');
 			xdl_read_state_reg <= 0;
+			xdl_fetch_reg <= (others => '0');
 
 			xdl_active_reg <= '0';
 			xdl_cmd_reg <= (others => '0');
@@ -1190,8 +1368,8 @@ end process;
 
 -- VBXE DMA state machine
 process(enable_179,soft_reset,
-	dma_state_reg, memac_pending_reg, vram_pending_reg,memac_serviced_reg,memac_request_next,memac_check_a,memac_address,memac_data_in,
-	memc_reg,mems_reg,memb_reg,vram_data_in,vram_request_complete,blitter_vram_address,blitter_vram_data,blitter_vram_wren,blitter_vram_data_in_reg,
+	dma_state_reg, memac_pending_reg, vram_pending_reg,memac_serviced_reg,memac_request_next,memac_wants_slot,memac_vram_address,memac_data_in,
+	vram_data_in,vram_request_complete,blitter_vram_address,blitter_vram_data,blitter_vram_wren,blitter_vram_data_in_reg,
 	blitter_status,blitter_pending_reg, xdl_ovscr_h_reg, xdl_ovscr_v_reg,
 	xdl_map_active_reg, xdl_ov_active_reg, xdl_ov_text_reg, xdl_fetch_reg, xdl_pending_reg, xdl_read_state_reg, xdl_cmd_reg, xdl_active_reg,
 	xdl_rptl_reg, xdl_ovaddr_reg, xdl_ovaddr_step_reg, xdl_chbase_reg, xdl_mapaddr_reg, xdl_mapaddr_step_reg,
@@ -1215,8 +1393,11 @@ begin
 	blitter_vram_data_in_next <= blitter_vram_data_in_reg;
 	dma_state_next <= dma_state_reg;
 --	dma_wait_next <= dma_wait_reg + 1;
-	memac_request_complete_snap <= '0';
-	memac_data_out <= (others=>'0');
+	memac_dma_complete <= '0';
+	memac_dma_data <= (others=>'0');
+	memac_took_slot <= '0';
+	blitter_slot <= '0';
+	vram_stream <= "00";
 	memac_serviced_next <= memac_serviced_reg;
 	memac_pending_next <= memac_pending_reg;
 	vram_pending_next <= vram_pending_reg;
@@ -1278,9 +1459,9 @@ begin
 	end if;
 
 	if (memac_pending_reg = '1') and (vram_request_complete = '1') then
-		memac_request_complete_snap <= '1';
+		memac_dma_complete <= '1';
 		if memac_request_next(1) = '0' then
-			memac_data_out <= vram_data_in;
+			memac_dma_data <= vram_data_in;
 		end if;
 		memac_pending_next <= '0';
 	end if;
@@ -1349,7 +1530,7 @@ begin
 					end if;
 				end if;
 			end if;
-			if (memac_request_next(0) = '1') then
+			if (memac_wants_slot = '1') then
 				memac_notify := 1;
 			else
 				xdl_or_blitter_notify := true;
@@ -1408,7 +1589,7 @@ begin
 					end if;
 				end if;
 			end if;
-			if (memac_request_next(0) = '1') then
+			if (memac_wants_slot = '1') then
 				memac_notify := 1;
 			else 
 				xdl_or_blitter_notify := true;
@@ -1423,6 +1604,7 @@ begin
 				vram_pending_next <= '1';
 				vram_request <= '1';
 				if xdl_ov_text_reg = '1' then
+					vram_stream <= "11";
 					vram_addr(18 downto 11) <= xdl_chbase_reg;
 					vram_addr(10 downto 3) <= xdl_char_code_reg;
 					vram_addr(2 downto 0) <= std_logic_vector(xdl_ov_vcount_reg);
@@ -1562,7 +1744,7 @@ begin
 			-- access from the previous cycle, PBI delay, or in case we have DMA request flood
 			-- to speed up things
 			--if dma_wait_reg < cycle_length - 1 then -- -2 TODO is this check even needed???
-				if memac_request_next(0) = '1' then
+				if memac_wants_slot = '1' then
 					memac_notify := 2;
 				elsif turbo = '1' then
 					blitter_notify := true;
@@ -1731,30 +1913,19 @@ begin
 	end if;
 
 	if memac_notify > 0 then
-		vram_pending_next <= '1';
-		vram_request <= '1';
-		memac_pending_next <= '1';
 		if memac_notify = 2 then
 			memac_serviced_next <= not(turbo);
 		end if;
-		if memac_check_a = '1' then
-			vram_addr <= mems_reg(6 downto 0) & memac_address(11 downto 0);
-			case memc_reg(1 downto 0) is
-			when "00" =>
-				null;
-			when "01" =>
-				vram_addr(12) <= std_logic_vector(unsigned(memac_address(15 downto 12)) - unsigned(memc_reg(7 downto 4)))(0);
-			when "10" =>
-				vram_addr(13 downto 12) <= std_logic_vector(unsigned(memac_address(15 downto 12)) - unsigned(memc_reg(7 downto 4)))(1 downto 0);
-			when "11" =>
-				vram_addr(14 downto 12) <= std_logic_vector(unsigned(memac_address(15 downto 12)) - unsigned(memc_reg(7 downto 4)))(2 downto 0);
-			end case;
-		else -- memac_check_b = '1'
-			vram_addr <= memb_reg(4 downto 0) & memac_address(13 downto 0);
-		end if;
-		if memac_request_next(1) = '1' then
-			vram_wr_en <= '1';
-			vram_data <= memac_data_in;
+		memac_took_slot <= '1';
+		if split_memory = 0 then
+			vram_pending_next <= '1';
+			vram_request <= '1';
+			memac_pending_next <= '1';
+			vram_addr <= memac_vram_address;
+			if memac_request_next(1) = '1' then
+				vram_wr_en <= '1';
+				vram_data <= memac_data_in;
+			end if;
 		end if;
 	end if;
 
@@ -1793,9 +1964,11 @@ begin
 		end case;
 		if xdl_read_required then
 			if xdl_read_state_reg < 23 then
+				vram_stream <= "01";
 				vram_addr <= xdl_fetch_reg;
 				xdl_fetch_next <= std_logic_vector(unsigned(xdl_fetch_reg) + 1);
 			else
+				vram_stream <= "10";
 				vram_addr <= std_logic_vector(xdl_map_fetch_reg);
 				xdl_map_fetch_next <= xdl_map_fetch_reg + 1;
 			end if;
@@ -1807,7 +1980,9 @@ begin
 		end if;
 	end if;
 
-	if blitter_notify and (or_reduce(blitter_status) = '1') then
+	if blitter_notify and split_memory = 1 then
+		blitter_slot <= '1';
+	elsif blitter_notify and (or_reduce(blitter_status) = '1') then
 		blitter_enable <= '1';
 		vram_addr <= blitter_vram_address;
 		vram_pending_next <= '1';

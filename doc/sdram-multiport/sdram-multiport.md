@@ -62,7 +62,7 @@ Its parts are separate entities:
 | --- | --- |
 | `sdram_port` | For each port: the request being done, the next one, and how long it has waited |
 | `sdram_bank` | For each bank: its open row, and three `sdram_timer` for the waits |
-| `sdram_arbiter` | Two priority encoders, no registers: one picks the read or write, one the row to open or close. `sdram_or_before` keeps them shallow |
+| `sdram_arbiter` | Two priority encoders, no registers: one picks the read or write, one the row to open or close. `sdram_or_before` keeps them shallow. While a port has waited too long, only that one and the Atari's are served |
 | `sdram_refresh` | Counts the refreshes due and says when to do one |
 | `sdram_init` | The start-up sequence |
 | `sdram_pins` | The registers on the SDRAM clock |
@@ -149,18 +149,32 @@ Each bank of the 32MB chip is 8MB, so today's whole memory map fits in one bank 
 
 | Port, highest priority first | Bank | Use |
 | --- | --- | --- |
-| 0: cache | 0 | 6502, Antic and ZPU, with today's 8MB map |
-| 1: VBXE picture | 2 and 3 | Bursts into a line buffer |
+| 0: cache | 0 | 6502, Antic and ZPU, with today's 8MB map. Also MEMAC, their way into VBXE's memory |
+| 1: VBXE picture | 2 and 3 | Bursts of 16 bytes, read ahead of the beam |
 | 2: PokeyMAX samples | 1 | Its own bank, with room for up to 8MB instead of 64KB |
-| 3: VBXE blitter and MEMAC | 2 and 3 | Small buffers, reads ahead |
+| 3: VBXE blitter | 2 and 3 | Through a 4KB cache |
 
 VBXE gets two banks so a copy can often keep its source and destination rows open together.
 
-PokeyMAX's samples are connected on EclaireXL, through `sdram_byte_port` and the generic `sample_ram_port` of `atari800core`. There it is port 1 for now, as VBXE isn't there yet. The 6502 still waits after it uses RAMDATA until that byte is written or read ahead, as before. With PokeyMAX playing 4 channels and running the copper, and no ANTIC or ZPU traffic, the slowest 6502 access in the simulation is complete in clock 11 of 32. VBXE's ports exist in the controller and are tested with made-up traffic only.
+PokeyMAX's samples are connected on EclaireXL, through `sdram_byte_port` and the generic `sample_ram_port` of `atari800core`. This works on the board, playing and recording. Without VBXE they are on port 1. The 6502 still waits after it uses RAMDATA until that byte is written or read ahead, as before. With PokeyMAX playing 4 channels and running the copper, and no ANTIC or ZPU traffic, the slowest 6502 access in the simulation is complete in clock 11 of 32.
 
-### How VBXE's 512KB would be split (proposed)
+### VBXE
 
-VBXE's memory would alternate between banks 2 and 3 every 1KB, which is one SDRAM row, not every other word. An open row already delivers 4 bytes in each core clock, so alternating words can't make a burst faster. It would only keep two banks busy with one stream.
+VBXE was written for memory that always answers at once, with one access after the other in 8 slots of each Atari cycle. With the generic `vbxe_split_memory=1` it has three separate ways to its memory, and [`vbxe_sdram`](../../rtl/a8core/vbxe/vbxe_sdram.vhdl) connects them to the ports. Without it nothing changes, so other boards can keep their fast RAM.
+
+- **Picture** (`vbxe_sdram_display`): the overlay, the XDL and the colour map are each read ahead, two blocks of 16 bytes at a time. A byte that is there takes 2 clocks. Characters of a font are read one at a time, when their code is known.
+- **MEMAC**: straight to the SDRAM, on the Atari's port. The 6502 and ANTIC wait for either that or their own memory, so they never compete, and `sdram_share` is enough to join them.
+- **Blitter** (`vbxe_blitter_slots`): VBXE still counts the slots that the original would have given the blitter. The blitter takes a step for each, as soon as its last access is complete. If it has to wait it catches up afterwards, but it is never faster than the original.
+
+What can differ from a VBXE with its own fast RAM:
+
+- The picture is read up to 32 bytes ahead, and once a line. A write that is less than that ahead of the beam shows one line later.
+- The blitter is late when its steps are wide, as each byte is then a miss. It is right, but it finishes later.
+- The blitter's last writes may still be queued when it says that it is ready. The controller does them within a few clocks.
+
+### How VBXE's 512KB is split
+
+VBXE's memory alternates between banks 2 and 3 every 1KB, which is one SDRAM row, not every other word. An open row already delivers 4 bytes in each core clock, so alternating words can't make a burst faster. It only keeps two banks busy with one stream.
 
 | Core clocks per 32 bytes | Picture read in order | Copy to an even number of KB away | Copy to an odd number of KB away |
 | --- | --- | --- | --- |
@@ -170,7 +184,7 @@ VBXE's memory would alternate between banks 2 and 3 every 1KB, which is one SDRA
 
 These are from simulation of the controller with a simple copy engine and one Atari write per cycle. That bench is not in the repository. The minimum is 8 for a read and 16 for a copy.
 
-With 1KB blocks, a copy is faster when source and destination fall in different banks, about half of the time for unrelated addresses. A 2KB font also fits in two rows, one in each bank, so both can stay open. The split is only wiring of address bits, so it needs no change in the controller.
+With 1KB blocks, a copy is faster when source and destination fall in different banks, about half of the time for unrelated addresses. A 2KB font also fits in two rows, one in each bank, so both can stay open. The split is only wiring of address bits, in `vbxe_sdram`.
 
 ## Getting past 15x
 
@@ -180,13 +194,12 @@ Reaching 32x needs a read in every clock. The 6502's next address depends on the
 
 ## Not proven yet
 
-- **Timing in Quartus.** The riskiest path is the cache's hit check, which feeds the decoder and the 6502 in the same clock. The controller also needs a timing exception, supplied in `sdram_multiport.sdc`. A generic avoids that exception and costs one clock on each miss.
-- **Block RAM.** The 8KB cache should take about 9 M10K blocks. A 2KB cache is nearly as fast on this test.
+- **Timing in Quartus with four ports.** With two ports the EclaireXL v3 (A4) meets timing inside the FPGA, with `fast_command=0`. The arbiter has since been made shorter: by logic levels four ports now take less than those two did, but that build has not been made.
 - **Real software.** The test program is small compiled C, which suits a cache. Code that jumps around more will run slower than 15x.
-- **The data pins.** Reads are captured at the same point as today, so the board should behave the same, but only a board can show it.
+- **Other SDRAM chips.** The timing model covers the usual -6 and -7 parts, and one board with an AS4C16M16SA-6 has run it.
 
 ## Next steps
 
-1. Build it for EclaireXL v3 with only port 0 in use, and check timing and the 6502 on hardware. The top level there uses `ports => 1` and `fast_command => 0`, so it needs no timing exception. In simulation that setting gives the same 14.8x turbo, and at 1x the slowest access is complete in clock 14 of 32.
-2. Try PokeyMAX's samples on their own port and bank on the board. Simulated, not yet run.
-3. Add VBXE's line buffer and blitter buffers on ports 1 and 3.
+1. Done: EclaireXL v3 with only the Atari's port. It passes XRAM21 at 1x and 32x on the board.
+2. Done: PokeyMAX's samples on their own port and bank, playing and recording on the board.
+3. VBXE on ports 1 and 3, and MEMAC on port 0. Simulated, not yet run on a board.

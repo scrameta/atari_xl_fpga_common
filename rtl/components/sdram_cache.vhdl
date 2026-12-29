@@ -20,7 +20,7 @@ use work.sdram_pkg.all;
 -- * writes go to the SDRAM and into a line that is there already. The 6502 doesn't wait for them, unless the
 --   write before is still here.
 --
--- What is written to this memory by another port isn't seen here, so other ports must use other memory.
+-- What is written to this memory by another port isn't seen here, so other ports must use other memory, or tell it with FORGET.
 ENTITY sdram_cache IS
 GENERIC
 (
@@ -43,6 +43,11 @@ PORT
 	LONGWORD_ACCESS : IN STD_LOGIC;
 	COMPLETE : OUT STD_LOGIC;
 	DATA_OUT : OUT STD_LOGIC_VECTOR(31 downto 0);
+
+	-- Another port has written here, so read it again. One at a time: it takes effect when the tags are free, usually in the
+	-- next clock, at the latest when the access that is being done is complete
+	FORGET : IN STD_LOGIC := '0';
+	FORGET_ADDR : IN STD_LOGIC_VECTOR(22 downto 0) := (others=>'0');
 
 	-- to sdram_multiport
 	REQ : OUT sdram_request_t;
@@ -108,6 +113,12 @@ ARCHITECTURE vhdl OF sdram_cache IS
 	signal clear_reg, clear_next : std_logic_vector(line_bits downto 0);
 	signal clearing : std_logic;
 
+	-- the line that another port has written
+	signal forget_reg, forget_next : std_logic;
+	signal forget_line_reg, forget_line_next : std_logic_vector(line_bits-1 downto 0);
+	signal forget_now : std_logic;
+	signal forget_last : std_logic;                       -- it may be the last line that was read
+
 	-- RAM
 	signal read_addr : std_logic_vector(22 downto 0);
 	signal tag_read : std_logic_vector(tag_bits downto 0);
@@ -142,6 +153,8 @@ BEGIN
 			last_addr_reg <= (others=>'0');
 			last_data_reg <= (others=>'0');
 			clear_reg <= (others=>'0');
+			forget_reg <= '0';
+			forget_line_reg <= (others=>'0');
 		elsif (CLK'event and CLK='1') then
 			now_reg <= now_next;
 			then_reg <= then_next;
@@ -156,6 +169,8 @@ BEGIN
 			last_addr_reg <= last_addr_next;
 			last_data_reg <= last_data_next;
 			clear_reg <= clear_next;
+			forget_reg <= forget_next;
+			forget_line_reg <= forget_line_next;
 		end if;
 	end process;
 
@@ -262,10 +277,10 @@ BEGIN
 		end generate;
 	end generate;
 
-	process(line_addr_reg,line_got_reg,line_valid_reg,line_word_reg,line_come,fill_start,now_reg,RSP)
+	process(line_addr_reg,line_got_reg,line_valid_reg,line_word_reg,line_come,fill_start,now_reg,RSP,forget_last)
 	begin
 		line_addr_next <= line_addr_reg;
-		line_valid_next <= line_valid_reg;
+		line_valid_next <= line_valid_reg and not(forget_last);
 		line_got_next <= line_got_reg or line_come;
 		line_word_next <= line_word_reg;
 		if (fill_start='1') then
@@ -282,12 +297,22 @@ BEGIN
 	clearing <= not(clear_reg(line_bits));
 	clear_next <= std_logic_vector(unsigned(clear_reg)+1) when clearing='1' else clear_reg;
 
+	-- another port has written: clear the tag, whichever line it is for. Not in a clock that writes a tag, or that reads one
+	-- for the next access
+	forget_next <= FORGET or (forget_reg and not(forget_now));
+	forget_line_next <= FORGET_ADDR(size_bits-1 downto 4) when FORGET='1' else forget_line_reg;
+	forget_now <= forget_reg and not(clearing) and not(fill_start) and not(advance and (then_reg.valid or access_in.valid));
+	forget_last <= forget_now when forget_line_reg=line_addr_reg(size_bits-1 downto 4) else '0';
+
 	-- RAM
 	read_addr <= then_reg.addr when then_reg.valid='1' else ADDRESS_IN;
 
-	tag_write <= clearing or fill_start;
-	tag_write_addr <= clear_reg(line_bits-1 downto 0) when clearing='1' else now_reg.addr(size_bits-1 downto 4);
-	tag_write_data <= (others=>'0') when clearing='1' else '1'&now_reg.addr(22 downto size_bits);
+	tag_write <= clearing or fill_start or forget_now;
+	tag_write_addr <=
+		clear_reg(line_bits-1 downto 0) when clearing='1' else
+		forget_line_reg when forget_reg='1' and fill_start='0' else
+		now_reg.addr(size_bits-1 downto 4);
+	tag_write_data <= (others=>'0') when (clearing or not(fill_start))='1' else '1'&now_reg.addr(22 downto size_bits);
 
 	process(RSP,line_addr_reg,line_word_reg,write_done,hit,now_reg)
 	begin
