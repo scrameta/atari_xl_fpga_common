@@ -16,6 +16,7 @@ use work.sdram_pkg.all;
 
 entity tb_sdram_speed is
 	generic (memory : natural := 2; size_bits : natural := 13; load : natural := 0; fast_command : natural := 1;
+		used_ports : positive := 4;      -- of sdram_multiport. load needs all 4
 		normal : natural := 0; cycles_wanted : natural := 36000; trace : string := "trace");
 end tb_sdram_speed;
 
@@ -160,8 +161,8 @@ begin
 			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>w8, WORD_ACCESS=>w16, LONGWORD_ACCESS=>w32,
 			COMPLETE=>sdram_complete, DATA_OUT=>sdram_do, REQ=>req(0), RSP=>rsp(0));
 		dut : entity work.sdram_multiport
-		generic map (ports=>4, fast_command=>fast_command, t_powerup_us=>2)
-		port map (CLK_SYSTEM=>clk, CLK_SDRAM=>clk_sdram, RESET_N=>reset_n, REQ=>req, RSP=>rsp, REFRESH=>refresh, READY=>ready,
+		generic map (ports=>used_ports, fast_command=>fast_command, t_powerup_us=>2)
+		port map (CLK_SYSTEM=>clk, CLK_SDRAM=>clk_sdram, RESET_N=>reset_n, REQ=>req(0 to used_ports-1), RSP=>rsp(0 to used_ports-1), REFRESH=>refresh, READY=>ready,
 			SDRAM_ADDR=>c_addr, SDRAM_DQ=>dq, SDRAM_BA0=>c_ctl(0), SDRAM_BA1=>c_ctl(1), SDRAM_CKE=>c_ctl(2), SDRAM_CS_N=>c_ctl(3),
 			SDRAM_RAS_N=>c_ctl(4), SDRAM_CAS_N=>c_ctl(5), SDRAM_WE_N=>c_ctl(6), SDRAM_ldqm=>c_ctl(7), SDRAM_udqm=>c_ctl(8));
 

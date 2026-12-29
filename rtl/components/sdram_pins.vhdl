@@ -61,8 +61,9 @@ ARCHITECTURE vhdl OF sdram_pins IS
 	signal dq_in_reg, dq_in_next : std_logic_vector(15 downto 0);
 	signal dq_in_last_reg, dq_in_last_next : std_logic_vector(15 downto 0);
 
-	-- loaded with second_reg as the enable
 	signal b_second_reg, b_second_next : sdram_command_t;
+
+	-- loaded with second_reg as the enable
 	signal dqm_second_reg, dqm_second_next : std_logic_vector(1 downto 0);
 	signal dq_second_reg, dq_second_next : std_logic_vector(15 downto 0);
 	signal dq_output_reg, dq_output_next : std_logic;
@@ -85,6 +86,7 @@ BEGIN
 			toggle_fast_reg <= '0';
 			second_reg <= '0';
 			pin_reg <= sdram_command_none;
+			b_second_reg <= sdram_command_none;
 			cke_reg <= '0';
 			cs_n_reg <= '1';
 			dqm_reg <= "11";
@@ -95,6 +97,7 @@ BEGIN
 			toggle_fast_reg <= toggle_fast_next;
 			second_reg <= second_next;
 			pin_reg <= pin_next;
+			b_second_reg <= b_second_next;
 			cke_reg <= cke_next;
 			cs_n_reg <= cs_n_next;
 			dqm_reg <= dqm_next;
@@ -107,13 +110,11 @@ BEGIN
 	process(CLK_SDRAM,RESET_N)
 	begin
 		if (RESET_N='0') then
-			b_second_reg <= sdram_command_none;
 			dqm_second_reg <= "11";
 			dq_second_reg <= (others=>'0');
 			dq_output_reg <= '0';
 		elsif (CLK_SDRAM'event and CLK_SDRAM='1') then
 			if (second_reg='1') then
-				b_second_reg <= b_second_next;
 				dqm_second_reg <= dqm_second_next;
 				dq_second_reg <= dq_second_next;
 				dq_output_reg <= dq_output_next;
@@ -136,7 +137,8 @@ BEGIN
 	dqm_next <= dqm(1 downto 0) when second_reg='1' else dqm_second_reg;
 	dq_out_next <= WRITE_A.data(15 downto 0) when second_reg='1' else dq_second_reg;
 
-	b_second_next <= COMMAND_B;
+	-- only once, also if CLK_SYSTEM stops before CLK_SDRAM, as it may when a board changes its PLL
+	b_second_next <= COMMAND_B when second_reg='1' else sdram_command_none;
 	dqm_second_next <= dqm(3 downto 2);
 	dq_second_next <= WRITE_A.data(31 downto 16);
 	dq_output_next <= WRITE_A.enable;

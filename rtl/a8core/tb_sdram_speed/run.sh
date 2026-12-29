@@ -42,16 +42,17 @@ if [ $# -gt 0 ]; then start $*; else
   start -gmemory=0
   for b in 8 11 12 13; do start -gmemory=2 -gsize_bits=$b; done
   start -gmemory=2 -gload=1
-  start -gmemory=2 -gfast_command=0
+  start -gmemory=2 -gfast_command=0 -gused_ports=1
   start -gnormal=1 -gmemory=0 -gtrace=trace.block
   start -gnormal=1 -gmemory=1 -gtrace=trace.old
   start -gnormal=1 -gmemory=2 -gtrace=trace.new
+  start -gnormal=1 -gmemory=2 -gfast_command=0 -gused_ports=1 -gtrace=trace.board
   start -gnormal=1 -gmemory=2 -gload=2 -gtrace=trace.load
   start -gnormal=1 -gmemory=2 -gload=2 -gsize_bits=6 -gtrace=trace.small
 fi
 wait
 for i in $(seq 1 $n); do cat name.$i; sed 's/^.*(report note): //' log.$i | grep -v @0ms; done
-for t in old new load small; do
+for t in old new board load small; do
   [ -f trace.$t ] || continue
   if cmp trace.block trace.$t; then echo "trace.$t: each bus cycle as with block RAM"; else echo FAILED >> log.1; fi
 done

@@ -94,5 +94,5 @@ BEGIN
 	end process;
 
 	-- output
-	BUSY <= '0' when state_reg=state_done else '1';
+	BUSY <= not(state_reg(1)); -- state_done. Straight from a register, as boards use this for their reset
 END vhdl;

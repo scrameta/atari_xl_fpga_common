@@ -187,6 +187,6 @@ Reaching 32x needs a read in every clock. The 6502's next address depends on the
 
 ## Next steps
 
-1. Build it for EclaireXL v3 with only port 0 in use, and check timing and the 6502 on hardware.
+1. Build it for EclaireXL v3 with only port 0 in use, and check timing and the 6502 on hardware. The top level there uses `ports => 1` and `fast_command => 0`, so it needs no timing exception. In simulation that setting gives the same 14.8x turbo, and at 1x the slowest access is complete in clock 14 of 32.
 2. Move PokeyMAX's samples to port 2 and take them out of the address decoder.
 3. Add VBXE's line buffer and blitter buffers on ports 1 and 3.
