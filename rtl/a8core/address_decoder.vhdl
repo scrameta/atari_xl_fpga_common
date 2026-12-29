@@ -86,6 +86,13 @@ PORT
 	-- pbi external acccess!
 	PBI_TAKEOVER : in std_logic;
 	PBI_RELEASE : in std_logic := '0';
+
+	-- pbi and cartridge only in their regions, see pbi_area. Then PBI_TAKEOVER is not used
+	PBI_REGIONS : in std_logic := '0';
+	PBI_WINDOW : in std_logic := '0'; -- a bus cycle can start now
+	PBI_BUS_8000 : in std_logic := '0'; -- these may be external
+	PBI_BUS_A000 : in std_logic := '0';
+	PBI_BUS_D800 : in std_logic := '0';
 	
 	-- completion flags
 	RAM_REQUEST_COMPLETE : IN STD_LOGIC;
@@ -133,6 +140,8 @@ PORT
 	ROM_ADDR : OUT STD_LOGIC_VECTOR(21 downto 0);
 	RAM_ADDR : OUT STD_LOGIC_VECTOR(18 downto 0);
 	PBI_ADDR : out  std_logic_vector(15 downto 0);
+	PBI_BUS_ADDR : out std_logic_vector(15 downto 0); -- PBI_ADDR, or ANTIC's when it asks for the bus early
+	PBI_CPU_WAIT : out std_logic; -- the 6502 waits for the next bus cycle, and the memory is free
 	
 	RAM_REQUEST : out std_logic;
 	ROM_REQUEST : out std_logic;
@@ -292,6 +301,25 @@ ARCHITECTURE vhdl OF address_decoder IS
 	
 	signal pbi_takeover_adj : std_logic;
 
+	signal freezer_state : std_logic_vector(2 downto 0);
+	signal freezer_active : std_logic;
+	signal bus_d800 : std_logic;
+	signal cpu_area_bus : std_logic;
+	signal cpu_bus_wanted : std_logic;
+	signal cpu_bus_wait : std_logic;
+	signal cpu_takeover : std_logic;
+	signal cpu_bus_done_next : std_logic; -- its bus cycle found nothing there, so now it is the core's
+	signal cpu_bus_done_reg : std_logic;
+	signal antic_area_bus : std_logic;
+	signal antic_bus_start : std_logic;
+	signal antic_bus_end : std_logic;
+	signal antic_bus_next : std_logic; -- a bus cycle for ANTIC is in progress
+	signal antic_bus_reg : std_logic;
+	signal antic_bus_done_next : std_logic;
+	signal antic_bus_done_reg : std_logic;
+	signal antic_takeover : std_logic;
+	signal fsm_pbi_request : std_logic;
+
 	signal last_bus_reg : std_logic_vector(7 downto 0);
 	signal last_bus_next : std_logic_vector(7 downto 0);
 
@@ -322,6 +350,10 @@ BEGIN
 			axlon_bank_reg <= (others=>'0');
 			basic_reg <= '0';
 
+			cpu_bus_done_reg <= '0';
+			antic_bus_reg <= '0';
+			antic_bus_done_reg <= '0';
+
 		elsif (clk'event and clk='1') then
 			addr_reg <= addr_next;
 			state_reg <= state_next;
@@ -343,6 +375,10 @@ BEGIN
 
 			axlon_bank_reg <= axlon_bank_next;
 			basic_reg <= basic_next;
+
+			cpu_bus_done_reg <= cpu_bus_done_next;
+			antic_bus_reg <= antic_bus_next;
+			antic_bus_done_reg <= antic_bus_done_next;
 		end if;
 	end process;
 
@@ -433,7 +469,7 @@ BEGIN
 		d_out => freezer_dout,
 		request => freezer_request,
 		request_complete => freezer_request_complete,
-		state_out => freezer_state_out
+		state_out => freezer_state
 	);
 
 	-- use "real" cart as if it was stacked on top of the emulated cart
@@ -461,6 +497,50 @@ BEGIN
 	
 	-- state machine impl
 	pbi_takeover_adj <= (pbi_takeover) when (freezer_enable='0' or not(freezer_disable_atari)) else '0';
+
+	-- PBI only in its regions
+	freezer_state_out <= freezer_state;
+	freezer_active <= freezer_enable and or_reduce(freezer_state);
+
+	bus_d800 <= PBI_BUS_D800 and not(atari800mode);
+
+	cpu_area : entity work.pbi_area
+	port map (ADDR=>CPU_ADDR, BUS_8000=>PBI_BUS_8000, BUS_A000=>PBI_BUS_A000, BUS_D800=>bus_d800,
+		EMU_CART_ENABLE=>emu_cart_enable, FREEZER_ACTIVE=>freezer_active, VBXE_SWITCH=>VBXE_SWITCH, VBXE_REG_BASE=>VBXE_REG_BASE,
+		ON_BUS=>cpu_area_bus);
+	antic_area : entity work.pbi_area
+	port map (ADDR=>ANTIC_ADDR, BUS_8000=>PBI_BUS_8000, BUS_A000=>PBI_BUS_A000, BUS_D800=>bus_d800,
+		EMU_CART_ENABLE=>emu_cart_enable, FREEZER_ACTIVE=>freezer_active, VBXE_SWITCH=>VBXE_SWITCH, VBXE_REG_BASE=>VBXE_REG_BASE,
+		ON_BUS=>antic_area_bus);
+
+	-- The 6502 waits here until a bus cycle can start, so the memory stays free for the others. After a bus cycle
+	-- that nothing answered (or a write, which the core does too) the same access is done in the core.
+	cpu_bus_wanted <= PBI_REGIONS and cpu_area_bus and not(cpu_bus_done_reg);
+	cpu_bus_wait <= cpu_bus_wanted and not(PBI_WINDOW);
+	cpu_takeover <= cpu_bus_wanted when PBI_REGIONS='1' else pbi_takeover_adj;
+
+	process(cpu_bus_done_reg, PBI_REGIONS, state_reg, pbi_cycle_reg, PBI_RELEASE, notify_cpu)
+	begin
+		cpu_bus_done_next <= cpu_bus_done_reg;
+		if (PBI_REGIONS='0' or notify_cpu='1') then
+			cpu_bus_done_next <= '0';
+		elsif (state_reg=state_waiting_cpu and pbi_cycle_reg='1' and PBI_RELEASE='1') then
+			cpu_bus_done_next <= '1';
+		end if;
+	end process;
+
+	-- ANTIC can't wait for the next bus cycle. Its cycle starts at once, even when the memory is still busy with an
+	-- access of the 6502 (faster than 1x) or DMA. The state machine joins it when that is finished.
+	antic_bus_start <= PBI_REGIONS and ANTIC_FETCH and antic_area_bus and PBI_WINDOW and not(antic_bus_reg) and not(antic_bus_done_reg)
+		and not(pbi_cycle_reg);
+	antic_bus_end <= antic_bus_reg and (PBI_RELEASE or PBI_REQUEST_COMPLETE);
+	antic_bus_next <= antic_bus_start or (antic_bus_reg and not(antic_bus_end));
+	antic_bus_done_next <= (antic_bus_done_reg or (antic_bus_reg and PBI_RELEASE)) and not(notify_antic) and PBI_REGIONS;
+	antic_takeover <= (antic_bus_start or (antic_bus_reg and not(antic_bus_end))) when PBI_REGIONS='1' else pbi_takeover_adj;
+
+	PBI_REQUEST <= fsm_pbi_request or antic_bus_start;
+	PBI_BUS_ADDR <= ANTIC_ADDR when antic_bus_start='1' else addr_next(15 downto 0);
+
 	-- the sample RAM comes after antic and DMA, and takes turns with the 6502. When urgent the 6502's last access
 	-- isn't finished yet, so the next one waits.
 	sample_fetch <= SAMPLE_RAM_REQUEST when low_memory=0 else '0';
@@ -470,10 +550,11 @@ BEGIN
 	cpu_or_sample_addr <= x"F8"&SAMPLE_RAM_ADDR when sample_turn='1' else x"00"&cpu_ADDR;
 	cpu_or_sample_data <= SAMPLE_RAM_WRITE_DATA when sample_turn='1' else cpu_WRITE_DATA;
 	fetch_priority <= ANTIC_FETCH&DMA_FETCH&cpu_or_sample_fetch;
-	process(fetch_wait_reg, state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, fetch_priority, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, pbi_takeover, pbi_takeover_adj, pbi_release, pbi_cycle_reg, sample_turn, sample_last_reg, SAMPLE_RAM_WRITE_ENABLE, cpu_or_sample_addr, cpu_or_sample_data)
+	process(fetch_wait_reg, state_reg, addr_reg, data_write_reg, width_8bit_reg, width_16bit_reg, width_32bit_reg, write_enable_reg, write_enable_freezer_reg, fetch_priority, antic_addr, DMA_addr, cpu_addr, request_complete, DMA_8bit_write_enable,DMA_16bit_write_enable,DMA_32bit_write_enable,DMA_read_enable, cpu_write_n, DMA_WRITE_DATA, antic_fetch_real_reg, cpu_fetch_real_reg, PBI_REGIONS, antic_takeover, cpu_takeover, cpu_bus_wait, pbi_release, pbi_cycle_reg, sample_turn, sample_last_reg, SAMPLE_RAM_WRITE_ENABLE, cpu_or_sample_addr, cpu_or_sample_data)
 	begin
 		start_request <= '0';
-		pbi_request <= '0';
+		fsm_pbi_request <= '0';
+		PBI_CPU_WAIT <= '0';
 		notify_antic <= '0';
 		notify_cpu <= '0';
 		notify_DMA <= '0';
@@ -509,12 +590,12 @@ BEGIN
 				
 				case fetch_priority is
 				when "100"|"101"|"110"|"111" => -- antic wins
-					start_request <= not(pbi_takeover_adj);
-					pbi_request <= pbi_takeover_adj;
-					pbi_cycle_next <= pbi_takeover_adj;
+					start_request <= not(antic_takeover);
+					fsm_pbi_request <= antic_takeover and not(PBI_REGIONS); -- else by antic_bus_start
+					pbi_cycle_next <= antic_takeover;
 					addr_next <= "00000000"&antic_ADDR;
 					width_8bit_next <= '1';					
-					if (pbi_takeover_adj='0' and request_complete = '1') then
+					if (antic_takeover='0' and request_complete = '1') then
 						notify_antic <= '1';
 					else
 						state_next <= state_waiting_antic;
@@ -560,15 +641,16 @@ BEGIN
 							state_next <= state_waiting_sample;
 						end if;
 					else
-						start_request <= not(pbi_takeover_adj);
-						pbi_request <= pbi_takeover_adj;
-						pbi_cycle_next <= pbi_takeover_adj;
-						write_enable_next <= not(cpu_WRITE_N) and not(pbi_takeover_adj);
+						start_request <= not(cpu_takeover);
+						fsm_pbi_request <= cpu_takeover and not(cpu_bus_wait);
+						pbi_cycle_next <= cpu_takeover and not(cpu_bus_wait);
+						write_enable_next <= not(cpu_WRITE_N) and not(cpu_takeover);
 						write_enable_freezer_next <= not(cpu_WRITE_N);
-						pbi_wr_enable <= not(cpu_WRITE_N) and pbi_takeover_adj;
-						if (pbi_takeover_adj='0' and request_complete = '1') then
+						pbi_wr_enable <= not(cpu_WRITE_N) and cpu_takeover;
+						PBI_CPU_WAIT <= cpu_bus_wait;
+						if (cpu_takeover='0' and request_complete = '1') then
 							notify_cpu <= '1';
-						else
+						elsif (cpu_bus_wait='0') then
 							state_next <= state_waiting_cpu;
 						end if;
 						cpu_fetch_real_next <= '1';
