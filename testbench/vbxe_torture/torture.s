@@ -93,9 +93,10 @@ SCRATCH_PAGES = 3
 VRAM_PAGES = 5
 RAM_PAGES = 3
 ROWS = 4            ; of 256 bytes, for the blitter
-ADPCM_LEN = 60
+ADPCM_LEN = 30
 ADPCM_PERIOD = 300
 ADPCM_CHANGES = 12
+PICTURE_FRAMES = 1  ; between the checks
 .else
 PAGE = 0
 RAMP_PAGES = 16
@@ -107,6 +108,7 @@ ROWS = 64
 ADPCM_LEN = 200
 ADPCM_PERIOD = 500
 ADPCM_CHANGES = 48
+PICTURE_FRAMES = 4
 .endif
 
 ; VBXE's memory
@@ -148,6 +150,9 @@ vround:	.res 1
 rindex:	.res 1      ; RAM
 rround:	.res 1
 rbank:	.res 1
+sfilled: .res 1     ; 0 in the first round, which only writes
+vfilled: .res 1
+rfilled: .res 1
 banks:	.res 1      ; of extended memory: 0 or 4
 blit_list: .res 1
 blit_time: .res 1
@@ -282,6 +287,11 @@ main:
 
 ; ---- results
 pass:	lda test              ; +1
+.if SIM
+	ora #$80              ; for the test bench
+	sta $0603
+	and #$7F
+.endif
 	asl
 	asl
 	tax
@@ -542,8 +552,8 @@ sram2:	set test, SRAM
 	lda sround
 	ldx sindex
 	jsr make_pattern
-	lda sround
-	beq sram4             ; the first round only writes
+	lda sfilled
+	beq sram4
 	jsr sram_address
 	ldy #0
 sread:	jsr pattern_old
@@ -568,8 +578,7 @@ swrite:	jsr pattern_new
 	bne sram5
 	set sindex, 0
 	inc sround
-	bne sram5
-	inc sround
+	set sfilled, 1
 sram5:	ldx strack
 	lda track_page,x
 	clc
@@ -627,6 +636,7 @@ make_pattern:                 ; A: round, X: page
 	asl
 	asl
 	asl
+	clc
 	adc tmp
 	asl
 	asl
@@ -685,7 +695,7 @@ picture_test:
 	lda clock
 	sec
 	sbc pic_time
-	cmp #4
+	cmp #PICTURE_FRAMES
 	bcc nopicture
 	set test, PICTURE
 	lda V_COLLISION
@@ -778,6 +788,7 @@ memac2:	set test, MEMAC
 	lda vround
 	ldx vindex            ; an error shows the last 4 digits of the address in VBXE's memory
 	stx e_addr+1
+	ldy vfilled
 	jsr page_test
 	inc vindex
 	lda vindex
@@ -785,19 +796,17 @@ memac2:	set test, MEMAC
 	bne memac3
 	set vindex, 0
 	inc vround
-	bne memac3
-	inc vround
+	set vfilled, 1
 memac3:	jmp pass
 
 ; checks what the last round wrote to the page at ptr+1, and writes the next. A: round, X: page
-; for the pattern. e_addr+1 is the page to show in an error
+; for the pattern, Y: 0 the first time. e_addr+1 is the page to show in an error
 page_test:
-	pha
 	jsr make_pattern
 	set ptr, 0
-	tay
-	pla
+	cpy #0
 	beq pwrite0
+	tay
 pread:	jsr pattern_old
 	cmp (ptr),y
 	bne pbad
@@ -839,6 +848,7 @@ ram2:	set test, RAM
 	adc rindex
 	tax
 	lda rround
+	ldy rfilled
 	jsr page_test
 .if SIM=0
 	ldx #0
@@ -854,8 +864,7 @@ ram2:	set test, RAM
 	lda banks
 	sta rbank
 	inc rround
-	bne ram3
-	inc rround
+	set rfilled, 1
 ram3:	jmp pass
 bankdata: .byte 0, 51, 102, 153, 204
 bankbits: .byte $1C, $00, $04, $08, $0C
@@ -1118,7 +1127,7 @@ vblank3: pla
 find_hardware:
 	jsr text
 	.word screen
-	scr "VBXE + SAMPLES TORTURE TEST 1.0", 0
+	scr "VBXE + SAMPLES TORTURE TEST 1.1", 0
 	lda V_CONTROL
 	cmp #$10
 	beq vbxe_ok

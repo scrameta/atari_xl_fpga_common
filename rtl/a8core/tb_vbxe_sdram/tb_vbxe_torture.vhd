@@ -21,6 +21,7 @@ architecture sim of tb_vbxe_torture is
 	alias prepared : std_logic_vector(7 downto 0) is results(7 downto 0);
 	alias round : std_logic_vector(7 downto 0) is results(15 downto 8);
 	alias errors : std_logic_vector(7 downto 0) is results(23 downto 16); -- the details are in the other bytes
+	signal ran : std_logic_vector(6 downto 0) := (others=>'0'); -- the tests that have done something
 begin
 	speed <= std_logic_vector(to_unsigned(turbo,6)) when prepared=x"01" else std_logic_vector(to_unsigned(32,6));
 
@@ -33,6 +34,11 @@ begin
 	system : entity work.tb_vbxe_system generic map (1,32,false,1,"torture.bin")
 	port map (clk,clk_sdram,reset_n,speed,ready,video,results,false,checksum,blits,slow);
 
+	process(results)
+	begin
+		if results(31)='1' then ran(to_integer(unsigned(results(30 downto 24)))) <= '1'; end if;
+	end process;
+
 	process
 	begin
 		wait until rising_edge(clk) and ready='1';
@@ -41,7 +47,7 @@ begin
 		wait until prepared=x"01" for 400 ms;
 		assert prepared=x"01" report "failure: the program doesn't get through its preparation" severity failure;
 		report "prepared, " & integer'image(blits) & " bytes blitted";
-		while unsigned(round)<rounds loop
+		while unsigned(round)<rounds or ran/="1111111" loop
 			wait on round, errors for 200 ms;
 			assert round'event or errors'event report "failure: the program hangs" severity failure;
 			if round'event then

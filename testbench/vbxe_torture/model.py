@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Runs torture.xex on a model of the hardware, without and with faults. Needs py65. usage: model.py torture.xex [frames]
+With the 16KB ROM of -D SIM=1 instead it runs that for longer, as its rounds are short: the round counters go past 255.
 
 Nothing here has the timing of the real thing: it shows that the program counts no errors on good hardware, and that each
 test sees its own kind of fault. run.sh has the test on the real VHDL."""
@@ -23,15 +24,19 @@ class Atari:
         self.channels, self.t0, self.irq_seen = [[0]*8 for _ in range(4)], [0]*4, [0]*4
         self.busy_until, self.code, self.collision = 0, 0, 0
         self.config = False
+        self.rom = len(xex) == 16384
+        if self.rom: self.ram[0xC000:] = xex; xex = b''
         p, d = 0, xex
         while p < len(d):
             if d[p:p+2] == b'\xff\xff': p += 2
             a, b = d[p] | d[p+1] << 8, d[p+2] | d[p+3] << 8
             self.ram[a:b+1] = d[p+4:p+5+b-a]; p += 5+b-a
-        self.cpu = MPU(memory=self, pc=self.ram[0x2E0] | self.ram[0x2E1] << 8)
+        self.cpu = MPU(memory=self, pc=self.word(0xFFFC if self.rom else 0x2E0))
         self.frame = 0
     def chance(self, name, n):
         return self.fault == name and self.frame > 150 and self.random.randrange(n) == 0
+
+    def word(self, a): return self.ram[a] | self.ram[a+1] << 8
 
     # memory
     def __len__(self): return 65536
@@ -182,8 +187,9 @@ class Atari:
             self.frame += 1; end += 114*262
             if self.nmien & 0x40:
                 cpu.stPush(cpu.pc >> 8); cpu.stPush(cpu.pc & 255); cpu.stPush(cpu.p & ~cpu.BREAK | cpu.UNUSED)
-                cpu.stPush(cpu.a); cpu.stPush(cpu.x); cpu.stPush(cpu.y)
-                cpu.pc = self.ram[0x222] | self.ram[0x223] << 8
+                if self.rom: cpu.pc = self.word(0xFFFA); continue
+                cpu.stPush(cpu.a); cpu.stPush(cpu.x); cpu.stPush(cpu.y) # the OS
+                cpu.pc = self.word(0x222)
     def screen(self):
         def ch(c): c &= 127; return chr(c+32) if c < 64 else chr(c-64) if c < 96 else chr(c)
         return "\n".join("".join(ch(c) for c in self.ram[0x800+y*40:0x828+y*40]) for y in range(14))
@@ -198,13 +204,14 @@ def run(job):
 if __name__ == '__main__':
     xex = open(sys.argv[1], 'rb').read()
     frames = int(sys.argv[2]) if len(sys.argv) > 2 else 600
-    jobs = [(xex, None, frames)]+[(xex, name, frames*2 if name in ('RAM', 'MEMAC') else frames) for name in NAMES]
+    if len(xex) == 16384: frames = 900
+    jobs = [(xex, None, frames)]+[(xex, name, frames*2 if name in ('RAM', 'MEMAC') else frames) for name in NAMES if len(xex) != 16384]
     ok = True
     with Pool() as pool:
         for fault, rounds, errors, screen in pool.imap(run, jobs):
             seen = [n for n, e in zip(NAMES, errors) if e]
             good = seen == [fault] if fault else not seen and all(rounds)
             ok = ok and good
-            if not fault: print(screen)
+            if not fault: print(screen, max(rounds))
             print("fault in", fault, "seen by", ", ".join(seen) or None, "" if good else "FAILED")
     sys.exit(not ok)
