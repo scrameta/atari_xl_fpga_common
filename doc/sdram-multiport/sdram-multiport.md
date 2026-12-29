@@ -62,7 +62,7 @@ Its parts are separate entities:
 | --- | --- |
 | `sdram_port` | For each port: the request being done, the next one, and how long it has waited |
 | `sdram_bank` | For each bank: its open row, and three `sdram_timer` for the waits |
-| `sdram_arbiter` | Two priority chains, no registers: one picks the read or write, one the row to open or close |
+| `sdram_arbiter` | Two priority encoders, no registers: one picks the read or write, one the row to open or close. `sdram_or_before` keeps them shallow |
 | `sdram_refresh` | Counts the refreshes due and says when to do one |
 | `sdram_init` | The start-up sequence |
 | `sdram_pins` | The registers on the SDRAM clock |

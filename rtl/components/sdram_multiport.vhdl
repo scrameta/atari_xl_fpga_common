@@ -99,6 +99,7 @@ ARCHITECTURE vhdl OF sdram_multiport IS
 	signal following : sdram_request_array(0 to ports-1);
 	signal aged : std_logic_vector(ports-1 downto 0);
 	signal port_ready : std_logic_vector(ports-1 downto 0);
+	signal head_valid : std_logic_vector(ports-1 downto 0);
 	signal any_waits : std_logic;
 
 	-- banks
@@ -208,6 +209,8 @@ BEGIN
 			AGED => aged(i)
 		);
 
+		head_valid(i) <= head(i).valid;
+
 		RSP(i).ready <= port_ready(i);
 		RSP(i).rvalid <= rvalid_reg(i);
 		RSP(i).rdata <= rdata_reg;
@@ -278,23 +281,14 @@ BEGIN
 		ROW_READY => bank_row_ready,
 		WRITE_READY => write_ready,
 		COLUMN_PORT => column_port,
+		COLUMN_REQUEST => column_request,
 		COLUMN_BANK => column_bank,
 		ROW_BANK => row_bank,
 		ROW_ADDR => row_addr
 	);
 
-	-- read or write: the request of the port that was chosen
-	process(head,column_port)
-	begin
-		column_request <= head(0);
-		for i in 1 to ports-1 loop
-			if (column_port(i)='1') then
-				column_request <= head(i);
-			end if;
-		end loop;
-	end process;
-
-	column_any <= any(column_bank);
+	-- read or write
+	column_any <= column_request.valid;
 	column_read <= column_any and not(column_request.write);
 	column_write <= column_any and column_request.write;
 
@@ -316,15 +310,7 @@ BEGIN
 	row_command.addr <= row_addr when row_activate='1' else (others=>'0');
 
 	-- refresh: close all banks, then refresh
-	any_waits_or : process(head)
-		variable waits : std_logic;
-	begin
-		waits := '0';
-		for i in 0 to ports-1 loop
-			waits := waits or head(i).valid;
-		end loop;
-		any_waits <= waits;
-	end process;
+	any_waits <= '1' when unsigned(head_valid)/=0 else '0';
 
 	refresh_control : entity work.sdram_refresh
 	GENERIC MAP

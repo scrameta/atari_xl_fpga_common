@@ -30,6 +30,21 @@ ARCHITECTURE vhdl OF sdram_init IS
 	constant state_powerup : std_logic_vector(1 downto 0) := "00";
 	constant state_setup : std_logic_vector(1 downto 0) := "01";
 	constant state_done : std_logic_vector(1 downto 0) := "10";
+
+	-- clocks in state_setup. There are 8 between the commands, more than any of them needs
+	constant setup_precharge : std_logic_vector(6 downto 0) := "0000000";
+	constant setup_refresh1 : std_logic_vector(6 downto 0) := "0001000";
+	constant setup_refresh2 : std_logic_vector(6 downto 0) := "0010000";
+	constant setup_refresh3 : std_logic_vector(6 downto 0) := "0011000";
+	constant setup_refresh4 : std_logic_vector(6 downto 0) := "0100000";
+	constant setup_refresh5 : std_logic_vector(6 downto 0) := "0101000";
+	constant setup_refresh6 : std_logic_vector(6 downto 0) := "0110000";
+	constant setup_refresh7 : std_logic_vector(6 downto 0) := "0111000";
+	constant setup_refresh8 : std_logic_vector(6 downto 0) := "1000000";
+	constant setup_mode : std_logic_vector(6 downto 0) := "1010000";
+	constant setup_end : std_logic_vector(6 downto 0) := "1010010";
+	constant mode : std_logic_vector(12 downto 0) := "0000000110001"; -- cas latency 3, sequential, burst of 2
+
 	signal state_reg, state_next : std_logic_vector(1 downto 0);
 	signal delay_reg, delay_next : std_logic_vector(15 downto 0);
 BEGIN
@@ -60,15 +75,16 @@ BEGIN
 			end if;
 		when state_setup =>
 			case delay_reg(6 downto 0) is
-			when "0000000" =>
+			when setup_precharge =>
 				COMMAND.command <= sdram_command_precharge;
 				COMMAND.addr(10) <= '1'; -- all banks
-			when "0001000"|"0010000"|"0011000"|"0100000"|"0101000"|"0110000"|"0111000"|"1000000" =>
+			when setup_refresh1|setup_refresh2|setup_refresh3|setup_refresh4|
+				setup_refresh5|setup_refresh6|setup_refresh7|setup_refresh8 =>
 				COMMAND.command <= sdram_command_refresh;
-			when "1010000" =>
+			when setup_mode =>
 				COMMAND.command <= sdram_command_mode;
-				COMMAND.addr <= "0000000110001"; -- cas latency 3, sequential, burst of 2
-			when "1010010" => -- tMRD
+				COMMAND.addr <= mode;
+			when setup_end =>
 				state_next <= state_done;
 			when others =>
 			end case;

@@ -59,10 +59,13 @@ ARCHITECTURE vhdl OF sdram_bank IS
 	signal col_value : std_logic_vector(3 downto 0);
 
 	signal act_load : std_logic;                     -- until an activate, or a refresh
+	signal activate_value : std_logic_vector(3 downto 0);
+	signal precharge_value : std_logic_vector(3 downto 0);
 	signal act_value : std_logic_vector(3 downto 0);
 	signal act_zero, act_one : std_logic;
 
 	signal pre_load : std_logic;                     -- until a precharge
+	signal open_value : std_logic_vector(3 downto 0);
 	signal pre_value : std_logic_vector(3 downto 0);
 	signal pre_zero, pre_one : std_logic;
 BEGIN
@@ -93,20 +96,12 @@ BEGIN
 	-- activate to activate, precharge to activate, refresh to activate
 	act_load <= ROW_CHANGE or PRECHARGE_ALL or REFRESH;
 
-	process(activate,REFRESH,ROW_SLOT)
-	begin
-		act_value <= sdram_left(t_rp,0);
-		if (REFRESH='1') then
-			act_value <= sdram_left(t_rfc,0);
-		elsif (activate='1') then
-			act_value <= sdram_left(t_rc,0);
-			if (ROW_SLOT='1') then
-				act_value <= sdram_left(t_rc,1);
-			end if;
-		elsif (ROW_SLOT='1') then
-			act_value <= sdram_left(t_rp,1);
-		end if;
-	end process;
+	activate_value <= sdram_left(t_rc,1) when ROW_SLOT='1' else sdram_left(t_rc,0);
+	precharge_value <= sdram_left(t_rp,1) when ROW_SLOT='1' else sdram_left(t_rp,0);
+	act_value <=
+		sdram_left(t_rfc,0) when REFRESH='1' else
+		activate_value when activate='1' else
+		precharge_value;                             -- ROW_SLOT is 0 for precharge all
 
 	act_timer : entity work.sdram_timer
 	PORT MAP(CLK=>CLK, RESET_N=>RESET_N, LOAD=>act_load, LOAD_VALUE=>act_value, ZERO=>act_zero, ONE=>act_one);
@@ -114,16 +109,8 @@ BEGIN
 	-- activate to precharge, write to precharge. A read needs 2, which is always over in the next clock.
 	pre_load <= activate or COLUMN_WRITE;
 
-	process(activate,ROW_SLOT)
-	begin
-		pre_value <= sdram_left(t_write_pre,0);
-		if (activate='1') then
-			pre_value <= sdram_left(t_ras,0);
-			if (ROW_SLOT='1') then
-				pre_value <= sdram_left(t_ras,1);
-			end if;
-		end if;
-	end process;
+	open_value <= sdram_left(t_ras,1) when ROW_SLOT='1' else sdram_left(t_ras,0);
+	pre_value <= open_value when activate='1' else sdram_left(t_write_pre,0);
 
 	pre_timer : entity work.sdram_timer
 	PORT MAP(CLK=>CLK, RESET_N=>RESET_N, LOAD=>pre_load, LOAD_VALUE=>pre_value, ZERO=>pre_zero, ONE=>pre_one);

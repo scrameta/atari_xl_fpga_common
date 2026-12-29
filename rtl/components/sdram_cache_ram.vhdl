@@ -10,7 +10,8 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 -- The RAM of sdram_cache, written so that it becomes block RAM.
--- One write port and one read port on the same clock. Reading what is written in that clock gives anything.
+-- One write port and one read port on the same clock. Reading what is written in that clock gives anything:
+-- tb_sdram uses sdram_cache_ram_check in its place, to see that sdram_cache never depends on that.
 ENTITY sdram_cache_ram IS
 GENERIC
 (
@@ -41,11 +42,6 @@ BEGIN
 				mem(to_integer(unsigned(WRITE_ADDR))) <= WRITE_DATA;
 			end if;
 			READ_DATA <= mem(to_integer(to_01(unsigned(READ_ADDR))));
-			-- synthesis translate_off
-			if (WRITE_ENABLE='1' and WRITE_ADDR=READ_ADDR) then
-				READ_DATA <= (others=>'X');
-			end if;
-			-- synthesis translate_on
 		end if;
 	end process;
 END vhdl;

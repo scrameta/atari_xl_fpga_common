@@ -10,16 +10,17 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use work.sdram_pkg.all;
 
--- Chooses the commands of this clock. No registers: it is two priority chains.
+-- Chooses the commands of this clock. No registers: it is two priority encoders.
 --
 -- * column: which port does a read or write
 -- * row: which bank opens or closes a row, for a port that can't use the row that is open now
 --
--- Each chain has an input for each port in each group, highest priority first:
+-- Each has an input for each port in each group, highest priority first:
 -- * group 0: port 0 and the ports that have waited too long
 -- * group 1: the other ports
 -- * group 2, only for rows: the requests after those being done
--- Along the chain go the banks that are claimed (a port before this one needs them) and stop (one was chosen).
+-- An input can't use a bank that is claimed, which means that an input before it needs that bank. Of those that are
+-- left the first is chosen. "Before" is done by sdram_or_before, so there are no long chains.
 ENTITY sdram_arbiter IS
 GENERIC
 (
@@ -45,6 +46,7 @@ PORT
 
 	-- a bit for each port and each bank, at most one on
 	COLUMN_PORT : OUT STD_LOGIC_VECTOR(ports-1 downto 0);
+	COLUMN_REQUEST : OUT sdram_request_t;                      -- of that port. Not meant if there is none
 	COLUMN_BANK : OUT STD_LOGIC_VECTOR(3 downto 0);
 	ROW_BANK : OUT STD_LOGIC_VECTOR(3 downto 0);
 	ROW_ADDR : OUT STD_LOGIC_VECTOR(12 downto 0)
@@ -55,7 +57,7 @@ ARCHITECTURE vhdl OF sdram_arbiter IS
 	constant row_low : natural := column_width+1;
 	constant bank_low : natural := column_width+1+row_width;
 
-	-- the inputs of the row chain. The first 2 groups are those of the column chain
+	-- the inputs for the row. The first 2 groups are those for the column
 	constant columns : natural := 2*ports;
 	constant inputs : natural := 3*ports;
 	signal valid : std_logic_vector(inputs-1 downto 0);
@@ -63,24 +65,35 @@ ARCHITECTURE vhdl OF sdram_arbiter IS
 	signal row : sdram_row_array(0 to inputs-1);
 	signal hit : std_logic_vector(inputs-1 downto 0);          -- its row is open
 
-	-- column chain
+	-- column
 	signal is_write : std_logic_vector(columns-1 downto 0);
+	signal col_miss : std_logic_vector(columns-1 downto 0);    -- needs another row, so claims its bank
+	signal col_claimed : std_logic_vector(columns-1 downto 0);
 	signal col_free : std_logic_vector(columns-1 downto 0);    -- its row is open, and not claimed
 	signal col_can : std_logic_vector(columns-1 downto 0);
 	signal col_turn : std_logic_vector(columns-1 downto 0);    -- a write waits for the bus: reads after it would keep it waiting
+	signal col_ends : std_logic_vector(columns-1 downto 0);    -- the inputs after this one get nothing
+	signal col_ended : std_logic_vector(columns-1 downto 0);
 	signal col_grant : std_logic_vector(columns-1 downto 0);
-	signal col_claimed : sdram_bank_array(0 to columns);
-	signal col_stop : std_logic_vector(columns downto 0);
-	signal col_bank : sdram_bank_array(0 to columns);
-	signal column_bank_int : std_logic_vector(3 downto 0);
+	signal port_grant : std_logic_vector(ports-1 downto 0);
+	signal col_bank : std_logic_vector(3 downto 0);
 
-	-- row chain
+	-- row
+	signal row_claimed : std_logic_vector(inputs-1 downto 0);
 	signal row_can : std_logic_vector(inputs-1 downto 0);
+	signal row_ended : std_logic_vector(inputs-1 downto 0);
 	signal row_grant : std_logic_vector(inputs-1 downto 0);
-	signal row_claimed : sdram_bank_array(0 to inputs);
-	signal row_stop : std_logic_vector(inputs downto 0);
-	signal row_bank_or : sdram_bank_array(0 to inputs);
-	signal row_addr_or : sdram_row_array(0 to inputs);
+
+	-- which inputs claim each bank, and if one before this input does
+	type claim_t is array(0 to 3) of std_logic_vector(inputs-1 downto 0);
+	signal col_claims, col_claims_before : claim_t;
+	signal row_claims, row_claims_before : claim_t;
+
+	-- the requests as vectors, for the multiplexers
+	constant request_bits : natural := 1+23+32+4;
+	type packed_t is array(0 to ports-1) of std_logic_vector(request_bits-1 downto 0);
+	signal packed : packed_t;
+	signal selected : std_logic_vector(request_bits-1 downto 0);
 
 	function decode(a : std_logic_vector(1 downto 0)) return std_logic_vector is
 	begin
@@ -95,14 +108,8 @@ ARCHITECTURE vhdl OF sdram_arbiter IS
 	begin
 		return v(3) or v(2) or v(1) or v(0);
 	end;
-	function gate(v : std_logic_vector; enable : std_logic) return std_logic_vector is
-		variable mask : std_logic_vector(v'range);
-	begin
-		mask := (others=>enable);
-		return v and mask;
-	end;
 BEGIN
-	-- inputs of the chains
+	-- inputs
 	inputs_of_port : for i in 0 to ports-1 generate
 		first_port : if i=0 generate
 			valid(0) <= HEAD(0).valid;
@@ -136,41 +143,99 @@ BEGIN
 	end generate;
 
 	-- read or write
-	col_claimed(0) <= "0000";
-	col_stop(0) <= STOP;
-	col_bank(0) <= "0000";
-	column_chain : for k in 0 to columns-1 generate
-		col_free(k) <= valid(k) and hit(k) and not(any(bank(k) and col_claimed(k)));
+	col_miss <= valid(columns-1 downto 0) and not(hit(columns-1 downto 0));
+
+	column_inputs : for k in 0 to columns-1 generate
+		col_claimed(k) <= any(bank(k) and
+			(col_claims_before(3)(k)&col_claims_before(2)(k)&col_claims_before(1)(k)&col_claims_before(0)(k)));
+		col_free(k) <= valid(k) and hit(k) and not(col_claimed(k));
 		col_can(k) <= col_free(k) and any(bank(k) and COLUMN_READY) and (WRITE_READY or not(is_write(k)));
 		col_turn(k) <= col_free(k) and is_write(k) and not(WRITE_READY);
-		col_grant(k) <= col_can(k) and not(col_stop(k));
-
-		-- a port that needs another row in this bank: the ports after it must not keep this one open
-		col_claimed(k+1) <= col_claimed(k) or gate(bank(k),valid(k) and not(hit(k)));
-		col_stop(k+1) <= col_stop(k) or col_can(k) or col_turn(k);
-		col_bank(k+1) <= col_bank(k) or gate(bank(k),col_grant(k));
+		col_grant(k) <= col_can(k) and not(col_ended(k)) and not(STOP);
 	end generate;
-	column_bank_int <= col_bank(columns);
+
+	col_ends <= col_can or col_turn;
+
+	column_before : entity work.sdram_or_before
+	GENERIC MAP(width=>columns)
+	PORT MAP(D=>col_ends, Q=>col_ended);
+
+	port_grant <= col_grant(ports-1 downto 0) or col_grant(2*ports-1 downto ports);
 
 	-- activate or precharge, in a bank that has no read or write in this clock
-	row_claimed(0) <= "0000";
-	row_stop(0) <= STOP;
-	row_bank_or(0) <= "0000";
-	row_addr_or(0) <= (others=>'0');
-	row_chain : for k in 0 to inputs-1 generate
-		row_can(k) <= valid(k) and not(hit(k)) and any(bank(k) and ROW_READY and not(row_claimed(k)) and not(column_bank_int));
-		row_grant(k) <= row_can(k) and not(row_stop(k));
+	row_inputs : for k in 0 to inputs-1 generate
+		row_claimed(k) <= any(bank(k) and
+			(row_claims_before(3)(k)&row_claims_before(2)(k)&row_claims_before(1)(k)&row_claims_before(0)(k)));
+		row_can(k) <= valid(k) and not(hit(k)) and not(row_claimed(k)) and any(bank(k) and ROW_READY and not(col_bank));
+		row_grant(k) <= row_can(k) and not(row_ended(k)) and not(STOP);
+	end generate;
 
-		-- the ports after this one must not close its row again
-		row_claimed(k+1) <= row_claimed(k) or gate(bank(k),valid(k));
-		row_stop(k+1) <= row_stop(k) or row_can(k);
-		row_bank_or(k+1) <= row_bank_or(k) or gate(bank(k),row_grant(k));
-		row_addr_or(k+1) <= row_addr_or(k) or gate(row(k),row_grant(k));
+	row_before : entity work.sdram_or_before
+	GENERIC MAP(width=>inputs)
+	PORT MAP(D=>row_can, Q=>row_ended);
+
+	-- for each bank: who claims it, and who has it
+	each_bank : for b in 0 to 3 generate
+		signal wants : std_logic_vector(inputs-1 downto 0);
+		signal col_has : std_logic_vector(ports-1 downto 0);
+		signal row_has : std_logic_vector(inputs-1 downto 0);
+	begin
+		each_input : for k in 0 to inputs-1 generate
+			wants(k) <= valid(k) and bank(k)(b);
+			row_has(k) <= row_grant(k) and bank(k)(b);
+		end generate;
+		each_port : for i in 0 to ports-1 generate
+			col_has(i) <= port_grant(i) and bank(i)(b);
+		end generate;
+
+		-- column: a port that needs another row here. The ports after it must not keep this one open
+		col_claims(b) <= wants and std_logic_vector(resize(unsigned(col_miss),inputs));
+		-- row: any port that works here. The ports after it must not close its row
+		row_claims(b) <= wants;
+
+		col_claim_before : entity work.sdram_or_before
+		GENERIC MAP(width=>inputs)
+		PORT MAP(D=>col_claims(b), Q=>col_claims_before(b));
+
+		row_claim_before : entity work.sdram_or_before
+		GENERIC MAP(width=>inputs)
+		PORT MAP(D=>row_claims(b), Q=>row_claims_before(b));
+
+		col_bank(b) <= '1' when unsigned(col_has)/=0 else '0';
+		ROW_BANK(b) <= '1' when unsigned(row_has)/=0 else '0';
+	end generate;
+
+	-- multiplexers, selected by a bit for each input
+	pack : for i in 0 to ports-1 generate
+		packed(i) <= HEAD(i).write&HEAD(i).addr&HEAD(i).data&HEAD(i).be;
+	end generate;
+
+	request_mux : for n in 0 to request_bits-1 generate
+		signal on_bits : std_logic_vector(ports-1 downto 0);
+	begin
+		each_port : for i in 0 to ports-1 generate
+			on_bits(i) <= packed(i)(n) and port_grant(i);
+		end generate;
+		selected(n) <= '1' when unsigned(on_bits)/=0 else '0';
+	end generate;
+
+	row_mux : for n in 0 to 12 generate
+		signal on_bits : std_logic_vector(inputs-1 downto 0);
+	begin
+		each_input : for k in 0 to inputs-1 generate
+			on_bits(k) <= row(k)(n) and row_grant(k);
+		end generate;
+		ROW_ADDR(n) <= '1' when unsigned(on_bits)/=0 else '0';
 	end generate;
 
 	-- output
-	COLUMN_PORT <= col_grant(ports-1 downto 0) or col_grant(2*ports-1 downto ports);
-	COLUMN_BANK <= column_bank_int;
-	ROW_BANK <= row_bank_or(inputs);
-	ROW_ADDR <= row_addr_or(inputs);
+	COLUMN_PORT <= port_grant;
+	COLUMN_BANK <= col_bank;
+	COLUMN_REQUEST.valid <= any(col_bank);
+	-- the fields in the order of packed
+	COLUMN_REQUEST.write <= selected(59);
+	COLUMN_REQUEST.addr <= selected(58 downto 36);
+	COLUMN_REQUEST.len <= "000"; -- not used, as a request is done one word at a time
+	COLUMN_REQUEST.data <= selected(35 downto 4);
+	COLUMN_REQUEST.be <= selected(3 downto 0);
 END vhdl;

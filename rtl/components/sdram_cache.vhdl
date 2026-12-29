@@ -53,6 +53,7 @@ END sdram_cache;
 ARCHITECTURE vhdl OF sdram_cache IS
 	constant line_bits : natural := size_bits-4;
 	constant tag_bits : natural := 23-size_bits;
+	constant line_length : std_logic_vector(2 downto 0) := "011"; -- 4 words
 
 	type access_t is record
 		valid : std_logic;
@@ -201,10 +202,11 @@ BEGIN
 		now_next <= now_reg;
 		then_next <= then_reg;
 		if (advance='1') then
-			now_next <= access_in;
 			if (then_reg.valid='1') then
 				now_next <= then_reg;
 				then_next.valid <= '0';
+			else
+				now_next <= access_in;
 			end if;
 		elsif (access_in.valid='1') then
 			then_next <= access_in;
@@ -235,7 +237,7 @@ BEGIN
 	REQ.valid <= write_ask or fill_ask;
 	REQ.write <= write_ask;
 	REQ.addr <= base&now_reg.addr(22 downto 2);
-	REQ.len <= "011";
+	REQ.len <= line_length;
 	REQ.data <= now_reg.data;
 	REQ.be <= now_reg.be;
 
