@@ -30,9 +30,10 @@ ENTITY atari800core IS
 		-- the rest of PokeyMAX, see rtl/pokeymax
 		quad : integer := 0; -- 1:four pokeys
 		psg : integer := 0; -- 1:two
-		sample : integer := 0; -- 1:sample engine and covox, with its RAM in SDRAM. Not with low_memory
+		sample : integer := 0; -- 1:sample engine and covox, with its RAM in SDRAM. With low_memory it needs sample_ram_port
 		copper : integer := 0; -- 1:copper, needs sample
 		sample_ram_fast_bits : integer := 0; -- the first 2**n bytes of the sample RAM are in block RAM instead: faster for the copper
+		sample_ram_port : integer := 0; -- 0:the sample RAM is in the core's SDRAM, 1:it is on the ports SAMPLE_RAM_*
 		sio_fifo : integer := 0;
 		amy : integer := 0; -- 1:amy, needs cycle_length 32
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
@@ -178,6 +179,14 @@ ENTITY atari800core IS
 		SDRAM_WRITE_ENABLE : out std_logic;
 		SDRAM_ADDR : out STD_LOGIC_VECTOR(22 DOWNTO 0);
 		SDRAM_DO : in STD_LOGIC_VECTOR(31 DOWNTO 0);
+
+		-- PokeyMAX's sample RAM, with sample_ram_port=1. Request, address and data held until ready.
+		SAMPLE_RAM_REQUEST : OUT STD_LOGIC;
+		SAMPLE_RAM_ADDR : OUT STD_LOGIC_VECTOR(15 DOWNTO 0);
+		SAMPLE_RAM_WRITE_ENABLE : OUT STD_LOGIC;
+		SAMPLE_RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
+		SAMPLE_RAM_READY : IN STD_LOGIC := '0'; -- one clock, with the read data
+		SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS=>'0');
 
 		RAM_ADDR : OUT STD_LOGIC_VECTOR(18 DOWNTO 0);
 		RAM_DO : IN STD_LOGIC_VECTOR(15 DOWNTO 0);
@@ -375,12 +384,15 @@ SIGNAL	POKEY_ADDR :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	POKEY_WRITE_N :  STD_LOGIC;
 
 -- PokeyMAX's sample RAM
-SIGNAL	SAMPLE_RAM_REQUEST :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_URGENT :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_READY :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
-SIGNAL	SAMPLE_RAM_WRITE_ENABLE :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_REQUEST :  STD_LOGIC;
+SIGNAL	SAMPLE_URGENT :  STD_LOGIC;
+SIGNAL	SAMPLE_READY :  STD_LOGIC;
+SIGNAL	SAMPLE_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	SAMPLE_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	SAMPLE_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_READ_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_MMU_REQUEST :  STD_LOGIC;
+SIGNAL	SAMPLE_MMU_READY :  STD_LOGIC;
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -592,7 +604,7 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 NMI_n <= ANTIC_NMI_n and EXT_NMI_N and FREEZER_TRIGGER_NMI_N;
 
-assert not(sample=1 and low_memory/=0) report "atari800core: the sample RAM has no place in the low memory maps" severity failure;
+assert not(sample=1 and low_memory/=0 and sample_ram_port=0) report "atari800core: the sample RAM has no place in the low memory maps" severity failure;
 
 pokeymax1 : entity work.pokeymax_atari
 GENERIC MAP(cycle_length => cycle_length,
@@ -634,13 +646,33 @@ PORT MAP(CLK => CLK,
 		 SIO_AUDIO => SIO_AUDIO,
 		 AUDIO_L => AUDIO_L,
 		 AUDIO_R => AUDIO_R,
-		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
-		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
-		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
-		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
-		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
-		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
-		 SAMPLE_RAM_READ_DATA => SDRAM_DO(7 DOWNTO 0));
+		 SAMPLE_RAM_REQUEST => SAMPLE_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_URGENT,
+		 SAMPLE_RAM_READY => SAMPLE_READY,
+		 SAMPLE_RAM_ADDR => SAMPLE_ADDR,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_WRITE_ENABLE,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_WRITE_DATA,
+		 SAMPLE_RAM_READ_DATA => SAMPLE_READ_DATA);
+
+-- the sample RAM through the address decoder, in the SDRAM that the 6502 uses
+SAMPLE_RAM_MMU_GEN : if sample_ram_port=0 generate
+	SAMPLE_MMU_REQUEST <= SAMPLE_REQUEST;
+	SAMPLE_READY <= SAMPLE_MMU_READY;
+	SAMPLE_READ_DATA <= SDRAM_DO(7 DOWNTO 0);
+	SAMPLE_RAM_REQUEST <= '0';
+end generate;
+
+-- or on its own port. The address decoder still makes the 6502 wait for SAMPLE_URGENT
+SAMPLE_RAM_PORT_GEN : if sample_ram_port=1 generate
+	SAMPLE_MMU_REQUEST <= '0';
+	SAMPLE_READY <= SAMPLE_RAM_READY;
+	SAMPLE_READ_DATA <= SAMPLE_RAM_READ_DATA;
+	SAMPLE_RAM_REQUEST <= SAMPLE_REQUEST;
+end generate;
+
+SAMPLE_RAM_ADDR <= SAMPLE_ADDR;
+SAMPLE_RAM_WRITE_ENABLE <= SAMPLE_WRITE_ENABLE;
+SAMPLE_RAM_WRITE_DATA <= SAMPLE_WRITE_DATA;
 
 pia1 : entity work.pia
 PORT MAP(CLK => CLK,
@@ -718,12 +750,12 @@ PORT MAP(CLK => CLK,
 		 POKEY_REQUEST_COMPLETE => POKEY_REQUEST_COMPLETE,
 		 POKEY_ADDR => POKEY_ADDR,
 		 POKEY_WRITE_N => POKEY_WRITE_N,
-		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
-		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
-		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
-		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
-		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
-		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+		 SAMPLE_RAM_REQUEST => SAMPLE_MMU_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_URGENT,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_WRITE_ENABLE,
+		 SAMPLE_RAM_ADDR => SAMPLE_ADDR,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_WRITE_DATA,
+		 SAMPLE_RAM_READY => SAMPLE_MMU_READY,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => PIA_WRITE_ENABLE,
 		 PIA_RD_ENABLE => PIA_READ_ENABLE,

@@ -12,6 +12,7 @@ entity sdram_model is
 		row_width : natural := 13;
 		column_width : natural := 9;
 		name : string := "sdram";
+		unwritten : integer := -1;       -- what is read before it is written. -1: X
 		init_file : string := "";        -- hex, one byte in each line, from address 0
 		t_rcd : time := 20 ns; t_rp : time := 20 ns; t_ras : time := 45 ns; t_rc : time := 65 ns;
 		t_rfc : time := 66 ns; t_rrd : time := 15 ns; t_ac : time := 5.4 ns; t_oh : time := 2.5 ns;
@@ -77,7 +78,7 @@ begin
 			end if;
 		end;
 	begin
-		for i in mem'range loop mem(i) := -1; end loop;
+		for i in mem'range loop mem(i) := unwritten; end loop;
 		if init_file/="" then
 			for i in 0 to 32767 loop mem(i) := 0; end loop;
 			file_open(f, init_file, read_mode);

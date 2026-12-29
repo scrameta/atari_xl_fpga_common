@@ -2,17 +2,22 @@
 -- speed that ANTIC, the 6502, the DMA and the sample engine share.
 -- A second sample engine with ideal RAM gets the same register accesses: each byte the 6502 reads from
 -- sample RAM and each value that reaches a channel must be the same.
+-- With own_port=1 the sample RAM is on its own port and bank of sdram_multiport instead, as with
+-- sample_ram_port=1 of atari800core. All the others go through sdram_cache to port 0, and there is a real SDRAM model.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 use std.env.finish;
+use work.sdram_pkg.all;
 
 entity tb_pokeymax_atari is
 	generic (
 		seed : positive := 1;
 		fast_bits : natural := 0;               -- sample RAM in block RAM
 		turbo : natural := 0;                   -- 1: the 6502 doesn't wait for its 1.79MHz cycle
+		own_port : natural := 0;
+		calm : natural := 0;                    -- 1: no ANTIC and DMA. Then the 6502 may never be late with own_port=1
 		sdram_max : natural := 14;              -- clocks for an SDRAM access
 		cycle_length : natural := 32
 	);
@@ -52,7 +57,11 @@ architecture sim of tb_pokeymax_atari is
 	signal pokey_addr, pokey_do, cache_do : byte;
 	signal sr_request, sr_urgent, sr_ready, sr_write : std_logic;
 	signal sr_addr : std_logic_vector(15 downto 0);
-	signal sr_data : byte;
+	signal sr_data, sr_read_data : byte;
+	signal sr_mmu_request, sr_mmu_ready : std_logic := '0';
+	signal sdram_ready : std_logic := '0';
+	-- the slowest access, in clocks. At normal speed it must be complete before the next, cycle_length later
+	shared variable slow_cpu, late_cpu, slow_antic : natural := 0;
 
 	-- the ideal one
 	signal ref_enable, ref_request, ref_write, ref_read, ref_step_back : std_logic;
@@ -72,7 +81,13 @@ architecture sim of tb_pokeymax_atari is
 	type counts_type is array(0 to 3) of natural;
 	shared variable dut_count, ref_count : counts_type := (others => 0);
 begin
-	clk <= not clk after 5 ns when not stop else '0';
+	random_clock : if own_port = 0 generate
+		clk <= not clk after 5 ns when not stop else '0';
+		sr_mmu_request <= sr_request;
+		sr_ready <= sr_mmu_ready;
+		sr_read_data <= sdram_do(7 downto 0);
+		sdram_ready <= '1';
+	end generate;
 
 	process(clk)
 		variable n : natural := 0;
@@ -91,8 +106,8 @@ begin
 		ANTIC_ADDR => antic_addr, ANTIC_FETCH => antic_fetch,
 		DMA_ADDR => dma_addr, DMA_FETCH => dma_fetch, DMA_READ_ENABLE => dma_read, DMA_32BIT_WRITE_ENABLE => dma_write32,
 		DMA_16BIT_WRITE_ENABLE => '0', DMA_8BIT_WRITE_ENABLE => '0', DMA_WRITE_DATA => dma_write_data,
-		SAMPLE_RAM_REQUEST => sr_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_WRITE_ENABLE => sr_write,
-		SAMPLE_RAM_ADDR => sr_addr, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READY => sr_ready,
+		SAMPLE_RAM_REQUEST => sr_mmu_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_WRITE_ENABLE => sr_write,
+		SAMPLE_RAM_ADDR => sr_addr, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READY => sr_mmu_ready,
 		ROM_DATA => x"00", GTIA_DATA => x"00", CACHE_GTIA_DATA => x"00", POKEY_DATA => pokey_do, CACHE_POKEY_DATA => cache_do,
 		ANTIC_DATA => x"00", CACHE_ANTIC_DATA => x"00", PIA_DATA => x"00", RAM_DATA => x"0000", PBI_DATA => x"00",
 		PBI_TAKEOVER => '0', RAM_REQUEST_COMPLETE => '1', ROM_REQUEST_COMPLETE => '1', PBI_REQUEST_COMPLETE => '1',
@@ -117,39 +132,104 @@ begin
 		KEYBOARD_SCAN => open, KEYBOARD_RESPONSE => "11", POT_IN => x"00", POT_RESET => open,
 		GTIA_SOUND => '0', SIO_AUDIO => x"00", AUDIO_L => open, AUDIO_R => open,
 		SAMPLE_RAM_REQUEST => sr_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_READY => sr_ready, SAMPLE_RAM_ADDR => sr_addr,
-		SAMPLE_RAM_WRITE_ENABLE => sr_write, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READ_DATA => sdram_do(7 downto 0));
+		SAMPLE_RAM_WRITE_ENABLE => sr_write, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READ_DATA => sr_read_data);
 
-	-- SDRAM: the request is one clock, the address and data stay until complete
-	process
-		variable s1 : positive := seed; variable s2 : positive := 7;
-		variable r : real;
-		variable a : natural;
-	begin
-		wait until rising_edge(clk) and sdram_request = '1';
-		uniform(s1, s2, r);
-		for i in 2 to 4 + integer(floor(r * real(sdram_max - 3))) loop
-			wait until rising_edge(clk);
-			assert sdram_request = '0' report "SDRAM request during another" severity failure;
-		end loop;
-		a := to_integer(unsigned(sdram_addr));
-		if sdram_write = '1' then
-			assert width_8 = '1' or width_32 = '1' report "no width" severity failure;
-			for i in 0 to 3 loop
-				if i = 0 or width_32 = '1' then mem(a + i) := write_data(8*i+7 downto 8*i); end if;
+	random_sdram : if own_port = 0 generate
+		-- SDRAM: the request is one clock, the address and data stay until complete
+		process
+			variable s1 : positive := seed; variable s2 : positive := 7;
+			variable r : real;
+			variable a : natural;
+		begin
+			wait until rising_edge(clk) and sdram_request = '1';
+			uniform(s1, s2, r);
+			for i in 2 to 4 + integer(floor(r * real(sdram_max - 3))) loop
+				wait until rising_edge(clk);
+				assert sdram_request = '0' report "SDRAM request during another" severity failure;
 			end loop;
-		end if;
-		sdram_do <= mem((a + 3) mod 16#800000#) & mem((a + 2) mod 16#800000#) & mem((a + 1) mod 16#800000#) & mem(a);
-		sdram_complete <= '1';
-		wait until rising_edge(clk);
-		sdram_complete <= '0';
-		sdram_do <= (others => 'X');
-	end process;
+			a := to_integer(unsigned(sdram_addr));
+			if sdram_write = '1' then
+				assert width_8 = '1' or width_32 = '1' report "no width" severity failure;
+				for i in 0 to 3 loop
+					if i = 0 or width_32 = '1' then mem(a + i) := write_data(8*i+7 downto 8*i); end if;
+				end loop;
+			end if;
+			sdram_do <= mem((a + 3) mod 16#800000#) & mem((a + 2) mod 16#800000#) & mem((a + 1) mod 16#800000#) & mem(a);
+			sdram_complete <= '1';
+			wait until rising_edge(clk);
+			sdram_complete <= '0';
+			sdram_do <= (others => 'X');
+		end process;
+	end generate;
+
+	real_sdram : if own_port = 1 generate
+		constant half : time := 4.348 ns;
+		constant out_delay : time := 3 ns;
+		signal clk_sdram, dram_clk, sdram_reset_n, sdram_read : std_logic := '0';
+		signal req : sdram_request_array(0 to 1);
+		signal rsp : sdram_response_array(0 to 1);
+		signal c_addr, m_addr : std_logic_vector(12 downto 0);
+		signal c_ctl, m_ctl : std_logic_vector(8 downto 0) := (others => '0');
+		signal dq : std_logic_vector(15 downto 0);
+	begin
+		process
+		begin
+			wait for half; clk_sdram <= '1'; clk <= not clk;
+			wait for half; clk_sdram <= '0';
+			if stop then wait; end if;
+		end process;
+		dram_clk <= transport not clk_sdram after out_delay;
+		m_ctl <= transport c_ctl after out_delay;
+		m_addr <= transport c_addr after out_delay;
+		sdram_reset_n <= '1' after 50 ns;
+		sr_mmu_request <= '0';
+		sdram_read <= not sdram_write;
+
+		cache : entity work.sdram_cache
+		port map (CLK => clk, RESET_N => sdram_reset_n, DATA_IN => write_data, ADDRESS_IN => sdram_addr,
+			READ_EN => sdram_read, WRITE_EN => sdram_write, REQUEST => sdram_request,
+			BYTE_ACCESS => width_8, WORD_ACCESS => '0', LONGWORD_ACCESS => width_32,
+			COMPLETE => sdram_complete, DATA_OUT => sdram_do, REQ => req(0), RSP => rsp(0));
+
+		samples : entity work.sdram_byte_port
+		generic map (base => "01" & "000" & x"00000")
+		port map (CLK => clk, RESET_N => sdram_reset_n, REQUEST => sr_request, WRITE_ENABLE => sr_write, ADDR => sr_addr,
+			WRITE_DATA => sr_data, READY => sr_ready, READ_DATA => sr_read_data, REQ => req(1), RSP => rsp(1));
+
+		controller : entity work.sdram_multiport
+		generic map (ports => 2, fast_command => 0, t_powerup_us => 2)
+		port map (CLK_SYSTEM => clk, CLK_SDRAM => clk_sdram, RESET_N => sdram_reset_n, REQ => req, RSP => rsp,
+			REFRESH => '0', READY => sdram_ready,
+			SDRAM_ADDR => c_addr, SDRAM_DQ => dq, SDRAM_BA0 => c_ctl(0), SDRAM_BA1 => c_ctl(1), SDRAM_CKE => c_ctl(2),
+			SDRAM_CS_N => c_ctl(3), SDRAM_RAS_N => c_ctl(4), SDRAM_CAS_N => c_ctl(5), SDRAM_WE_N => c_ctl(6),
+			SDRAM_ldqm => c_ctl(7), SDRAM_udqm => c_ctl(8));
+
+		chip : entity work.sdram_model
+		generic map (unwritten => 0, init_file => "pattern.hex", check_init => false)
+		port map (clk => dram_clk, cke => m_ctl(2), cs_n => m_ctl(3), ras_n => m_ctl(4), cas_n => m_ctl(5), we_n => m_ctl(6),
+			ldqm => m_ctl(7), udqm => m_ctl(8), ba => m_ctl(1 downto 0), addr => m_addr, dq => dq);
+
+		-- a copy of what is written, to compare with
+		process(clk)
+			variable a : natural;
+		begin
+			if rising_edge(clk) then
+				if sdram_request = '1' and sdram_write = '1' then
+					a := to_integer(unsigned(sdram_addr));
+					for i in 0 to 3 loop
+						if i = 0 or width_32 = '1' then mem(a + i) := write_data(8*i+7 downto 8*i); end if;
+					end loop;
+				end if;
+				if sr_ready = '1' and sr_write = '1' then mem(16#780000# + to_integer(unsigned(sr_addr))) := sr_data; end if;
+			end if;
+		end process;
+	end generate;
 
 	-- ANTIC, a fetch in some of the cycles, from a pattern at $2000
 	process
 		variable s1 : positive := seed + 100; variable s2 : positive := 7;
 		variable r : real;
-		variable a : natural;
+		variable a, n : natural;
 	begin
 		wait until rising_edge(clk) and enable = '1';
 		uniform(s1, s2, r);
@@ -157,7 +237,13 @@ begin
 			a := 16#2000# + integer(floor(r * 8000.0));
 			antic_addr <= std_logic_vector(to_unsigned(a, 16));
 			antic_fetch <= '1';
-			wait until rising_edge(clk) and ready_antic = '1';
+			n := 0;
+			loop
+				wait until rising_edge(clk);
+				n := n + 1;
+				exit when ready_antic = '1';
+			end loop;
+			slow_antic := maximum(slow_antic, n);
 			assert memory_data(7 downto 0) = mem(a) report "ANTIC's data at " & integer'image(a) severity failure;
 			antic_fetch <= '0';
 		end if;
@@ -274,6 +360,8 @@ begin
 				fetches := fetches + 1;
 				assert fetches < 1000 report "the 6502 hangs" severity failure;
 			end loop;
+			slow_cpu := maximum(slow_cpu, fetches + 1);
+			if fetches + 1 > cycle_length then late_cpu := late_cpu + 1; end if;
 			v := memory_data(7 downto 0);
 			if not write and ad >= 16#D280# and ad < 16#D288# then
 				assert v = ref_do_reg report "$" & to_hstring(to_unsigned(ad, 16)) & " reads " & to_hstring(v) & ", not " & to_hstring(ref_do_reg) severity failure;
@@ -331,8 +419,10 @@ begin
 			report what & ": " & integer'image(n) & " values the same";
 		end procedure;
 		procedure mixed(n : natural) is
+			variable times : positive := 1;
 		begin
-			for i in 1 to n loop
+			if own_port = 1 and turbo = 1 then times := 4; end if; -- faster, so more to give the channels time
+			for i in 1 to n * times loop
 				case rnd(8) is
 					when 0 => sta(16#D284#, rnd(256));
 					when 1 => sta(16#D286#, rnd(256));
@@ -347,8 +437,11 @@ begin
 	begin
 		for i in 16#2000# to 16#3FFF# loop mem(i) := std_logic_vector(to_unsigned((i * 7 + i / 256) mod 256, 8)); end loop;
 		for i in 1 to 10 loop wait until rising_edge(clk); end loop;
+		if sdram_ready = '0' then wait until sdram_ready = '1'; end if;
+		for i in 1 to 600 loop wait until rising_edge(clk); end loop; -- the cache clears its tags
+		wait until rising_edge(clk);
 		reset_n <= '1';
-		noise <= true;
+		noise <= calm = 0;
 		for i in 1 to 50 loop wait until rising_edge(clk); end loop;
 
 		-- the settings from the port, with the machine's PAL
@@ -425,6 +518,11 @@ begin
 			assert mem(16#783100# + i) = x"F7" report "the copper's STORE " & integer'image(i) severity failure;
 		end loop;
 
+		if turbo = 0 then
+			report "slowest access: 6502 " & integer'image(slow_cpu) & ", ANTIC " & integer'image(slow_antic) & " of " & integer'image(cycle_length)
+				& " clocks. The 6502 was late " & integer'image(late_cpu) & " times";
+		end if;
+		assert late_cpu = 0 or not(calm = 1 and own_port = 1 and turbo = 0) report "the 6502 was late" severity failure;
 		report "PASSED";
 		stop <= true;
 		finish;

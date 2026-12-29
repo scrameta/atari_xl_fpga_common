@@ -2,7 +2,7 @@
 
 Written 2026-12-29.
 
-In simulation the 6502 runs at about 15x from SDRAM with the new controller and an 8KB cache, against about 4x today. Nothing has been built in Quartus or run on a board yet.
+In simulation the 6502 runs at about 15x from SDRAM with the new controller and an 8KB cache, against about 4x today. It has been built for EclaireXL v3, where it meets timing inside the FPGA and passes XRAM21 at 1x and 32x.
 
 ## Results
 
@@ -156,7 +156,7 @@ Each bank of the 32MB chip is 8MB, so today's whole memory map fits in one bank 
 
 VBXE gets two banks so a copy can often keep its source and destination rows open together.
 
-The PokeyMAX and VBXE ports exist in the controller and are tested with made-up traffic. The real PokeyMAX and VBXE are not connected to them yet.
+PokeyMAX's samples are connected on EclaireXL, through `sdram_byte_port` and the generic `sample_ram_port` of `atari800core`. There it is port 1 for now, as VBXE isn't there yet. The 6502 still waits after it uses RAMDATA until that byte is written or read ahead, as before. With PokeyMAX playing 4 channels and running the copper, and no ANTIC or ZPU traffic, the slowest 6502 access in the simulation is complete in clock 11 of 32. VBXE's ports exist in the controller and are tested with made-up traffic only.
 
 ### How VBXE's 512KB would be split (proposed)
 
@@ -188,5 +188,5 @@ Reaching 32x needs a read in every clock. The 6502's next address depends on the
 ## Next steps
 
 1. Build it for EclaireXL v3 with only port 0 in use, and check timing and the 6502 on hardware. The top level there uses `ports => 1` and `fast_command => 0`, so it needs no timing exception. In simulation that setting gives the same 14.8x turbo, and at 1x the slowest access is complete in clock 14 of 32.
-2. Move PokeyMAX's samples to port 2 and take them out of the address decoder.
+2. Try PokeyMAX's samples on their own port and bank on the board. Simulated, not yet run.
 3. Add VBXE's line buffer and blitter buffers on ports 1 and 3.
