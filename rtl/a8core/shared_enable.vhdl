@@ -25,6 +25,7 @@ PORT
 	ANTIC_REFRESH : IN STD_LOGIC;
 	MEMORY_READY_CPU : IN STD_LOGIC;          -- during memory wait states keep CPU awake
 	MEMORY_READY_ANTIC : IN STD_LOGIC;          -- during memory wait states keep CPU awake
+	MEMORY_WAIT_CPU : IN STD_LOGIC := '0';    -- the 6502 waits for a cycle of the PBI, and the memory is free
 	PAUSE_6502 : in std_logic;
 	THROTTLE_COUNT_6502 : in std_logic_vector(5 downto 0);
 
@@ -142,7 +143,7 @@ begin
 	cpu_enable <= ((speed_shift_reg(0) or enable_179) and not(skip_cycle)) or cpu_extra_enable_reg;
 	cpu_extra_enable_next <= cpu_enable and not(memory_ready);
 
-	process(oldcycle_state_reg,enable_179,memory_ready,skip_cycle,cpu_enable)
+	process(oldcycle_state_reg,enable_179,memory_ready,memory_wait_cpu,skip_cycle,cpu_enable)
 	begin
 		oldcycle_go <= '0';
 		oldcycle_state_next <= oldcycle_state_reg;
@@ -160,12 +161,12 @@ begin
 					end if;
 				end if;
 			else
-				if (cpu_enable = '1' and memory_ready='0') then
+				if (cpu_enable = '1' and memory_ready='0' and memory_wait_cpu='0') then
 					oldcycle_state_next <= oldcycle_state_cycle_in_progress;
 				end if;
 			end if;
 		when oldcycle_state_first_cycle_in_progress =>
-			if (memory_ready = '1') then
+			if (memory_ready = '1' or memory_wait_cpu = '1') then
 				oldcycle_go <= '1';
 				oldcycle_state_next <= oldcycle_state_idle;
 			end if;
@@ -177,7 +178,7 @@ begin
 					oldcycle_state_next <= oldcycle_state_will_start_when_memory_free;
 				end if;
 			else
-				if (memory_ready = '1') then
+				if (memory_ready = '1' or memory_wait_cpu = '1') then
 					oldcycle_state_next <= oldcycle_state_idle;
 				end if;
 			end if;
@@ -190,7 +191,7 @@ begin
 			if (skip_cycle = '1') then
 				oldcycle_go <= '1';
 			else
-				if (memory_ready = '1') then
+				if (memory_ready = '1' or memory_wait_cpu = '1') then
 					oldcycle_go <= '1';
 				else
 					oldcycle_state_next <= oldcycle_state_first_cycle_in_progress;

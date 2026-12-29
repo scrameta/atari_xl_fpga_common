@@ -114,6 +114,13 @@ ENTITY atari800core IS
 		PBI_REQUEST : out STD_LOGIC;
 		PBI_TAKEOVER : in STD_LOGIC;
 		PBI_RELEASE : in STD_LOGIC := '0';
+		-- 1: the PBI and cartridge only get accesses to their regions, so the rest runs at full speed, see pbi_area.
+		-- Then PBI_TAKEOVER is not used, and the next 4 come from pbi6502
+		PBI_REGIONS : in STD_LOGIC := '0';
+		PBI_WINDOW : in STD_LOGIC := '0';
+		PBI_BUS_8000 : in STD_LOGIC := '0';
+		PBI_BUS_A000 : in STD_LOGIC := '0';
+		PBI_BUS_D800 : in STD_LOGIC := '0';
 		PBI_REQUEST_COMPLETE : in STD_LOGIC;
 		PBI_DISABLE : in STD_LOGIC;
 		-- TODO - also need to allow rest of PBI accesses, refresh handling etc. Can wait...
@@ -436,6 +443,7 @@ SIGNAL PORTB_OPTIONS : STD_LOGIC_VECTOR(7 downto 0);
 
 -- PBI
 SIGNAL PBI_ADDR_INT : std_logic_vector(15 downto 0);
+SIGNAL PBI_CPU_WAIT : std_logic;
 
 -- cart
 signal cart_trig3_out: std_logic;
@@ -594,6 +602,7 @@ PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
+		 MEMORY_WAIT_CPU => PBI_CPU_WAIT,
 		 ANTIC_REFRESH => ANTIC_REFRESH_CYCLE,
 		 PAUSE_6502 => HALT,
 		 THROTTLE_COUNT_6502 => THROTTLE_COUNT_6502_ADJ,
@@ -758,6 +767,11 @@ PORT MAP(CLK => CLK,
 		 PBI_REQUEST_COMPLETE => PBI_REQUEST_COMPLETE,
 		 PBI_TAKEOVER => PBI_TAKEOVER,
 		 PBI_RELEASE => PBI_RELEASE,
+		 PBI_REGIONS => PBI_REGIONS,
+		 PBI_WINDOW => PBI_WINDOW,
+		 PBI_BUS_8000 => PBI_BUS_8000,
+		 PBI_BUS_A000 => PBI_BUS_A000,
+		 PBI_BUS_D800 => PBI_BUS_D800,
 		 --PBI_DISABLE => PBI_DISABLE,
 		 --PBI_TAKEOVER => '0',
 		 --PBI_RELEASE => '0',
@@ -816,6 +830,8 @@ PORT MAP(CLK => CLK,
 		 SDRAM_REQUEST => SDRAM_REQUEST,
 		 MEMORY_DATA => MEMORY_DATA,
 		 PBI_ADDR => PBI_ADDR_INT,
+		 PBI_BUS_ADDR => PBI_ADDR,
+		 PBI_CPU_WAIT => PBI_CPU_WAIT,
 		 RAM_ADDR => RAM_ADDR,
 		 ROM_ADDR => ROM_ADDR,
 		 SDRAM_ADDR => SDRAM_ADDR,
@@ -1158,7 +1174,6 @@ end generate;
 	freezer_activate_combined <= freezer_trigger_activate or freezer_activate;
 
 -- outputs
-PBI_ADDR <= PBI_ADDR_INT;
 ENABLE_179_EARLY <= ANTIC_ENABLE_179;
 PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;

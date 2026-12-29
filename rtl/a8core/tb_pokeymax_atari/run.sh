@@ -9,7 +9,7 @@ sed 's/^when "111" =>/when others =>/' pokeymax/sample/adpcm.vhdl > $W/adpcm.vhd
 ghdl -i $O $(ls pokeymax/*.vhd* pokeymax/{covox,PSG,SID,pokey}/*.vhd* pokeymax/sample/*.vhdl | grep -v adpcm.vhdl) $W/adpcm.vhdl \
   $(ls pokeymax/AMY/*.vhd | grep -v 'flat\|altera') \
   components/{complete_address_decoder,synchronizer,delay_line,latch_delay_line,generic_ram_infer,simple_low_pass_filter,syncreset_enable_divider,mult_infer}.vhd* \
-  a8core/{address_decoder,pokeymax_atari,reg_file,cart_logic,freezer_logic,wide_delay_line,enable_divider}.vhd* \
+  a8core/{address_decoder,pbi_area,pokeymax_atari,reg_file,cart_logic,freezer_logic,wide_delay_line,enable_divider}.vhd* \
   a8core/tb_pokeymax_atari/tb_pokeymax_atari.vhd \
   $(ls components/sdram_*.vhdl | grep -v statemachine) components/tb_sdram/sdram_model.vhd
 ghdl -m $O tb_pokeymax_atari

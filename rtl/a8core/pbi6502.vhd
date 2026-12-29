@@ -70,6 +70,7 @@ PORT
 	WRITE_IN : IN STD_LOGIC;
 	PORTB : IN STD_LOGIC_VECTOR(7 downto 0);
 	DISABLE : IN STD_LOGIC;
+	REGIONS : IN STD_LOGIC := '0'; -- 0: each access is a bus cycle, so a device can take any. 1: only those the core asks for in WINDOW, see pbi_area
 	ANTIC_REFRESH : IN STD_LOGIC;
 
 	SNOOP_DATA_IN : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -77,6 +78,10 @@ PORT
 
 	TAKEOVER : OUT STD_LOGIC; -- cut out whole cycle until we know
 	RELEASE : OUT STD_LOGIC; -- not our cycle
+	WINDOW : OUT STD_LOGIC; -- with REGIONS: a bus cycle can start now
+	BUS_8000 : OUT STD_LOGIC; -- with REGIONS: $8000-$9FFF may be the cartridge
+	BUS_A000 : OUT STD_LOGIC; -- with REGIONS: $A000-$BFFF may be the cartridge
+	BUS_D800 : OUT STD_LOGIC; -- with REGIONS: $D800-$DFFF may be a PBI device
 	EXTERNAL_ACCESS : OUT STD_LOGIC;
 	DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);
 	COMPLETE : OUT STD_LOGIC;
@@ -207,6 +212,24 @@ ARCHITECTURE vhdl OF pbi6502 IS
 	signal debug_next : std_logic_vector(24 downto 0); 
 	signal debug_reg : std_logic_vector(24 downto 0);
 
+	-- REGIONS
+	signal window_next : std_logic;
+	signal window_reg : std_logic;
+	signal decide : std_logic; -- RD4, RD5, MPD and EXTSEL are stable for the address on the bus
+	signal cctl_cycle : std_logic;
+	signal d1xx_cycle : std_logic;
+	signal math_address : std_logic;
+	signal math_cycle : std_logic;
+	signal rd_known_next : std_logic;
+	signal rd_known_reg : std_logic;
+	signal mpd_known_next : std_logic;
+	signal mpd_known_reg : std_logic;
+	signal mpd_n_latch_next : std_logic;
+	signal mpd_n_latch_reg : std_logic;
+	signal rd4_sync : std_logic;
+	signal rd5_sync : std_logic;
+	signal extsel_n : std_logic;
+
 	signal MMU_S4_N : std_logic;
 	signal MMU_S5_N : std_logic;
 	signal MMU_EXTIO : std_logic;
@@ -253,6 +276,10 @@ BEGIN
 			release_reg <= '0';
 			complete_reg <= '0';
 			debug_reg <= (others=>'0');
+			window_reg <= '0';
+			rd_known_reg <= '0';
+			mpd_known_reg <= '0';
+			mpd_n_latch_reg <= '1';
 		elsif (clk'event and clk='1') then
 			mpd_n_reg <= mpd_n_next;
 			request_reg <= request_next;
@@ -285,6 +312,10 @@ BEGIN
 			release_reg <= release_next;
 			complete_reg <= complete_next;
 			debug_reg <= debug_next;
+			window_reg <= window_next;
+			rd_known_reg <= rd_known_next;
+			mpd_known_reg <= mpd_known_next;
+			mpd_n_latch_reg <= mpd_n_latch_next;
 		end if;
 	end process;
 
@@ -332,6 +363,55 @@ BEGIN
  			MMU_EXTIO <= '1';
 		end if;
 	end process;
+
+	-- REGIONS
+	-- ANTIC's fetch comes in the first clock of the cycle, so the window opens then and not before: the 6502 can't
+	-- take a cycle that ANTIC needs. It closes while the address still has time to settle.
+	window_next <= '1' when REGIONS='1' and DISABLE='0' and unsigned(state_next)<5 else '0';
+
+	decide <= '1' when state_reg='0'&x"F" else '0';
+	cctl_cycle <= request_reg and not(MMU_CCTL_N);
+	d1xx_cycle <= request_reg and not(MMU_D1XX_N);
+	math_address <= '1' when addr_reg(15 downto 11)="11011" else '0';
+	math_cycle <= request_reg and math_address;
+
+	rd4_synchronizer : entity work.synchronizer
+	port map (CLK=>CLK, RAW=>BUS_RD4, SYNC=>rd4_sync);
+	rd5_synchronizer : entity work.synchronizer
+	port map (CLK=>CLK, RAW=>BUS_RD5, SYNC=>rd5_sync);
+
+	-- $D5xx can switch the cartridge in or out, seen in the next cycle. Until then $8000-$BFFF goes to the bus, where
+	-- RD4 and RD5 are looked at again.
+	process(rd_known_reg, REGIONS, decide, cctl_cycle)
+	begin
+		rd_known_next <= rd_known_reg;
+		if (REGIONS='0') then
+			rd_known_next <= '0';
+		elsif (decide='1') then
+			rd_known_next <= not(cctl_cycle);
+		end if;
+	end process;
+
+	-- $D1FF selects the PBI device, and only that changes MPD. The next access to $D800-$DFFF goes to the bus to see
+	-- it. Without a device the rest run at full speed.
+	process(mpd_known_reg, mpd_n_latch_reg, REGIONS, decide, d1xx_cycle, math_cycle, PBI_MPD_N)
+	begin
+		mpd_known_next <= mpd_known_reg;
+		mpd_n_latch_next <= mpd_n_latch_reg;
+		if (REGIONS='0') then
+			mpd_known_next <= '0';
+		elsif (decide='1') then
+			if (d1xx_cycle='1') then
+				mpd_known_next <= '0';
+			elsif (math_cycle='1') then
+				mpd_known_next <= '1';
+				mpd_n_latch_next <= PBI_MPD_N;
+			end if;
+		end if;
+	end process;
+
+	-- only the device's own area can be taken from the core's RAM
+	extsel_n <= PBI_EXTSEL_N or (REGIONS and not(math_address));
 
 	-- snap the request
 	process(antic_refresh,antic_refresh_reg,refresh_reg,request,clear_request,addr_in,data_in,write_in,addr_reg,data_reg,write_n_reg,request_reg,refresh_count_reg)
@@ -395,7 +475,7 @@ BEGIN
 	end process;
 
 	-- next state
-	process(enable_179_early, state_reg, phi1_reg, phi2_reg, addr_reg, addr_oe_reg, data_reg, snoop_data_reg, data_oe_reg, data_read_reg, bus_data_in, write_n_reg, control_oe_reg, addr_stable_reg, request, cas_n_reg, ras_n_reg, external_read_reg, external_write_only_reg, takeover_reg, disable, mmu_casinh, casinh_n_reg, casinh_oe_reg, pbi_extsel_n, mmu_extio, pbi_ref_n, mmu_s4_n, mmu_s5_n, request_reg, pbi_mpd_n, mpd_n_reg, debug_reg, refresh_oe_reg, refresh_reg)
+	process(enable_179_early, state_reg, phi1_reg, phi2_reg, addr_reg, addr_oe_reg, data_reg, snoop_data_reg, data_oe_reg, data_read_reg, bus_data_in, write_n_reg, control_oe_reg, addr_stable_reg, request, cas_n_reg, ras_n_reg, external_read_reg, external_write_only_reg, takeover_reg, disable, mmu_casinh, casinh_n_reg, casinh_oe_reg, extsel_n, mmu_extio, pbi_ref_n, mmu_s4_n, mmu_s5_n, request_reg, pbi_mpd_n, mpd_n_reg, debug_reg, refresh_oe_reg, refresh_reg)
 		variable external_read_tmp : std_logic;
 		variable external_write_only_tmp : std_logic;
 	begin
@@ -459,10 +539,10 @@ BEGIN
 		when '0'&x"F" => --extsel should be stable by "B", but give it more cycles. Since its acts immediately on cas_n I suspect some hardware cheats...
 			-- SO BY HERE WE KNOW IF EXTERNAL DATA IS PROVIDED, DO NOT TO DRIVE THE BUS
 
-			external_read_tmp := write_n_reg and ((not(pbi_extsel_n) and casinh_n_reg) or mmu_extio or not(pbi_ref_n) or not(mmu_s4_n) or not(mmu_s5_n)) and not(disable);
+			external_read_tmp := write_n_reg and ((not(extsel_n) and casinh_n_reg) or mmu_extio or not(pbi_ref_n) or not(mmu_s4_n) or not(mmu_s5_n)) and not(disable);
 			external_read_next <= external_read_tmp;
 
-			external_write_only_tmp := not(write_n_reg) and ((not(pbi_extsel_n) and casinh_n_reg) or not(pbi_ref_n)) and not(disable); -- i.e. ext selected and ram access or mmu disabled
+			external_write_only_tmp := not(write_n_reg) and ((not(extsel_n) and casinh_n_reg) or not(pbi_ref_n)) and not(disable); -- i.e. ext selected and ram access or mmu disabled
 			external_write_only_next <= external_write_only_tmp;
 
 			release_next <= not(external_read_tmp) and not(external_write_only_tmp) and request_reg;  -- carry out rest of cycle if its an internal read - or its a write
@@ -533,7 +613,12 @@ BEGIN
 	DATA_OUT <= data_read_reg;
 	COMPLETE <= complete_reg;
 
-	MPD_N <= mpd_n_reg;
+	MPD_N <= mpd_n_reg when REGIONS='0' else (mpd_n_latch_reg or not(mpd_known_reg));
+
+	WINDOW <= window_reg;
+	BUS_8000 <= rd4_sync or not(rd_known_reg);
+	BUS_A000 <= rd5_sync or not(rd_known_reg);
+	BUS_D800 <= not(mpd_n_latch_reg) or not(mpd_known_reg);
 
 	DEBUG <= debug_reg;
 	
