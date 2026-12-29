@@ -41,7 +41,7 @@ controller, board-specific I/O) wrapped around what lives here.
 | --- | --- |
 | `rtl/a8core` | The main Atari 800XL/5200 core RTL. |
 | `rtl/pokeymax` | The PokeyMAX core (`pokeymax_core.vhdl`): POKEY, SID, PSG, AMY, samples with the copper, Covox and the mixer, with test benches (`tb_*/run.sh`). `rtl/a8core` takes its POKEY from `rtl/pokeymax/pokey`. The PokeyMAX board is in atari_xl_fpga. |
-| `rtl/components` | Shared, largely Atari-agnostic building blocks used by the core. SDRAM: `sdram_statemachine.vhdl` is the controller the boards use. `sdram_multiport.vhdl` with `sdram_cache.vhdl` is its faster successor, simulated only so far (`tb_sdram/run.sh`, and `rtl/a8core/tb_sdram_speed/run.sh` for the 6502's speed). |
+| `rtl/components` | Shared, largely Atari-agnostic building blocks used by the core. SDRAM: `sdram_statemachine.vhdl` is the controller the boards use. `sdram_multiport.vhdl` with `sdram_cache.vhdl` is its faster successor, simulated only so far ([design](doc/sdram-multiport/sdram-multiport.md), `tb_sdram/run.sh`, and `rtl/a8core/tb_sdram_speed/run.sh` for the 6502's speed). |
 | `rtl/zpu` | ZPU soft-core plus the extra functionality (drive emulator, timers, menus, etc.). |
 | `rtl/romgen` | ROM generation helpers. |
 | `testbench/tb`, `testbench/tb_*` | Testbenches for the core and sub-blocks (ANTIC, full 800XL). |

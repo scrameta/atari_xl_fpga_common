@@ -1,0 +1,181 @@
+# Multi-bank SDRAM controller: design and first results
+
+Written 2026-12-29.
+
+In simulation the 6502 runs at about 15x from SDRAM with the new controller and an 8KB cache, against about 4x today. Nothing has been built in Quartus or run on a board yet.
+
+## Results
+
+The same compiled C program (sieve, copies, sorting, text) in turbo, on the core's own 6502, address decoder and Antic refresh, with the screen off:
+
+| Program and data in | 6502 speed |
+| --- | --- |
+| SDRAM, today's controller | 3.8x |
+| SDRAM, new, 256 byte cache | 10.9x |
+| SDRAM, new, 2KB cache | 14.5x |
+| SDRAM, new, 8KB cache | 14.8x |
+| Block RAM | 15.5x |
+
+With made-up VBXE and sample traffic running at the same time, the 8KB version still reached 14.8x. That traffic was a 16 byte picture burst every 21 clocks, a sample read every 16, and a blitter doing about 7 separate accesses per Atari cycle.
+
+| Read, in core clocks from request to data | Today | New |
+| --- | --- | --- |
+| In the cache | 8 | 1 |
+| Not in the cache, row already open | 8 | 6 |
+| Not in the cache, another row open in that bank | 8 | 9 |
+| Then each further 4 bytes | 8 | 1 |
+
+With all four ports asking at random, 81% of core clocks moved 4 bytes. The "today" figure of 8 is for `sdram_statemachine`, also measured in simulation.
+
+The speeds come from [`tb_sdram_speed`](../../rtl/a8core/tb_sdram_speed/run.sh), and the random traffic from [`tb_sdram`](../../rtl/components/tb_sdram/run.sh).
+
+## No missed cycles at 1x
+
+In simulation, no 6502 or Antic cycle is missed at normal speed. Over one PAL frame with the screen on, all 33,366 accesses had the same cycle, address and data as with block RAM. An Atari cycle is 32 core clocks:
+
+| Memory | Slowest access complete, in clock of 32 |
+| --- | --- |
+| Block RAM | 2 |
+| SDRAM, today's controller | 8 |
+| SDRAM, new, 8KB cache | 13 |
+| Same, with the other ports busy | 15 |
+| Same, with only a 64 byte cache | 16 |
+
+In turbo this has not been checked for Antic.
+
+## How it works
+
+![The Atari goes through one cache to port 0, and the others have their own ports](block-diagram.svg)
+
+The solid parts are written and simulated, but no core uses them yet. The controller's ports 1 to 3 exist and are tested with made-up traffic. What would connect to them is only a proposal.
+
+**The controller** ([`sdram_multiport.vhdl`](../../rtl/components/sdram_multiport.vhdl)) has several ports and keeps one row open in each of the 4 banks. It still runs the SDRAM at exactly 2x the core clock, but decides everything on the core clock. Each core clock has room for two SDRAM commands:
+
+- **First half:** a read or write. The SDRAM burst length stays 2, so 32 bits take exactly one core clock and a new one can start in every clock.
+- **Second half:** opening or closing a row in another bank while that data flows. This is the interleaving.
+
+This is also how low latency and high bandwidth mix. A long burst is a run of 32-bit words, and the controller picks the port again for each word. The 6502 gets in between two words of a VBXE burst rather than waiting for its end. The Atari's port always goes first. Among the others, a port that has waited too long goes first.
+
+**The cache** ([`sdram_cache.vhdl`](../../rtl/components/sdram_cache.vhdl)) sits between the address decoder and port 0, with the same signals as `sdram_statemachine`. It is 8KB, direct mapped, with 16 byte lines.
+
+- A hit answers in the next clock, like block RAM.
+- A miss fetches the wanted word first. The 6502 carries on while the rest of the line arrives behind it.
+- Writes go straight to SDRAM, and the 6502 does not wait for them unless the write before is still queued.
+- Antic, the ZPU and the 6502 all go through it, so they always see the same data.
+
+**Refresh** still uses Antic's refresh cycles, when the 6502 is stopped anyway. If those are not enough it uses idle time or makes the other ports wait. It only makes the Atari wait when 12 are overdue.
+
+**Today's refresh is slower than the datasheet asks.** The counter in `sdram_statemachine` allows at most one refresh each 2048 SDRAM clocks, about 17.8 µs. A 32MB chip needs one each 7.8 µs ([K4S561632E](https://www.fdi.ucm.es/profesor/mendias/DAS-ise-spartan/docs/k4s561632e.pdf): 8192 in 64 ms). In a PAL frame at 1x it did 49 per ms, where 128 are needed. Antic is not the limit: it offered 131 refresh cycles per ms. The counter suits the DE1's chip, which has 4096 rows and needs 64 per ms. Boards can still work, as chips usually hold data much longer than specified, but it is outside the datasheet. The new controller did 129.
+
+## The rules in detail
+
+Everything in this section is in the RTL. A core clock is 17.4 ns, and an Atari cycle is 32 of them.
+
+### The cache
+
+It is one cache for everything the address decoder sends to SDRAM: 6502 code and data, Antic's DMA and the ZPU. If it were only for the 6502, a write by the ZPU would leave old data in it.
+
+| Property | Choice |
+| --- | --- |
+| Kind | Direct mapped: each address has one possible place |
+| Size | 8KB, 512 lines of 16 bytes (a generic sets the size) |
+| Address | The SDRAM address, after bank switching, so switching banks needs no flush |
+| Write to a cached line | Updates the cache and the SDRAM (write through) |
+| Write to any other line | SDRAM only (no allocate) |
+| Read miss | Fetches 16 bytes, the wanted word first |
+| After reset | Empty, cleared in 512 clocks |
+
+- **During a fetch:** words of the new line can be used as they arrive, and hits elsewhere still answer. A second miss waits for the fetch to end.
+- **Writes:** the 6502 is told at once that a write is done. If that write is still waiting for the SDRAM, the next access waits behind it.
+- **Other ports:** the cache does not see what they write. VBXE and sample memory must never be read through it, so the 6502 has to reach them through ports 2 and 3.
+- **Registers and block RAM:** these never reach the cache, as the decoder answers them itself.
+
+### Which port goes first
+
+1. Port 0, the Atari, always.
+2. Then any port that has waited more than 32 core clocks, set by a generic for each port.
+3. Then ports 1, 2 and 3 in that order.
+
+This is decided again in each core clock, for each 32-bit word. If the first choice is still waiting for its row to open, a later port with an open row can use the clock.
+
+Two exceptions protect the first choice. If it needs a different row in a bank, later ports may not keep using the old row. If it is a write waiting for the bus to turn round, later reads may not get in front.
+
+### What a port can ask for
+
+- **Reads:** 4, 8, 16 or 32 bytes. The wanted word comes first, then the rest of that aligned block.
+- **Writes:** 4 bytes per request, with an enable for each byte. A burst is one request in each clock.
+- **Queue:** each port holds the request being done and the next one, and keeps them in order.
+
+### Rows and banks
+
+A row is 1KB. It stays open after use, and closes only when a request needs another row in that bank, or for a refresh. The controller looks at each port's next request too, and opens its row early if that bank is free.
+
+| Wait at 115 MHz | SDRAM clocks |
+| --- | --- |
+| Open a row, then read or write | 3 |
+| Close a row, then open another | 3 |
+| Open a row, then close it | at least 6 |
+| Open two rows in the same bank | at least 8 apart |
+| Open rows in two banks | at least 2 apart |
+| Write, then close the row | 3 |
+| Read, then write, any bank | 6 |
+| Refresh, then open a row | 9 |
+
+Opening and closing in one bank can overlap data moving in another. That is what the extra banks buy. The wait between a read and a write is on the shared data bus, so banks don't help there.
+
+### Refresh
+
+One refresh is due each 7.8 µs, and the controller counts those not yet done. A refresh closes all four banks, so the next access to each has to open its row again. It starts when:
+
+- 1 is due and Antic is in a refresh cycle,
+- 2 are due and no port wants anything,
+- 8 are due and the Atari wants nothing,
+- 12 are due, whatever is waiting.
+
+## Banks and ports
+
+Each bank of the 32MB chip is 8MB, so today's whole memory map fits in one bank unchanged.
+
+| Port, highest priority first | Bank | Use |
+| --- | --- | --- |
+| 0: cache | 0 | 6502, Antic and ZPU, with today's 8MB map |
+| 1: VBXE picture | 2 and 3 | Bursts into a line buffer |
+| 2: PokeyMAX samples | 1 | Its own bank, with room for up to 8MB instead of 64KB |
+| 3: VBXE blitter and MEMAC | 2 and 3 | Small buffers, reads ahead |
+
+VBXE gets two banks so a copy can often keep its source and destination rows open together.
+
+The PokeyMAX and VBXE ports exist in the controller and are tested with made-up traffic. The real PokeyMAX and VBXE are not connected to them yet.
+
+### How VBXE's 512KB would be split (proposed)
+
+VBXE's memory would alternate between banks 2 and 3 every 1KB, which is one SDRAM row, not every other word. An open row already delivers 4 bytes in each core clock, so alternating words can't make a burst faster. It would only keep two banks busy with one stream.
+
+| Core clocks per 32 bytes | Picture read in order | Copy to an even number of KB away | Copy to an odd number of KB away |
+| --- | --- | --- | --- |
+| All in one bank | 9.1 | 24.4 | 24.4 |
+| Alternate each 1KB | 9.0 | 24.2 | 19.7 |
+| Alternate each word | 9.0 | 26.0 | 26.0 |
+
+These are from simulation of the controller with a simple copy engine and one Atari write per cycle. That bench is not in the repository. The minimum is 8 for a read and 16 for a copy.
+
+With 1KB blocks, a copy is faster when source and destination fall in different banks, about half of the time for unrelated addresses. A 2KB font also fits in two rows, one in each bank, so both can stay open. The split is only wiring of address bits, so it needs no change in the controller.
+
+## Getting past 15x
+
+Memory is no longer the limit at about 15x. The same program from block RAM also reaches only 15.5x, not 32x, because the address decoder takes two core clocks for each read: one to ask, one to answer.
+
+Reaching 32x needs a read in every clock. The 6502's next address depends on the byte just read, so that byte would have to go through the 6502 and the decoder and back into the RAM within one 17 ns clock. The decoder's comments already call this address path the longest in the core. It is a separate project in the 6502 and decoder, and the SDRAM side would not need to change for it.
+
+## Not proven yet
+
+- **Timing in Quartus.** The riskiest path is the cache's hit check, which feeds the decoder and the 6502 in the same clock. The controller also needs a timing exception, supplied in `sdram_multiport.sdc`. A generic avoids that exception and costs one clock on each miss.
+- **Block RAM.** The 8KB cache should take about 9 M10K blocks. A 2KB cache is nearly as fast on this test.
+- **Real software.** The test program is small compiled C, which suits a cache. Code that jumps around more will run slower than 15x.
+- **The data pins.** Reads are captured at the same point as today, so the board should behave the same, but only a board can show it.
+
+## Next steps
+
+1. Build it for EclaireXL v3 with only port 0 in use, and check timing and the 6502 on hardware.
+2. Move PokeyMAX's samples to port 2 and take them out of the address decoder.
+3. Add VBXE's line buffer and blitter buffers on ports 1 and 3.
