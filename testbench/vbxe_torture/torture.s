@@ -160,6 +160,7 @@ blit_fresh: .res 1
 pic_time: .res 1
 adpcm_have: .res 1
 adpcm_bad: .res 1
+adpcm_time: .res 1
 phase:	.res 1
 key:	.res 1
 sound:	.res 1
@@ -506,11 +507,11 @@ change2: lda S_DATA
 adpcm_late: inc adpcm_bad
 	jmp adpcm_end
 frames:	lda clock
-	sta pic_time
+	sta adpcm_time
 	rts
 late:	lda clock             ; C: 20 frames later
 	sec
-	sbc pic_time
+	sbc adpcm_time
 	cmp #20
 	rts
 changed: lda S_DATA           ; again: the first may have been in the middle of the change
@@ -1127,7 +1128,7 @@ vblank3: pla
 find_hardware:
 	jsr text
 	.word screen
-	scr "VBXE + SAMPLES TORTURE TEST 1.1", 0
+	scr "VBXE + SAMPLES TORTURE TEST 1.2", 0
 	lda V_CONTROL
 	cmp #$10
 	beq vbxe_ok
@@ -1375,6 +1376,10 @@ vbxe9:	set $D646, 0
 	sta $D648
 vbxe10:	inx
 	bne vbxe8
+.ifdef WRONG_PIXEL            ; for the test bench: test 4 must see this
+	set V_MEMS, $80+(v_picture>>12)
+	set window+$700, $91
+.endif
 	setw V_XDL, v_xdl
 	set V_XDL+2, ^v_xdl
 	set V_PRIOR, $FF

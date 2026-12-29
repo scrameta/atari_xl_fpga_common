@@ -37,11 +37,12 @@ P
 ca65 -o $W/program.o a8core/tb_vbxe_sdram/program.s; ld65 -t none -S 49152 -o $W/program.bin $W/program.o
 T=../testbench/vbxe_torture
 ca65 -D SIM=1 -o $W/torture.o $T/torture.s; ld65 -C $T/sim.cfg -o $W/torture.bin $W/torture.o
+ca65 -D SIM=1 -D WRONG_PIXEL=1 -o $W/wrong.o $T/torture.s; ld65 -C $T/sim.cfg -o $W/wrong.bin $W/wrong.o
 cd $W
 $GHDL -i $O src/*
 top=tb_vbxe_sdram; runs=("-gturbo=1" "-gturbo=1 -gsample_period=12" "-gturbo=8" "-gturbo=32")
 if [ "$1" = torture ]; then
-  top=tb_vbxe_torture; runs=("-gturbo=1" "-gturbo=2 -grounds=16" "-gturbo=32 -grounds=64")
+  top=tb_vbxe_torture; runs=("-gturbo=1" "-gturbo=2 -grounds=12" "-gturbo=32 -grounds=40" "-gturbo=32 -gprogram=wrong.bin -gwrong_pixel=true")
 else
 $GHDL -m $O $FLAGS tb_vbxe_ports
 $GHDL -r $O tb_vbxe_ports --ieee-asserts=disable

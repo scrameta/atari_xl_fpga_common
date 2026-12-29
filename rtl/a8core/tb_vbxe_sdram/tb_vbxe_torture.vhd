@@ -7,7 +7,8 @@ use std.env.all;
 use work.tb_vbxe_pkg.all;
 
 entity tb_vbxe_torture is
-	generic (turbo : positive := 1; rounds : positive := 10);
+	generic (turbo : positive := 1; rounds : positive := 6;
+		program : string := "torture.bin"; wrong_pixel : boolean := false); -- with it test 4 must find errors, and no other
 end tb_vbxe_torture;
 
 architecture sim of tb_vbxe_torture is
@@ -20,6 +21,7 @@ architecture sim of tb_vbxe_torture is
 	signal slow : slow_t;
 	alias prepared : std_logic_vector(7 downto 0) is results(7 downto 0);
 	alias round : std_logic_vector(7 downto 0) is results(15 downto 8);
+	signal failed : std_logic_vector(6 downto 0) := (others=>'0');
 	alias errors : std_logic_vector(7 downto 0) is results(23 downto 16); -- the details are in the other bytes
 	signal ran : std_logic_vector(6 downto 0) := (others=>'0'); -- the tests that have done something
 begin
@@ -31,15 +33,17 @@ begin
 		wait for 4.348 ns; clk_sdram <= '0';
 	end process;
 
-	system : entity work.tb_vbxe_system generic map (1,32,false,1,"torture.bin")
+	system : entity work.tb_vbxe_system generic map (1,32,false,1,program)
 	port map (clk,clk_sdram,reset_n,speed,ready,video,results,false,checksum,blits,slow);
 
-	process(results)
+	process(results,errors)
 	begin
+		if errors'event and errors/=x"00" then failed(to_integer(unsigned(results(30 downto 24)))) <= '1'; end if;
 		if results(31)='1' then ran(to_integer(unsigned(results(30 downto 24)))) <= '1'; end if;
 	end process;
 
 	process
+		variable start : time;
 	begin
 		wait until rising_edge(clk) and ready='1';
 		for i in 1 to 600 loop wait until rising_edge(clk); end loop; -- the caches clear their tags
@@ -47,7 +51,8 @@ begin
 		wait until prepared=x"01" for 400 ms;
 		assert prepared=x"01" report "failure: the program doesn't get through its preparation" severity failure;
 		report "prepared, " & integer'image(blits) & " bytes blitted";
-		while unsigned(round)<rounds or ran/="1111111" loop
+		start := now; -- three frames at least, for the picture
+		while now<start+50 ms or unsigned(round)<rounds or ran/="1111111" loop
 			wait on round, errors for 200 ms;
 			assert round'event or errors'event report "failure: the program hangs" severity failure;
 			if round'event then
@@ -60,7 +65,8 @@ begin
 		report "the slowest in the SDRAM, in clocks of the 32 in a cycle: 6502 and ANTIC " & integer'image(slow.ram) & ", MEMAC " & integer'image(slow.memac)
 			& ", overlay " & integer'image(slow.overlay) & ", font " & integer'image(slow.font) & ", map and XDL " & integer'image(slow.map_or_xdl)
 			& ", blitter " & integer'image(slow.blitter);
-		assert errors=x"00" report "failure: the program found errors" severity failure;
+		assert failed="0000000" or wrong_pixel report "failure: the program found errors" severity failure;
+		assert failed="0001000" or not wrong_pixel report "failure: the wrong pixel wasn't found" severity failure;
 		report "note: passed";
 		finish;
 	end process;
