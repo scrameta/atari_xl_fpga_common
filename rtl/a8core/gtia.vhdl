@@ -88,7 +88,16 @@ PORT
 	VBXE_OV_PIXEL_ACTIVE : in std_logic := '0';
 
 	VBXE_PALETTE_OUT : out std_logic_vector(1 downto 0);
-	VBXE_COLOUR_OUT : out std_logic_vector(7 downto 0)
+	VBXE_COLOUR_OUT : out std_logic_vector(7 downto 0);
+
+	-- optional, for displays that need the visible area marked (MiSTer)
+	HBLANK : out std_logic;
+
+	-- optional, for software that gets an interlaced picture by switching a highres mode on in the last line
+	INTERLACE_ENABLE : in std_logic := '0'; -- 1:delay vsync by half a line for as long as interlace is detected
+	ANTIC_DMA_ENABLED : in std_logic := '0';
+	INTERLACE : out std_logic;
+	INTERLACE_FIELD : out std_logic
 );
 END gtia;
 
@@ -447,6 +456,8 @@ ARCHITECTURE vhdl OF gtia IS
 
 	signal vsync_next : std_logic;
 	signal vsync_reg : std_logic;
+	signal vsync_half_next : std_logic;
+	signal vsync_half_reg : std_logic;
 
 	signal hsync_next : std_logic;
 	signal hsync_reg : std_logic;
@@ -479,6 +490,22 @@ ARCHITECTURE vhdl OF gtia IS
 	-- additional, user configurable side clipping (to 168 colour clocks)
 	signal invisible_clip : std_logic;	
 	signal invisible_clip_adj : std_logic;
+
+	-- edges of the visible area for the HBLANK output
+	signal display_hblank_reg : std_logic;
+	signal display_hblank_next : std_logic;
+	signal display_hblank_delay_reg : std_logic_vector(1 downto 0);
+	signal display_hblank_delay_next : std_logic_vector(1 downto 0);
+
+	-- interlace detection
+	signal field_next : std_logic;
+	signal field_reg : std_logic;
+	signal interlace_next : std_logic;
+	signal interlace_reg : std_logic;
+	signal interlace_pending_next : std_logic;
+	signal interlace_pending_reg : std_logic;
+	signal interlace_switch_count_next : integer range 0 to 8;
+	signal interlace_switch_count_reg : integer range 0 to 8;
 
 	-- antic input decode
 	signal an_prev2_next : std_logic_vector(2 downto 0);
@@ -644,6 +671,14 @@ begin
 			grafp3_reg <= (others=>'0');
 
 			grafm_reg <= (others=>'0');
+
+			vsync_half_reg <= '0';
+			display_hblank_reg <= '0';
+			display_hblank_delay_reg <= (others=>'0');
+			field_reg <= '0';
+			interlace_reg <= '0';
+			interlace_pending_reg <= '0';
+			interlace_switch_count_reg <= 0;
 			
 			colpm0_raw_reg <= (others=>'0');
 			colpm1_raw_reg <= (others=>'0');
@@ -859,6 +894,14 @@ begin
 
 			invisible_live_reg <= invisible_live_next;
 			gtia_prior_reg <= gtia_prior_next;
+
+			vsync_half_reg <= vsync_half_next;
+			display_hblank_reg <= display_hblank_next;
+			display_hblank_delay_reg <= display_hblank_delay_next;
+			field_reg <= field_next;
+			interlace_reg <= interlace_next;
+			interlace_pending_reg <= interlace_pending_next;
+			interlace_switch_count_reg <= interlace_switch_count_next;
 
 		end if;
 	end process;
@@ -1154,6 +1197,29 @@ begin
 		if unsigned(hpos_reg) > to_unsigned(212,8) then
 			invisible_clip <= clip_sides;
 		end if;		
+	end process;
+
+	-- visible area for the HBLANK output
+	process(hpos_reg, display_hblank_reg)
+	begin
+		display_hblank_next <= display_hblank_reg;
+
+		if hpos_reg = X"2A" then
+			display_hblank_next <= '0';
+		end if;
+
+		if hpos_reg = X"DA" then
+			display_hblank_next <= '1';
+		end if;
+	end process;
+
+	-- in step with the picture: two highres pixels late, or two of VBXE's
+	process(display_hblank_reg, display_hblank_delay_reg, colour_clock_highres, colour_clock_vbxe)
+	begin
+		display_hblank_delay_next <= display_hblank_delay_reg;
+		if (colour_clock_highres = '1' or colour_clock_vbxe = '1') then
+			display_hblank_delay_next <= display_hblank_delay_reg(0)&display_hblank_reg;
+		end if;
 	end process;
 
 	process(invisible_live_reg, visible_live, colour_clock)
@@ -2090,11 +2156,67 @@ begin
 		
 	end process;
 	
+	-- vsync, half a line later
+	process(hpos_reg, vsync_reg, vsync_half_reg)
+	begin
+		vsync_half_next <= vsync_half_reg;
+		if (hpos_reg = X"6E") then
+			vsync_half_next <= vsync_reg;
+		end if;
+	end process;
+
+	-- interlace detection
+	process (highres_reg, vsync_reg, vsync_next, interlace_switch_count_reg, field_reg, interlace_reg, interlace_pending_reg, ANTIC_DMA_ENABLED)
+	begin
+		interlace_next <= interlace_reg;
+		interlace_pending_next <= interlace_pending_reg;
+		field_next <= field_reg;
+		interlace_switch_count_next <= interlace_switch_count_reg;
+
+		-- This is not a bulletproof method for detecting the hack interlace mode
+		-- condition, but the actual procedure would be rather involved (detection of contrived
+		-- ANTIC DMA off and on patterns, or lack thereof). As a workaround, we detect the on
+		-- condition by assuming that a last scanline highres mode is intentional to turn the
+		-- interlace on, rather than a software bug (which would leave unstable picture on the
+		-- original Atari). The off condition is the disappearance of the highres mode on the
+		-- last scanline. Considering the number of titles that exploit this (a handful) it is not
+		-- worth fixing, especially that it does not even work on the analog output anyhow.
+
+		-- vsync end
+		if (vsync_reg = '1') and (vsync_next = '0') and (ANTIC_DMA_ENABLED = '1') then
+			if (interlace_reg /= highres_reg) or (interlace_reg /= interlace_pending_reg) then
+				if (highres_reg xor interlace_pending_reg) = '1' then
+					interlace_switch_count_next <= 0;
+					interlace_pending_next <= highres_reg;
+				else
+					interlace_switch_count_next <= interlace_switch_count_reg + 1;
+				end if;
+			end if;
+		end if;
+
+		-- vsync start
+		if (vsync_reg = '0') and (vsync_next = '1') then
+			if interlace_reg = '1' then
+				field_next <= not(field_reg);
+			end if;
+			if interlace_switch_count_reg = 8 then
+				interlace_next <= interlace_pending_reg;
+				if interlace_pending_reg /= interlace_reg then
+					field_next <= interlace_pending_reg;
+				end if;
+			end if;
+		end if;
+
+	end process;
+
 	-- output	
 	vbxe_colour_out <= colour_reg;
 	gtia_colour_out <= gtia_colour_reg;
 	
-	vsync<=vsync_reg;
+	vsync<=vsync_half_reg when (interlace_enable = '1') and (interlace_reg = '1') else vsync_reg;
+	hblank <= display_hblank_delay_reg(1);
+	interlace <= interlace_reg;
+	interlace_field <= field_reg;
 	hsync<=hsync_reg;
 	csync<=csync_reg xor vsync_reg;
 	blank<=hblank_reg or vsync_reg;
