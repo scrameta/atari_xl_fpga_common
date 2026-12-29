@@ -56,6 +56,21 @@ across all board ports. The 5200 variants reuse the same core with the 5200
 memory map and I/O differences — the differences are supplied by the consuming
 board repository, not here.
 
+### Parts for MiSTer
+
+These come from [Atari800_MiSTer](https://github.com/MiSTer-devel/Atari800_MiSTer),
+so that it can build from these files instead of its own copy. Other boards
+leave the ports open and don't add the files to their project.
+
+| Where | What |
+|-------|------|
+| `antic.vhdl`, `gtia.vhdl` | `HBLANK`, and interlace detection with `INTERLACE_ENABLE`. Not brought out of `atari800core` yet. |
+| `ps2_to_atari800.vhdl` | `INPUT2` and `SPACE_FORCE` press keys from elsewhere, `cursor_keys=1` maps the PC cursor keys. |
+| `ps2_to_atari5200.vhdl` | `KEYPAD1` to `KEYPAD4`, `INPUT2`. |
+| `ultime.vhdl` | The clock of the ULTIME cartridge (DS1305). Counts seconds for core clocks of 28.4 to 28.7 MHz. |
+| `pbi_rom.vhdl` | PBI BIOS ROM banking and its RAM at $D1xx. |
+| `zpu/tape_handler.vhdl` | Tape playback, with `components/fifo_cycloneV/fifo_tape`. The sound is tuned for a 28.6 MHz core clock. |
+
 ## The ZPU and firmware
 
 `rtl/zpu` contains the ZPU soft-core and the supporting services that run on it: the
