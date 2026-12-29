@@ -41,6 +41,7 @@ ARCHITECTURE vhdl OF sdram_byte_port IS
 	signal reading_reg, reading_next : std_logic;    -- the port has taken a read, its data still has to come
 	signal ask : std_logic;
 	signal taken : std_logic;
+	signal lane : std_logic_vector(1 downto 0);
 BEGIN
 	-- register
 	process(CLK,RESET_N)
@@ -51,6 +52,8 @@ BEGIN
 			reading_reg <= reading_next;
 		end if;
 	end process;
+
+	lane <= ADDR(1 downto 0);
 
 	-- next state
 	ask <= REQUEST and not(reading_reg);
@@ -65,7 +68,7 @@ BEGIN
 	REQ.len <= "000";
 	REQ.data <= WRITE_DATA&WRITE_DATA&WRITE_DATA&WRITE_DATA;
 
-	with ADDR(1 downto 0) select REQ.be <=
+	with lane select REQ.be <=
 		"0001" when "00",
 		"0010" when "01",
 		"0100" when "10",
@@ -74,7 +77,7 @@ BEGIN
 	-- output
 	READY <= (taken and WRITE_ENABLE) or (reading_reg and RSP.rvalid);
 
-	with ADDR(1 downto 0) select READ_DATA <=
+	with lane select READ_DATA <=
 		RSP.rdata(7 downto 0) when "00",
 		RSP.rdata(15 downto 8) when "01",
 		RSP.rdata(23 downto 16) when "10",
