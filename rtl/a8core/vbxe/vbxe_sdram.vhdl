@@ -69,6 +69,7 @@ ARCHITECTURE vhdl OF vbxe_sdram IS
 	signal memac_line : std_logic_vector(22 downto 0);
 
 	signal blitter_address : std_logic_vector(22 downto 0);
+	signal blitter_line : std_logic_vector(18 downto 0);  -- what the cache asks for, not mixed
 	signal blitter_data_in, blitter_data_out : std_logic_vector(31 downto 0);
 	signal blitter_read_enable, blitter_write_now : std_logic;
 
@@ -77,6 +78,15 @@ ARCHITECTURE vhdl OF vbxe_sdram IS
 		variable r : std_logic_vector(24 downto 2);
 	begin
 		r := '1'&a(10)&"00000"&a(18 downto 11)&a(9 downto 2);
+		return r;
+	end;
+
+	-- Which line of the blitter's cache. Source and destination are often a multiple of 4KB apart, and would then always need
+	-- the same line, so the high bits change it. Done twice this gives the address again
+	function mix(a : std_logic_vector(18 downto 0)) return std_logic_vector is
+		variable r : std_logic_vector(18 downto 0);
+	begin
+		r := a(18 downto 12)&(a(11 downto 5) xor a(18 downto 12))&a(4 downto 0);
 		return r;
 	end;
 BEGIN
@@ -120,9 +130,9 @@ BEGIN
 
 	MEMAC_COMPLETE <= memac_ready;
 	memac_written <= memac_ready and MEMAC_WRITE_ENABLE;
-	memac_line <= "0000"&MEMAC_ADDR;
+	memac_line <= "0000"&mix(MEMAC_ADDR);
 
-	blitter_address <= "0000"&BLITTER_ADDR;
+	blitter_address <= "0000"&mix(BLITTER_ADDR);
 	blitter_data_in <= x"000000"&BLITTER_WRITE_DATA;
 	blitter_read_enable <= BLITTER_REQUEST and not(BLITTER_WRITE_ENABLE);
 	blitter_write_now <= BLITTER_REQUEST and BLITTER_WRITE_ENABLE;
@@ -155,13 +165,15 @@ BEGIN
 	BLITTER_READ_DATA <= blitter_data_out(7 downto 0);
 
 	-- where it is in the SDRAM
-	process(display_plain,memac_plain,blitter_plain)
+	blitter_line <= mix(blitter_plain.addr(18 downto 2)&"00");
+
+	process(display_plain,memac_plain,blitter_plain,blitter_line)
 	begin
 		DISPLAY_REQ <= display_plain;
 		DISPLAY_REQ.addr <= place(display_plain.addr(18 downto 2));
 		MEMAC_REQ <= memac_plain;
 		MEMAC_REQ.addr <= place(memac_plain.addr(18 downto 2));
 		BLITTER_REQ <= blitter_plain;
-		BLITTER_REQ.addr <= place(blitter_plain.addr(18 downto 2));
+		BLITTER_REQ.addr <= place(blitter_line(18 downto 2));
 	end process;
 END vhdl;

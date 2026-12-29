@@ -169,7 +169,7 @@ VBXE was written for memory that always answers at once, with one access after t
 What can differ from a VBXE with its own fast RAM:
 
 - The picture is read up to 32 bytes ahead, and once a line. A write that is less than that ahead of the beam shows one line later.
-- The blitter is late when its steps are wide, as each byte is then a miss. It is right, but it finishes later.
+- The blitter is late when its steps are wide, as each byte is then a miss. The result is right, but it finishes later.
 - The blitter's last writes may still be queued when it says that it is ready. The controller does them within a few clocks.
 
 ### How VBXE's 512KB is split

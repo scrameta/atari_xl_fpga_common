@@ -111,15 +111,18 @@ first:	tya
 	inx
 	iny
 	bne first
-	lda $D40B             ; until line 200 of the picture
-	cmp #100
-	bcc first
-	cmp #110
-	bcs first
+	inc round             ; 5 times: more than a frame at normal speed
+	lda round
+	cmp #5
+	bne first
+	set round, 0
 	set results, $11
 	lda sum
 	sta results+1
+	jsr vblank            ; more than a frame, for the rest of the chain
 	jsr vblank
+	lda $D653             ; 0: the blitter is ready
+	sta results+5
 
 	; second picture: written by the 6502, copied by the blitter, again and again
 second:	ldy #63
@@ -137,14 +140,15 @@ write:	tya
 	lines 1
 	ldy #63
 read:	lda $4400,y           ; what the blitter wrote
-	clc
-	adc sum
+	eor sum
+	asl
+	adc #0
 	sta sum
 	dey
 	bpl read
 	inc round
 	lda round
-	cmp #20
+	cmp #8
 	bne second
 	lda sum
 	sta results+2

@@ -189,10 +189,7 @@ begin
 			end if;
 			if stop and not done then
 				done := true;
-				for i in vram'range loop
-					-- not what the 6502 writes in the first picture: with turbo that depends on how fast it was
-					if i<16#32000# or i>=16#34000# then s := (s(30 downto 0)&s(31)) + unsigned(vram(i)); end if;
-				end loop;
+				for i in vram'range loop s := (s(30 downto 0)&s(31)) + unsigned(vram(i)); end loop;
 				checksum <= std_logic_vector(s);
 			end if;
 		end if;
@@ -349,7 +346,7 @@ begin
 		wait until rising_edge(clk) and ready_a='1' and ready_b='1';
 		for i in 1 to 600 loop wait until rising_edge(clk); end loop; -- the caches clear their tags
 		reset_n <= '1';
-		wait until rising_edge(clk) and ra(63 downto 56)=x"EE" and rb(63 downto 56)=x"EE" for 120 ms;
+		wait until rising_edge(clk) and ra(63 downto 56)=x"EE" and rb(63 downto 56)=x"EE" for 200 ms;
 		assert ra(63 downto 56)=x"EE" and rb(63 downto 56)=x"EE" report "failure: the program doesn't end" severity failure;
 		stop <= true;
 		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
@@ -358,11 +355,8 @@ begin
 			& ", overlay " & integer'image(slow_b.overlay) & ", font " & integer'image(slow_b.font) & ", map and XDL " & integer'image(slow_b.map_or_xdl)
 			& ", blitter " & integer'image(slow_b.blitter);
 		report integer'image(lines_different) & " lines of the picture are different";
-		if turbo=1 then
-			assert lines_different=0 report "failure: the picture" severity failure;
-			assert ra=rb report "failure: the results" severity failure;
-		end if;
-		assert ra(39 downto 32)=rb(39 downto 32) and ra(23 downto 16)=rb(23 downto 16) and rb(31 downto 24)=x"00" report "failure: the results" severity failure;
+		assert turbo>1 or lines_different=0 report "failure: the picture" severity failure;
+		assert ra=rb and rb(47 downto 40)=x"00" and rb(31 downto 24)=x"00" report "failure: the results, or the blitter isn't ready" severity failure;
 		assert sa=sb report "failure: what was written to VBXE's memory" severity failure;
 		report "note: passed";
 		finish;
