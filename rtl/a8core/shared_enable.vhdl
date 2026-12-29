@@ -137,7 +137,9 @@ begin
 	memory_ready <= memory_ready_cpu or memory_ready_antic;
 	skip_cycle <= pause_6502 or antic_refresh;
 
-	cpu_enable <= (speed_shift_reg(0) or cpu_extra_enable_reg or enable_179) and not(skip_cycle);
+	-- An access that has started goes on until its data is there, even if antic wants the bus by then. Otherwise the 6502 does it
+	-- again later, and a second write to a register can do more than the first (e.g. RAMDATAINC of the sample RAM, at turbo speeds)
+	cpu_enable <= ((speed_shift_reg(0) or enable_179) and not(skip_cycle)) or cpu_extra_enable_reg;
 	cpu_extra_enable_next <= cpu_enable and not(memory_ready);
 
 	process(oldcycle_state_reg,enable_179,memory_ready,skip_cycle,cpu_enable)
