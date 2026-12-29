@@ -10,11 +10,15 @@ ghdl -i $O $(ls pokeymax/*.vhd* pokeymax/{covox,PSG,SID,pokey}/*.vhd* pokeymax/s
   $(ls pokeymax/AMY/*.vhd | grep -v 'flat\|altera') \
   components/{complete_address_decoder,synchronizer,delay_line,latch_delay_line,generic_ram_infer,simple_low_pass_filter,syncreset_enable_divider,mult_infer}.vhd* \
   a8core/{address_decoder,pokeymax_atari,reg_file,cart_logic,freezer_logic,wide_delay_line,enable_divider}.vhd* \
-  a8core/tb_pokeymax_atari/tb_pokeymax_atari.vhd
+  a8core/tb_pokeymax_atari/tb_pokeymax_atari.vhd \
+  $(ls components/sdram_*.vhdl | grep -v statemachine) components/tb_sdram/sdram_model.vhd
 ghdl -m $O tb_pokeymax_atari
+# the pattern that ANTIC reads, for the SDRAM model
+python3 -c 'for i in range(0x4000): print("%02x" % ((i*7+i//256)%256 if i>=0x2000 else 0))' > $W/pattern.hex
 fail=0; pids=""; s=${1:-1}
-for g in "-gfast_bits=0" "-gfast_bits=11" "-gfast_bits=0 -gturbo=1" "-gfast_bits=11 -gcycle_length=16 -gsdram_max=8"; do
-  ghdl -r $O tb_pokeymax_atari -gseed=$s $g --ieee-asserts=disable > $W/log.$s 2>&1 & pids="$pids $!"; s=$((s+1))
+for g in "-gfast_bits=0" "-gfast_bits=11" "-gfast_bits=0 -gturbo=1" "-gfast_bits=11 -gcycle_length=16 -gsdram_max=8" \
+  "-gown_port=1" "-gown_port=1 -gfast_bits=11" "-gown_port=1 -gfast_bits=11 -gturbo=1" "-gown_port=1 -gturbo=1" "-gown_port=1 -gcalm=1" "-gown_port=1 -gcalm=1 -gfast_bits=11"; do
+  (cd $W; exec ghdl -r $O tb_pokeymax_atari -gseed=$s $g --ieee-asserts=disable > $W/log.$s 2>&1) & pids="$pids $!"; s=$((s+1))
 done
 for p in $pids; do wait $p || fail=1; done
 grep -h "report note\|failure\|error" $W/log.* || true
