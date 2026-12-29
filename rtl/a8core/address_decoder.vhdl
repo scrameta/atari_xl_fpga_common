@@ -99,6 +99,7 @@ PORT
 	ROM_REQUEST_COMPLETE : IN STD_LOGIC;
 	PBI_REQUEST_COMPLETE : IN STD_LOGIC;
 	POKEY_REQUEST_COMPLETE : IN STD_LOGIC;
+	COVOX_SWITCH : IN STD_LOGIC := '1'; -- 0: as with covox=0
 	
 	-- configuration options	
 	PORTB : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -914,6 +915,7 @@ end generate;
 		-- input data from n sources
 		GTIA_DATA,POKEY_DATA,PIA_DATA,ANTIC_DATA,PBI_DATA,ROM_DATA,RAM_DATA,SDRAM_DATA,
 		CACHE_GTIA_DATA,CACHE_POKEY_DATA,CACHE_ANTIC_DATA,
+		COVOX_SWITCH,
 		LAST_BUS_REG,
 		
 		-- input from VBXE (memac)
@@ -1120,7 +1122,7 @@ end generate;
 						VBXE_WRITE_ENABLE <= write_enable_next;
 						MEMORY_DATA_INT(7 downto 0) <= VBXE_DATA;
 						MEMORY_DATA_INT(15 downto 8) <= CACHE_VBXE_DATA;
-					elsif (covox=1 and write_enable_next='1' and addr_next(8)='0') then
+					elsif (covox=1 and COVOX_SWITCH='1' and write_enable_next='1' and addr_next(8)='0') then
 						POKEY_REQUEST <= start_request;
 						POKEY_ADDR <= "100000"&addr_next(1 downto 0);
 						request_complete <= POKEY_REQUEST_COMPLETE;

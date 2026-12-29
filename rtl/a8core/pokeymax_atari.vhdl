@@ -61,6 +61,10 @@ PORT
 	PAL : IN STD_LOGIC;
 	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs
 
+	-- switches for the user. MODE is to be followed by a reset, as that loads the settings
+	MODE : IN STD_LOGIC_VECTOR(1 downto 0) := "00";       -- 0=PokeyMAX, 1=just two POKEYs, 2=just one
+	SIO_FIFO_SWITCH : IN STD_LOGIC := '1';                -- 0=as without enable_sio_fifo
+
 	SIO_RXD : IN STD_LOGIC;
 	SIO_TXD : OUT STD_LOGIC;
 	SIO_CLOCKIN_IN : IN STD_LOGIC;
@@ -115,7 +119,11 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal enable_cycle_half : std_logic;
 	signal enable_double_cycle : std_logic;
 
-	signal settings_pal : std_logic_vector(63 downto 0);
+	signal plain : std_logic;                             -- just POKEYs
+	signal mono : std_logic;
+	signal fancy_on : std_logic;
+	signal restricted : std_logic_vector(5 downto 0);
+	signal settings_used : std_logic_vector(63 downto 0);
 	signal table_data : std_logic_vector(31 downto 0);
 
 	signal config_request : std_logic;
@@ -175,7 +183,7 @@ BEGIN
 	addr_next <= ADDR;
 	write_n_next <= WRITE_N;
 	write_data_next <= DATA_IN;
-	cache_data_out_next <= cache_pokey2_do when addr_reg(4)='1' else cache_pokey1_do;
+	cache_data_out_next <= cache_pokey2_do when addr_reg(4)='1' and mono='0' else cache_pokey1_do;
 
 	half_cycle : entity work.delay_line
 	GENERIC MAP
@@ -193,8 +201,18 @@ BEGIN
 	);
 	enable_double_cycle <= ENABLE_CYCLE or enable_cycle_half;
 
-	-- SETTINGS, but with the machine's own PAL (word 0, bit 5)
-	settings_pal <= SETTINGS(63 downto 6) & PAL & SETTINGS(4 downto 0);
+	-- just POKEYs: no config, and the settings leave only the second POKEY
+	plain <= MODE(0) or MODE(1);
+	mono <= MODE(1);
+	fancy_on <= fancy and not(mono);
+
+	with MODE select restricted <=
+		SETTINGS(45 downto 40) when "00",
+		"000001" when "01",
+		"000000" when others;
+
+	-- SETTINGS, but with the machine's own PAL (word 0, bit 5) and the RESTRICT of MODE (word 1, bits 13-8)
+	settings_used <= SETTINGS(63 downto 46) & restricted & SETTINGS(39 downto 6) & PAL & SETTINGS(4 downto 0);
 
 	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
 
@@ -209,7 +227,7 @@ BEGIN
 		CLK => CLK,
 		RESET_N => RESET_N,
 
-		SETTINGS => settings_pal,
+		SETTINGS => settings_used,
 
 		CONFIG_REQUEST => config_request,
 		CONFIG_READY => config_ready,
@@ -266,7 +284,9 @@ BEGIN
 		ENABLE_CYCLE => ENABLE_CYCLE,
 		ENABLE_DOUBLE_CYCLE => enable_double_cycle,
 
-		FANCY_ENABLE => fancy,
+		FANCY_ENABLE => fancy_on,
+		CONFIG_ALLOW => not(plain),
+		SIO_FIFO_ALLOW => SIO_FIFO_SWITCH,
 
 		CPU_REQUEST => request_reg,
 		CPU_ADDR => addr_reg,

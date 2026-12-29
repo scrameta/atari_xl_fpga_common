@@ -49,6 +49,8 @@ PORT
 	-- settings
 	FANCY_ENABLE : IN STD_LOGIC;                          -- 0: just POKEY 1, everywhere (mono)
 	CONFIG_ENABLE : IN STD_LOGIC;                         -- the config window is open
+	CONFIG_ALLOW : IN STD_LOGIC := '1';                   -- 0: no config at all, offset C is POKEY's own
+	SIO_FIFO_ALLOW : IN STD_LOGIC := '1';                 -- 0: as without enable_sio_fifo
 	RESTRICT_CAPABILITY : IN STD_LOGIC_VECTOR(5 downto 0);
 	COPPER_AREA_EN : OUT STD_LOGIC_VECTOR(8 downto 0);    -- areas the copper may reach
 
@@ -96,6 +98,7 @@ ARCHITECTURE vhdl OF address_decode IS
 	signal config_addr : std_logic_vector(15 downto 0);
 	signal page2 : std_logic;
 	signal config_write : std_logic;
+	signal command_write : std_logic;                     -- the SIO FIFO's $D20C without the config
 	signal ext_addr : std_logic_vector(2 downto 0);
 
 	signal serin_pop_reg : std_logic;
@@ -119,7 +122,7 @@ BEGIN
 	readreq <= WRITE_N and REQUEST;
 
 	-- choose which bank
-	process(CONFIG_ENABLE,ADDR,config_addr,FANCY_ENABLE,COPPER_CYCLE)
+	process(CONFIG_ENABLE,CONFIG_ALLOW,ADDR,config_addr,FANCY_ENABLE,COPPER_CYCLE)
 		variable addr_bits : std_logic_vector(3 downto 0);
 	begin
 		addr_bits := ADDR(7 downto 4);
@@ -133,7 +136,7 @@ BEGIN
 		end if;
 
 		-- the configuration window is 32 bytes: $D210-$D22F
-		if ((CONFIG_ENABLE='1' and (addr_bits="0001" or addr_bits="0010")) or (addr_bits(3 downto 2)="00" and config_addr(12)='1')) then
+		if (CONFIG_ALLOW='1' and ((CONFIG_ENABLE='1' and (addr_bits="0001" or addr_bits="0010")) or (addr_bits(3 downto 2)="00" and config_addr(12)='1'))) then
 			addr_bits := x"f";
 		end if;
 
@@ -281,12 +284,15 @@ BEGIN
 		end if;
 	end process;
 
+	-- without the config the FIFO still takes its command, as on Simius' board: $D20C, where it is POKEY 1
+	command_write <= writereq and not(CONFIG_ALLOW) and not(device_enabled) and config_addr(12);
+
 	-- output
 	CONFIG_ADDR_DECODED <= config_addr;
 	CONFIG_PAGE2 <= page2;
 	CONFIG_WRITE_ENABLE <= config_write;
 	SIO_EXT_ADDR <= ext_addr;
-	SIO_EXT_WRITE_ENABLE <= config_write when ext_addr/="111" and enable_sio_fifo=1 else '0';
+	SIO_EXT_WRITE_ENABLE <= (config_write or command_write) and SIO_FIFO_ALLOW when ext_addr/="111" and enable_sio_fifo=1 else '0';
 	SERIN_POP <= serin_pop_reg;
 
 END vhdl;
