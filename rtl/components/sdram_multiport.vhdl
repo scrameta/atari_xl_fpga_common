@@ -22,10 +22,11 @@ use work.sdram_pkg.all;
 -- Reads and writes are chosen again each clock, so a port with priority gets in between the words of another
 -- port's burst.
 --
--- Priority: port 0 first. A port that waits longer than its max_wait goes before the others.
+-- Priority: port 0 always goes first, as the Atari's cycles can't wait. Then the others in order, but one that
+-- waits longer than its max_wait goes before the rest of them.
 --
 -- Refresh: these are counted when due. They are done when REFRESH is on (antic's refresh cycle, when the 6502
--- is stopped), when no port wants anything, or at the latest when 8 are due.
+-- is stopped), when no port wants anything, or when 8 are due and port 0 wants nothing. At 12 they are forced.
 --
 -- The commands go from the decision straight to registers on CLK_SDRAM. They have a whole CLK_SYSTEM for
 -- that, but the timing analysis has to be told, see sdram_multiport.sdc. With fast_command=0 there is a register
@@ -37,7 +38,7 @@ GENERIC
 	row_width : natural := 13;      -- 32MB: 13 and 9. 8MB: 12 and 8
 	column_width : natural := 9;
 	fast_command : natural := 1;
-	max_wait : sdram_natural_array := (0=>32,1=>32,2=>32,3=>32); -- in CLK_SYSTEM, up to 255, one for each port
+	max_wait : sdram_natural_array := (0=>32,1=>32,2=>32,3=>32); -- in CLK_SYSTEM, up to 255, one for each port. Not used for port 0
 
 	-- The slowest of Samsung K4S561632E-75, ISSI IS42S16160J-6 and -7
 	sdram_khz : natural := 115000;
@@ -284,7 +285,7 @@ BEGIN
 		variable turning : std_logic;                            -- a write waits for the bus
 		variable next_word : unsigned(2 downto 0);
 		variable wanted : std_logic;
-		variable claimed : std_logic_vector(3 downto 0);         -- banks that the ports are working on
+		variable claimed : std_logic_vector(3 downto 0);         -- banks that a port before this one works on
 		variable found : std_logic;
 		variable port_col : natural range 0 to ports-1;
 		variable col_found : std_logic;
@@ -336,10 +337,16 @@ BEGIN
 		col_found := '0';
 		port_col := 0;
 		turning := '0';
+		claimed := (others=>'0');
 		for pass in 0 to 1 loop
 			for i in 0 to ports-1 loop
-				if (col_found='0' and turning='0' and refreshing='0' and hit(i)='1' and (aged_reg(i)='1' or pass=1)) then
-					if (ready_col(i)='1') then
+				bank := bank_of(head_reg(i).addr);
+				if (col_found='0' and turning='0' and refreshing='0' and head_reg(i).valid='1' and (aged_reg(i)='1' or i=0 or pass=1)) then
+					if (hit(i)='0') then
+						claimed(bank) := '1'; -- it needs another row here, so the ports after it must not keep this one open
+					elsif (claimed(bank)='1') then
+						null;
+					elsif (ready_col(i)='1') then
 						col_found := '1';
 						port_col := i;
 					elsif (head_reg(i).write='1' and write_wait_reg/=0) then
@@ -391,7 +398,7 @@ BEGIN
 			for i in 0 to ports-1 loop
 				if (pass<2) then
 					bank := bank_of(head_reg(i).addr);
-					wanted := head_reg(i).valid and to_sl((aged_reg(i)='1')=(pass=0));
+					wanted := head_reg(i).valid and to_sl((aged_reg(i)='1' or i=0)=(pass=0));
 					found := hit(i);
 				else
 					bank := bank_of(wait_reg(i).addr);
@@ -469,7 +476,9 @@ BEGIN
 				refresh_go_next <= '0';
 			end if;
 		elsif (init_reg='0') then
-			if (refresh_due_reg>=8 or (refresh_due_reg>=1 and REFRESH='1') or (refresh_due_reg>=2 and busy='0')) then
+			-- never while port 0 waits, unless it leaves no time at all. So at most one refresh is in its way
+			if (refresh_due_reg>=12 or (head_reg(0).valid='0' and
+				(refresh_due_reg>=8 or (refresh_due_reg>=1 and REFRESH='1') or (refresh_due_reg>=2 and busy='0')))) then
 				refresh_go_next <= '1';
 			end if;
 		end if;

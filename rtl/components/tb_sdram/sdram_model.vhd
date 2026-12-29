@@ -18,7 +18,7 @@ entity sdram_model is
 		check_refresh : boolean := true;
 		check_init : boolean := true;   -- the times between the refreshes before the mode is set
 		refresh_window : time := 1 ms;   -- in each of these there must be the refreshes that 64ms/8192 asks, but for
-		refresh_late : natural := 9;     -- this many that may still be waiting
+		refresh_late : natural := 13;    -- this many that may still be waiting
 		refresh_rows : natural := 8192);
 	port (
 		clk, cke, cs_n, ras_n, cas_n, we_n, ldqm, udqm : in std_logic;
@@ -79,6 +79,7 @@ begin
 	begin
 		for i in mem'range loop mem(i) := -1; end loop;
 		if init_file/="" then
+			for i in 0 to 32767 loop mem(i) := 0; end loop;
 			file_open(f, init_file, read_mode);
 			a := 0;
 			while not endfile(f) loop

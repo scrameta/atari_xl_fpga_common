@@ -10,6 +10,8 @@ cd $W; $GHDL -e $O tb_sdram
 run() { $GHDL -r $O tb_sdram $* > log.$n 2>&1 || echo FAILED >> log.$n; }
 n=0; start() { n=$((n+1)); echo "== $*" > name.$n; run $* & }
 for s in $(seq 1 ${1:-2}); do start -gseed=$s; done
+start -gseed=21 -gpaced=1 -glimit=24 -gaccesses=15000
+start -gseed=22 -gpaced=1 -glimit=24 -gaccesses=15000 -gfast_command=0
 start -gseed=11 -gfast_command=0
 start -gseed=12 -grow_width=12 -gcolumn_width=8 -gaccesses=5000
 wait

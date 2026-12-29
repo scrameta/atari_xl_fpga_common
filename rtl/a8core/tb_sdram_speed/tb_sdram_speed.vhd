@@ -2,6 +2,10 @@
 --   memory=0: block RAM. 1: SDRAM with sdram_statemachine. 2: SDRAM with sdram_cache and sdram_multiport
 -- load=1 adds what VBXE and samples may want from sdram_multiport: a 16 byte burst each 21 clocks for the picture,
 -- a blitter that reads or writes one word at a time as fast as it can, and a sample byte each 16 clocks.
+-- load=2 is the same, but the blitter reads in the bank of the 6502, always from another row than the 6502 uses.
+-- With normal=1 the 6502 is at normal speed and the screen is on, with the widest playfield and player missile
+-- DMA. Then every access of the 6502 and antic goes into a file, with the Atari cycle in which it was complete, the
+-- address and the data. It must be the same for each kind of memory. run.sh compares them.
 -- One Atari cycle is 32 clocks, so the speed is 32 times the 6502 cycles for each clock.
 library ieee;
 use ieee.std_logic_1164.all;
@@ -11,7 +15,8 @@ use std.env.all;
 use work.sdram_pkg.all;
 
 entity tb_sdram_speed is
-	generic (memory : natural := 2; size_bits : natural := 13; load : natural := 0; fast_command : natural := 1);
+	generic (memory : natural := 2; size_bits : natural := 13; load : natural := 0; fast_command : natural := 1;
+		normal : natural := 0; cycles_wanted : natural := 36000; trace : string := "trace");
 end tb_sdram_speed;
 
 architecture sim of tb_sdram_speed is
@@ -25,6 +30,9 @@ architecture sim of tb_sdram_speed is
 		while not endfile(f) loop readline(f,l); hread(l,m(a)); a := a+1; end loop;
 		return m;
 	end;
+	-- LDA #$3F, STA DMACTL, LDA #$C0, STA DLISTL, LDA #$1F, STA DLISTH, SEI, CLD, JMP $2000
+	constant boot : mem_t := (x"A9",x"3F",x"8D",x"00",x"D4",x"A9",x"C0",x"8D",x"02",x"D4",x"A9",x"1F",x"8D",x"03",x"D4",
+		x"78",x"D8",x"4C",x"00",x"20");
 	constant half : time := 4.348 ns;
 	constant out_delay : time := 3 ns;
 	function in_block_ram return natural is begin if memory=0 then return 65536; end if; return 0; end;
@@ -46,6 +54,9 @@ architecture sim of tb_sdram_speed is
 	signal rom_do : std_logic_vector(7 downto 0) := (others=>'0');
 	signal cpu_ready, cpu_enable, cpu_reset, cpu_fetch, cpu_write_n, antic_ready, antic_enable, antic_rdy, antic_fetch : std_logic;
 	signal cpu_addr, antic_addr : std_logic_vector(15 downto 0);
+	signal bus_addr : std_logic_vector(15 downto 0);
+	signal antic_write : std_logic;
+	signal throttle : std_logic_vector(5 downto 0);
 	signal cpu_do : std_logic_vector(7 downto 0);
 	signal memory_data : std_logic_vector(31 downto 0);
 	signal c_addr, m_addr : std_logic_vector(row_width-1 downto 0);
@@ -67,18 +78,19 @@ begin
 	enables : entity work.shared_enable
 	generic map (cycle_length=>32)
 	port map (CLK=>clk, RESET_N=>core_reset_n, ANTIC_REFRESH=>refresh, MEMORY_READY_CPU=>cpu_ready, MEMORY_READY_ANTIC=>antic_ready,
-		PAUSE_6502=>'0', THROTTLE_COUNT_6502=>"100000", ANTIC_ENABLE_179=>antic_enable, oldcpu_enable=>open, CPU_ENABLE_OUT=>cpu_enable);
+		PAUSE_6502=>'0', THROTTLE_COUNT_6502=>throttle, ANTIC_ENABLE_179=>antic_enable, oldcpu_enable=>open, CPU_ENABLE_OUT=>cpu_enable);
 
+	throttle <= "000001" when normal=1 else "100000";
 	cpu_reset <= not core_reset_n;
 	cpu6502 : entity work.cpu
 	port map (CLK=>clk, RESET=>cpu_reset, ENABLE=>core_reset_n, IRQ_n=>'1', NMI_n=>'1', MEMORY_READY=>cpu_ready, THROTTLE=>cpu_enable,
 		RDY=>antic_rdy, DI=>memory_data(7 downto 0), R_W_n=>cpu_write_n, CPU_FETCH=>cpu_fetch, A=>cpu_addr, DO=>cpu_do);
 
-	-- for its refresh cycles, which stop the 6502. The screen is off
+	-- for its refresh cycles, which stop the 6502, and with normal=1 the screen
 	antic1 : entity work.antic
 	generic map (cycle_length=>32)
-	port map (CLK=>clk, WR_EN=>'0', RESET_N=>core_reset_n, RNMI_N=>'1', MEMORY_READY_ANTIC=>antic_ready, MEMORY_READY_CPU=>cpu_ready,
-		ANTIC_ENABLE_179=>antic_enable, PAL=>'0', lightpen=>'1', ADDR=>"0000", CPU_DATA_IN=>x"00", MEMORY_DATA_IN=>memory_data(7 downto 0),
+	port map (CLK=>clk, WR_EN=>antic_write, RESET_N=>core_reset_n, RNMI_N=>'1', MEMORY_READY_ANTIC=>antic_ready, MEMORY_READY_CPU=>cpu_ready,
+		ANTIC_ENABLE_179=>antic_enable, PAL=>'0', lightpen=>'1', ADDR=>bus_addr(3 downto 0), CPU_DATA_IN=>write_data(7 downto 0), MEMORY_DATA_IN=>memory_data(7 downto 0),
 		ANTIC_READY=>antic_rdy, dma_fetch_out=>antic_fetch, refresh_out=>refresh, dma_address_out=>antic_addr);
 
 	decoder : entity work.address_decoder
@@ -93,7 +105,7 @@ begin
 		RAM_REQUEST_COMPLETE=>ram_complete, ROM_REQUEST_COMPLETE=>rom_complete, PBI_REQUEST_COMPLETE=>'1', POKEY_REQUEST_COMPLETE=>'1',
 		PORTB=>x"FF", rom_in_ram=>'0', cart_select=>"000000", ram_select=>"000", CART_RD5=>'0', PBI_MPD_N=>'1',
 		MEMORY_DATA=>memory_data, MEMORY_READY_ANTIC=>antic_ready, MEMORY_READY_CPU=>cpu_ready,
-		RAM_WR_ENABLE=>ram_write, ROM_ADDR=>rom_addr, RAM_ADDR=>ram_addr, RAM_REQUEST=>ram_request, ROM_REQUEST=>rom_request,
+		ANTIC_WR_ENABLE=>antic_write, PBI_ADDR=>bus_addr, RAM_WR_ENABLE=>ram_write, ROM_ADDR=>rom_addr, RAM_ADDR=>ram_addr, RAM_REQUEST=>ram_request, ROM_REQUEST=>rom_request,
 		WIDTH_8bit_ACCESS=>w8, WIDTH_16bit_ACCESS=>w16, WIDTH_32bit_ACCESS=>w32,
 		SDRAM_ADDR=>sdram_addr, SDRAM_READ_EN=>sdram_read, SDRAM_WRITE_EN=>sdram_write, SDRAM_REQUEST=>sdram_request,
 		SDRAM_REQUEST_COMPLETE=>sdram_complete, SDRAM_DATA=>sdram_do, WRITE_DATA=>write_data,
@@ -113,11 +125,12 @@ begin
 				ram_do(7 downto 0) <= ram(a);
 				if ram_write='1' then ram(a) := write_data(7 downto 0); end if;
 			end if;
-			if rom_request='1' then -- $E000: SEI, CLD, JMP $2000
-				case to_integer(unsigned(rom_addr(13 downto 0))) is
-					when 16#2000# => rom_do <= x"78"; when 16#2001# => rom_do <= x"D8"; when 16#2002# => rom_do <= x"4C";
-					when 16#2004# => rom_do <= x"20"; when 16#3FFD# => rom_do <= x"E0"; when others => rom_do <= x"00";
-				end case;
+			if rom_request='1' then
+				a := to_integer(unsigned(rom_addr(13 downto 0)))-16#2000#; -- $E000
+				rom_do <= x"00";
+				if a>=0 and a<boot'length then rom_do <= boot(a); end if;
+				if a=1 and normal=0 then rom_do <= x"00"; end if;
+				if a=16#1FFD# then rom_do <= x"E0"; end if; -- reset vector $E000
 			end if;
 		end if;
 	end process;
@@ -152,7 +165,7 @@ begin
 			SDRAM_ADDR=>c_addr, SDRAM_DQ=>dq, SDRAM_BA0=>c_ctl(0), SDRAM_BA1=>c_ctl(1), SDRAM_CKE=>c_ctl(2), SDRAM_CS_N=>c_ctl(3),
 			SDRAM_RAS_N=>c_ctl(4), SDRAM_CAS_N=>c_ctl(5), SDRAM_WE_N=>c_ctl(6), SDRAM_ldqm=>c_ctl(7), SDRAM_udqm=>c_ctl(8));
 
-		others_g : if load=1 generate
+		others_g : if load>0 generate
 			process(clk)
 				variable n, w, s : natural := 0;
 			begin
@@ -176,6 +189,7 @@ begin
 						w := w+1;
 						if w mod 2=0 then
 							req(3).addr <= "11" & std_logic_vector(to_unsigned(w/2*4,21)); req(3).write <= '0';
+							if load=2 then req(3).addr <= "00" & std_logic_vector(to_unsigned(65536+w*300,21)); end if;
 						else
 							req(3).addr <= "10" & std_logic_vector(to_unsigned(65536+w/2*4,21)); req(3).write <= '1'; req(3).be <= "0100";
 						end if;
@@ -187,6 +201,45 @@ begin
 	end generate;
 
 	core_reset_n <= reset_n and ready;
+
+	normal_on : if normal=1 generate
+		process(clk)
+			file f : text;
+			variable l : line;
+			variable cycle, clocks, longest, late, antic_cycles, cpu_cycles, antic_refreshes : natural := 0;
+			variable last_refresh : std_logic := '0';
+			variable opened : boolean := false;
+		begin
+			if rising_edge(clk) and core_reset_n='1' then
+				if not opened then file_open(f,trace,write_mode); opened := true; end if;
+				clocks := clocks+1;
+				if refresh='1' and last_refresh='0' then antic_refreshes := antic_refreshes+1; end if;
+				last_refresh := refresh;
+				if cpu_ready='1' or antic_ready='1' then
+					write(l,cycle); 
+					if antic_ready='1' then write(l,string'(" antic ")); antic_cycles := antic_cycles+1;
+					else write(l,string'(" 6502 ")); cpu_cycles := cpu_cycles+1; end if;
+					hwrite(l,bus_addr);
+					if antic_ready='0' and cpu_write_n='0' then write(l,string'(" write ")); hwrite(l,write_data(7 downto 0));
+					else write(l,string'(" ")); hwrite(l,memory_data(7 downto 0)); end if;
+					writeline(f,l);
+					if clocks>longest and cycle>10 then longest := clocks; end if;
+				end if;
+				-- it is on one clock before the start of a cycle
+				if antic_enable='1' then
+					cycle := cycle+1; clocks := 0;
+					if cycle=cycles_wanted then
+						file_close(f);
+						report "normal speed: " & integer'image(cpu_cycles) & " 6502 and " & integer'image(antic_cycles)
+							& " antic accesses in " & integer'image(cycle) & " cycles, the latest was complete in clock "
+							& integer'image(longest) & " of 32. " & integer'image(refreshes) & " SDRAM refreshes, in "
+							& integer'image(antic_refreshes) & " antic refresh cycles";
+						finish;
+					end if;
+				end if;
+			end if;
+		end process;
+	end generate;
 
 	process(clk)
 		variable clocks, cycles, c0, y0, c1, y1, m0, r0 : natural := 0;

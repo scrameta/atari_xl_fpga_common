@@ -13,6 +13,8 @@ entity tb_sdram is
 	generic (
 		seed : natural := 1;
 		accesses : natural := 40000;
+		paced : natural := 0;           -- 1: one access each 32 clocks, as the Atari does at normal speed
+		limit : natural := 0;           -- if not 0, no access of the cache's side may take more clocks
 		fast_command : natural := 1;
 		row_width : natural := 13;
 		column_width : natural := 9);
@@ -92,7 +94,7 @@ begin
 		variable x : real;
 		variable a, size, first, b, page : natural := 0;
 		variable start : natural;
-		variable hits, misses, miss_clocks, gap : natural := 0;
+		variable hits, misses, miss_clocks, longest, next_cycle : natural := 0;
 		impure function rnd(n : natural) return natural is
 		begin uniform(s1,s2,x); return integer(floor(x*real(n))); end;
 		procedure cpu(wr : std_logic; ad : natural; sz : natural; d : std_logic_vector(31 downto 0); clocks : out natural) is
@@ -154,14 +156,20 @@ begin
 					end if;
 				end loop;
 			end if;
+			if n>longest then longest := n; end if;
+			assert limit=0 or n<=limit report "an access took " & integer'image(n) & " clocks" severity failure;
 			wait until rising_edge(clk); request <= '0';
-			if rnd(3)=0 then idle(rnd(12)); else
+			if paced=1 then
+				if next_cycle<cycle then next_cycle := cycle; end if;
+				while cycle<next_cycle loop idle(1); end loop;
+				next_cycle := next_cycle+32;
+			elsif rnd(3)=0 then idle(rnd(12)); else
 				-- the next request can follow at once
 				null;
 			end if;
 		end loop;
 		report "random, all ports busy: " & integer'image(hits) & " hits, " & integer'image(misses) & " misses of "
-			& real'image(round(10.0*real(miss_clocks)/real(misses))/10.0) & " clocks on average";
+			& real'image(round(10.0*real(miss_clocks)/real(misses))/10.0) & " clocks on average, the longest access " & integer'image(longest);
 		finished(0) <= '1';
 		wait;
 	end process;
