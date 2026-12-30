@@ -58,6 +58,8 @@ PORT
 	ENABLE_DOUBLE_CYCLE : IN STD_LOGIC;                      -- twice per 6502 cycle
 
 	FANCY_ENABLE : IN STD_LOGIC;                             -- 0=only the first 16 registers => mono
+	CONFIG_ALLOW : IN STD_LOGIC := '1';                      -- 0=no config registers, so software can't change the settings
+	SIO_FIFO_ALLOW : IN STD_LOGIC := '1';                    -- 0=as without enable_sio_fifo
 
 	-- 6502 access: request for one clock, the read data is taken with the ack
 	CPU_REQUEST : IN STD_LOGIC;
@@ -350,6 +352,8 @@ PORT MAP
 
 	FANCY_ENABLE => FANCY_ENABLE,
 	CONFIG_ENABLE => CONFIG_ENABLE,
+	CONFIG_ALLOW => CONFIG_ALLOW,
+	SIO_FIFO_ALLOW => SIO_FIFO_ALLOW,
 	RESTRICT_CAPABILITY => RESTRICT_CAPABILITY,
 	COPPER_AREA_EN => COPPER_AREA_EN,
 
@@ -419,6 +423,8 @@ PORT MAP
 	WRITE_ENABLE => CONFIG_WRITE_ENABLE,
 	WRITE_DATA => WRITE_DATA,
 	DATA_OUT => CONFIG_DO,
+
+	SIO_FIFO_ALLOW => SIO_FIFO_ALLOW,
 
 	FLASH_REGS_DO => FLASH_REGS_DO,
 	SIO_EXT_DO => SIO_EXT_DO,

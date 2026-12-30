@@ -17,7 +17,8 @@ ghdl -m $O tb_pokeymax_atari
 python3 -c 'for i in range(0x4000): print("%02x" % ((i*7+i//256)%256 if i>=0x2000 else 0))' > $W/pattern.hex
 fail=0; pids=""; s=${1:-1}
 for g in "-gfast_bits=0" "-gfast_bits=11" "-gfast_bits=0 -gturbo=1" "-gfast_bits=11 -gcycle_length=16 -gsdram_max=8" \
-  "-gown_port=1" "-gown_port=1 -gfast_bits=11" "-gown_port=1 -gfast_bits=11 -gturbo=1" "-gown_port=1 -gturbo=1" "-gown_port=1 -gcalm=1" "-gown_port=1 -gcalm=1 -gfast_bits=11"; do
+  "-gown_port=1" "-gown_port=1 -gfast_bits=11" "-gown_port=1 -gfast_bits=11 -gturbo=1" "-gown_port=1 -gturbo=1" "-gown_port=1 -gcalm=1" "-gown_port=1 -gcalm=1 -gfast_bits=11" \
+  "-gfifo=0" "-gmode=1" "-gmode=1 -gfifo=0" "-gmode=2" "-gmode=2 -gfifo=0"; do
   (cd $W; exec ghdl -r $O tb_pokeymax_atari -gseed=$s $g --ieee-asserts=disable > $W/log.$s 2>&1) & pids="$pids $!"; s=$((s+1))
 done
 for p in $pids; do wait $p || fail=1; done
