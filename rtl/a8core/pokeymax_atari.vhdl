@@ -35,6 +35,7 @@ GENERIC
 	enable_sio_fifo : integer := 0;
 	enable_routing : integer := 0;
 	enable_amy : integer := 0;                            -- needs cycle_length 32: AMY's clock is CLK/14
+	settings_store : integer := 0;                        -- 1: PokeyMAX's flash registers write the settings, to SETTINGS_WRITE
 	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
 
 	version : string := "ATARI   "                        -- 8 char string atascii
@@ -59,7 +60,9 @@ PORT
 	IRQ_N : OUT STD_LOGIC;
 
 	PAL : IN STD_LOGIC;
-	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs
+	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs. 0=the defaults
+	SETTINGS_WRITE : OUT STD_LOGIC_VECTOR(1 downto 0);    -- one clock, per word: SETTINGS is to have this from now on
+	SETTINGS_WRITE_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
 
 	-- switches for the user. MODE is to be followed by a reset, as that loads the settings
 	MODE : IN STD_LOGIC_VECTOR(1 downto 0) := "00";       -- 0=PokeyMAX, 1=just two POKEYs, 2=just one
@@ -96,6 +99,9 @@ PORT
 END pokeymax_atari;
 
 ARCHITECTURE vhdl OF pokeymax_atari IS
+	-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4
+	constant default_settings : std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
+
 	-- 0: PokeyMAX has only its first 16 addresses
 	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid=1 or enable_psg=1 or enable_sample=1 or enable_amy=1);
 
@@ -123,7 +129,15 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal mono : std_logic;
 	signal fancy_on : std_logic;
 	signal restricted : std_logic_vector(5 downto 0);
+	signal settings_wanted : std_logic_vector(63 downto 0);
+	signal settings_mode : std_logic_vector(63 downto 0);
 	signal settings_used : std_logic_vector(63 downto 0);
+	signal flash_request : std_logic;
+	signal flash_ready : std_logic;
+	signal flash_addr : std_logic_vector(15 downto 0);
+	signal flash_cfg : std_logic;
+	signal flash_write_n : std_logic;
+	signal flash_write : std_logic;
 	signal table_data : std_logic_vector(31 downto 0);
 
 	signal config_request : std_logic;
@@ -206,13 +220,23 @@ BEGIN
 	mono <= MODE(1);
 	fancy_on <= fancy and not(mono);
 
+	settings_wanted <= default_settings when SETTINGS=x"0000000000000000" else SETTINGS;
+
+	-- just POKEYs: the user can't get at the settings then
+	settings_mode <= default_settings when plain='1' else settings_wanted;
+
 	with MODE select restricted <=
-		SETTINGS(45 downto 40) when "00",
+		settings_mode(45 downto 40) when "00",
 		"000001" when "01",
 		"000000" when others;
 
-	-- SETTINGS, but with the machine's own PAL (word 0, bit 5) and the RESTRICT of MODE (word 1, bits 13-8)
-	settings_used <= SETTINGS(63 downto 46) & restricted & SETTINGS(39 downto 6) & PAL & SETTINGS(4 downto 0);
+	-- with the machine's own PAL (word 0, bit 5) and the RESTRICT of MODE (word 1, bits 13-8)
+	settings_used <= settings_mode(63 downto 46) & restricted & settings_mode(39 downto 6) & PAL & settings_mode(4 downto 0);
+
+	-- a write to one of the two words. The rest of the flash isn't there
+	flash_write <= flash_ready and not(flash_write_n) and not(flash_cfg);
+	SETTINGS_WRITE(0) <= flash_write and to_sl(flash_addr=x"0000");
+	SETTINGS_WRITE(1) <= flash_write and to_sl(flash_addr=x"0001");
 
 	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
 
@@ -228,10 +252,16 @@ BEGIN
 		RESET_N => RESET_N,
 
 		SETTINGS => settings_used,
+		CPU_SETTINGS => settings_wanted,
 
 		CONFIG_REQUEST => config_request,
 		CONFIG_READY => config_ready,
 		CONFIG_ADDR => config_addr,
+
+		CPU_REQUEST => flash_request,
+		CPU_READY => flash_ready,
+		CPU_ADDR => flash_addr,
+		CPU_CFG => flash_cfg,
 
 		ADPCM_STEP_REQUEST => adpcm_step_request,
 		ADPCM_STEP_READY => adpcm_step_ready,
@@ -265,6 +295,7 @@ BEGIN
 		enable_sample => enable_sample,
 		enable_flash => 0,
 		enable_settings => 1,
+		enable_settings_store => settings_store,
 		enable_adc => 0,
 		enable_routing => enable_routing,
 		enable_copper => enable_copper,
@@ -334,12 +365,12 @@ BEGIN
 		POKEY_ADDR => pokey_addr,
 		POKEY_WRITE_DATA => pokey_write_data,
 
-		CPU_FLASH_REQUEST => open,
-		CPU_FLASH_COMPLETE => '0',
-		CPU_FLASH_ADDR => open,
-		CPU_FLASH_CFG => open,
-		CPU_FLASH_DATA => open,
-		CPU_FLASH_WRITE_N => open,
+		CPU_FLASH_REQUEST => flash_request,
+		CPU_FLASH_COMPLETE => flash_ready,
+		CPU_FLASH_ADDR => flash_addr,
+		CPU_FLASH_CFG => flash_cfg,
+		CPU_FLASH_DATA => SETTINGS_WRITE_DATA,
+		CPU_FLASH_WRITE_N => flash_write_n,
 
 		CONFIG_FLASH_REQUEST => config_request,
 		CONFIG_FLASH_COMPLETE => config_ready,

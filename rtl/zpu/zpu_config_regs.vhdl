@@ -46,6 +46,11 @@ PORT
 	OUT7 : out  std_logic_vector(31 downto 0); 
 	OUT8 : out  std_logic_vector(31 downto 0); 
 
+	-- PokeyMAX's settings: they are kept outside, as pokeycfg writes them too. See pokeymax_settings_store
+	SETTINGS : in std_logic_vector(63 downto 0) := (others=>'0');
+	SETTINGS_WRITE : out std_logic_vector(1 downto 0);
+	SETTINGS_WRITE_DATA : out std_logic_vector(31 downto 0);
+
 	-- change clock support
 	PLL_WRITE : out std_logic;
 	PLL_DATA : out std_logic_vector(31 downto 0);
@@ -510,6 +515,7 @@ begin
 	--  18    : timer - TODO docs
 	--  19    : rand - TODO docs
 	--  20-21 : GENERIC OUTPUT (R/W) - TODO reorganise!
+	--  22-23 : PokeyMAX's settings, word 0 and 1 (R/W)
 				
 	-- Writes to registers
 	process(cpu_data_in,device_wr_en,addr,addr_decoded, spi_speed_reg, spi_slave_reg, spi_select_reg, out1_reg, out2_reg, out3_reg, out4_reg, out5_reg, out6_reg, out7_reg, out8_reg, pause_reg, spi_dma_addr_reg, spi_dma_addrend_reg, spi_dma_reg, spi_busy, spi_dma_addr_next, i2c0_write_reg, i2c1_write_reg, i2c0_busy_next, i2c0_busy_reg, i2c1_busy_next, i2c1_busy_reg, i2c0_write_data_reg, i2c1_write_data_reg, timer2_threshold_reg, tick_us)
@@ -668,7 +674,7 @@ begin
 	end process;
 	
 	-- Read from registers
-	process(addr,addr_decoded, in1, in2, in3, in4, out1_reg, out2_reg, out3_reg, out4_reg, out5_reg, out6_reg, out7_reg, out8_reg, SIO_COMMAND, spi_rx_data, spi_busy, timer_reg, timer2_reg, i2c0_busy_reg, i2c0_read_data, i2c1_busy_reg, i2c1_read_data, i2c0_error, i2c1_error, rand_out)
+	process(addr,addr_decoded, in1, in2, in3, in4, out1_reg, out2_reg, out3_reg, out4_reg, out5_reg, out6_reg, out7_reg, out8_reg, SETTINGS, SIO_COMMAND, spi_rx_data, spi_busy, timer_reg, timer2_reg, i2c0_busy_reg, i2c0_read_data, i2c1_busy_reg, i2c1_read_data, i2c0_error, i2c1_error, rand_out)
 	begin
 		data_out_regs <= (others=>'0');
 
@@ -720,6 +726,14 @@ begin
 			data_out_regs <= out8_reg;
 		end if;	
 
+		if(addr_decoded(22) = '1') then
+			data_out_regs <= SETTINGS(31 downto 0);
+		end if;
+
+		if(addr_decoded(23) = '1') then
+			data_out_regs <= SETTINGS(63 downto 32);
+		end if;
+
 		if (addr_decoded(8) = '1') then
 			data_out_regs <= timer_reg;
 		end if;
@@ -764,6 +778,9 @@ begin
 	
 	-- outputs
 	PAUSE_ZPU <= paused_reg;
+
+	SETTINGS_WRITE <= addr_decoded(23 downto 22) and (device_wr_en(0)&device_wr_en(0));
+	SETTINGS_WRITE_DATA <= cpu_data_in;
 
 	out1 <= out1_reg;
 	out2 <= out2_reg;

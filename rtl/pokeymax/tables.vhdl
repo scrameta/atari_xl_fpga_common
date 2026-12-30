@@ -35,6 +35,14 @@ PORT
 	CONFIG_READY : OUT STD_LOGIC;
 	CONFIG_ADDR : IN STD_LOGIC_VECTOR(0 downto 0);
 
+	-- the CPU's flash registers, with just the settings behind them. All else reads as erased, and the control
+	-- area as not busy
+	CPU_REQUEST : IN STD_LOGIC := '0';
+	CPU_READY : OUT STD_LOGIC;
+	CPU_ADDR : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+	CPU_CFG : IN STD_LOGIC := '0';
+	CPU_SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0) := (others=>'0'); -- as they were stored
+
 	ADPCM_STEP_REQUEST : IN STD_LOGIC;
 	ADPCM_STEP_READY : OUT STD_LOGIC;
 	ADPCM_STEP_ADDR : IN STD_LOGIC_VECTOR(6 downto 0);
@@ -113,10 +121,12 @@ ARCHITECTURE vhdl OF pokeymax_tables IS
 		end case;
 	end function psg_volume;
 
-	-- one bit per request, in order of priority
-	signal request : std_logic_vector(5 downto 0);
-	signal ready_reg : std_logic_vector(5 downto 0);
-	signal ready_next : std_logic_vector(5 downto 0);
+	-- one bit per request, in order of priority but the CPU's, bit 6: that is the last
+	signal request : std_logic_vector(6 downto 0);
+	signal ready_reg : std_logic_vector(6 downto 0);
+	signal ready_next : std_logic_vector(6 downto 0);
+
+	signal cpu_data : std_logic_vector(31 downto 0);
 
 	signal data_reg : std_logic_vector(31 downto 0);
 	signal data_next : std_logic_vector(31 downto 0);
@@ -138,10 +148,10 @@ BEGIN
 	end process;
 
 	-- a request is still up in the clock of its ready
-	request <= (CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST & AMY_ROM_REQUEST) and not(ready_reg);
+	request <= (CPU_REQUEST & CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST & AMY_ROM_REQUEST) and not(ready_reg);
 
 	-- next state
-	process(request,data_reg,SETTINGS,CONFIG_ADDR,ADPCM_STEP_ADDR,PSG_PROFILE_ADDR)
+	process(request,data_reg,SETTINGS,CONFIG_ADDR,ADPCM_STEP_ADDR,PSG_PROFILE_ADDR,cpu_data)
 	begin
 		ready_next <= (others=>'0');
 		data_next <= data_reg;
@@ -165,6 +175,22 @@ BEGIN
 			ready_next(1) <= '1'; -- sid_data
 		elsif (request(0)='1') then
 			ready_next(0) <= '1'; -- amy_data
+		elsif (request(6)='1') then
+			ready_next(6) <= '1';
+			data_next <= cpu_data;
+		end if;
+	end process;
+
+	process(CPU_CFG,CPU_ADDR,CPU_SETTINGS)
+	begin
+		cpu_data <= (others=>'1');
+
+		if (CPU_CFG='1') then
+			cpu_data <= (others=>'0');
+		elsif (CPU_ADDR=x"0000") then
+			cpu_data <= CPU_SETTINGS(31 downto 0);
+		elsif (CPU_ADDR=x"0001") then
+			cpu_data <= CPU_SETTINGS(63 downto 32);
 		end if;
 	end process;
 
@@ -200,6 +226,7 @@ BEGIN
 	end generate amy_off;
 
 	-- output
+	CPU_READY <= ready_reg(6);
 	CONFIG_READY <= ready_reg(5);
 	ADPCM_STEP_READY <= ready_reg(4);
 	PSG_PROFILE_READY <= ready_reg(3);

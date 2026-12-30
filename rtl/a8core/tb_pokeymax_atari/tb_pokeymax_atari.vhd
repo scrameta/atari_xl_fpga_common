@@ -5,6 +5,7 @@
 -- With own_port=1 the sample RAM is on its own port and bank of sdram_multiport instead, as with
 -- sample_ram_port=1 of atari800core. All the others go through sdram_cache to port 0, and there is a real SDRAM model.
 -- With mode or fifo not the default only what the user's switches change is checked.
+-- With store=1 it is pokeycfg's Store, and what the board's firmware does with the settings.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -22,7 +23,8 @@ entity tb_pokeymax_atari is
 		sdram_max : natural := 14;              -- clocks for an SDRAM access
 		cycle_length : natural := 32;
 		mode : natural := 0;                    -- POKEYMAX_MODE: 1=two POKEYs, 2=one
-		fifo : natural := 1                     -- SIO_FIFO_SWITCH
+		fifo : natural := 1;                    -- SIO_FIFO_SWITCH
+		store : natural := 0                    -- 1: with pokeymax_settings_store, and only that is checked
 	);
 end entity;
 
@@ -57,6 +59,12 @@ architecture sim of tb_pokeymax_atari is
 	signal width_8, width_32 : std_logic;
 
 	signal mode_s : std_logic_vector(1 downto 0);
+	signal mode_now : natural := mode;
+	signal power_n : std_logic := '0';
+	signal settings_in, stored, host_data : std_logic_vector(63 downto 0) := (others => '0');
+	signal host_write : std_logic_vector(3 downto 0) := "0000";
+	signal atari_write : std_logic_vector(1 downto 0);
+	signal atari_write_data : std_logic_vector(31 downto 0);
 	signal fifo_s, covox_s : std_logic;
 	signal audio_l, audio_r : std_logic_vector(15 downto 0);
 	signal pokey_request, pokey_write_n, pokey_ack : std_logic;
@@ -104,9 +112,15 @@ begin
 		end if;
 	end process;
 
-	mode_s <= std_logic_vector(to_unsigned(mode, 2));
+	mode_s <= std_logic_vector(to_unsigned(mode_now, 2));
 	fifo_s <= '1' when fifo = 1 else '0';
 	covox_s <= '1' when mode = 0 else '0';           -- as in atari800core
+
+	settings_in <= stored when store = 1 else settings;
+
+	settings_store : entity work.pokeymax_settings_store
+	port map (CLK => clk, RESET_N => power_n, ATARI_WRITE => atari_write, ATARI_WRITE_DATA => atari_write_data,
+		HOST_WRITE => host_write, HOST_WRITE_DATA => host_data, SETTINGS => stored);
 
 	decoder : entity work.address_decoder
 	generic map (covox => 1)
@@ -132,12 +146,12 @@ begin
 
 	dut : entity work.pokeymax_atari
 	generic map (cycle_length => cycle_length, pokeys => 2, enable_covox => 1, enable_psg => 1, enable_sample => 1,
-		enable_copper => 1, enable_sio_fifo => 1, sample_ram_fast_bits => fast_bits)
+		enable_copper => 1, enable_sio_fifo => 1, settings_store => store, sample_ram_fast_bits => fast_bits)
 	port map (
 		CLK => clk, RESET_N => reset_n, ENABLE_CYCLE => enable,
 		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => write_data(7 downto 0),
 		ACK => pokey_ack, DATA_OUT => pokey_do, CACHE_DATA_OUT => cache_do, IRQ_N => open,
-		PAL => '1', SETTINGS => settings, MODE => mode_s, SIO_FIFO_SWITCH => fifo_s,
+		PAL => '1', SETTINGS => settings_in, SETTINGS_WRITE => atari_write, SETTINGS_WRITE_DATA => atari_write_data, MODE => mode_s, SIO_FIFO_SWITCH => fifo_s,
 		SIO_RXD => '1', SIO_TXD => open, SIO_CLOCKIN_IN => '1', SIO_CLOCKIN_OUT => open, SIO_CLOCKIN_OE => open, SIO_CLOCKOUT => open,
 		KEYBOARD_SCAN => open, KEYBOARD_RESPONSE => "11", POT_IN => x"00", POT_RESET => open,
 		GTIA_SOUND => '0', SIO_AUDIO => x"00", AUDIO_L => audio_l, AUDIO_R => audio_r,
@@ -507,15 +521,142 @@ begin
 			end loop;
 			assert high - low > 100 report "no sound: " & integer'image(low) & " to " & integer'image(high) severity failure;
 		end procedure;
+		-- pokeycfg's readFlash and writeFlash
+		type words is array(natural range <>) of std_logic_vector(31 downto 0);
+		variable word : std_logic_vector(31 downto 0);
+		variable page : words(0 to 511);
+		procedure flash_command(ad : natural; cfg : natural; read : natural) is
+		begin
+			sta(16#D21B#, cfg * 4 + 2 + read);
+		end procedure;
+		procedure read_flash(ad : natural; cfg : natural) is
+			variable low : natural := (ad * 4) mod 256;
+		begin
+			sta(16#D21D#, low + 3); sta(16#D21E#, ad * 4 / 256);
+			flash_command(ad, cfg, 1);
+			for i in 3 downto 0 loop
+				if i /= 3 then sta(16#D21D#, low + i); end if;
+				cpu(16#D21F#, false);
+				word(8*i+7 downto 8*i) := v;
+			end loop;
+		end procedure;
+		procedure write_flash(ad : natural; cfg : natural; d : std_logic_vector(31 downto 0)) is
+			variable low : natural := (ad * 4) mod 256;
+		begin
+			sta(16#D21D#, low); sta(16#D21E#, ad * 4 / 256);
+			for i in 0 to 3 loop
+				if i /= 0 then sta(16#D21D#, low + i); end if;
+				sta(16#D21F#, to_integer(unsigned(d(8*i+7 downto 8*i))));
+			end loop;
+			flash_command(ad, cfg, 0);
+		end procedure;
+		procedure atari_reset is
+		begin
+			reset_n <= '0';
+			for i in 1 to 20 loop wait until rising_edge(clk); end loop;
+			reset_n <= '1';
+			for i in 1 to 50 loop wait until rising_edge(clk); end loop;
+		end procedure;
+		procedure expect(d : std_logic_vector(63 downto 0); what : string) is
+		begin
+			for i in 1 to 4 loop wait until rising_edge(clk); end loop;
+			assert stored = d report what & ": " & to_hstring(stored) & ", not " & to_hstring(d) severity failure;
+		end procedure;
+		-- the settings as PokeyMAX has them, with the machine's PAL (1)
+		procedure live(word1, word0 : std_logic_vector(31 downto 0)) is
+		begin
+			sta(16#D20C#, 16#3F#);
+			check(16#D210#, to_integer(unsigned(word0(7 downto 0) or x"20")));
+			check(16#D212#, to_integer(unsigned(word0(15 downto 8))));
+			check(16#D215#, to_integer(unsigned(word0(31 downto 24))));
+			cpu(16#D217#, false); assert v(5 downto 0) = word1(13 downto 8) report "RESTRICT" severity failure;
+			cpu(16#D219#, false); assert v(4 downto 0) = word1(28 downto 24) report "outputs" severity failure;
+		end procedure;
+		procedure store_test is
+			constant old1 : std_logic_vector(31 downto 0) := x"1F003F22"; -- the defaults
+			constant old0 : std_logic_vector(31 downto 0) := x"04BC5031";
+			constant new1 : std_logic_vector(31 downto 0) := x"FD007511"; -- as pokeycfg has it, with ones in the unused bits
+			constant new0 : std_logic_vector(31 downto 0) := x"7A83E415"; -- NTSC, and the machine is PAL
+		begin
+			expect(x"0000000000000000", "power on");
+			live(old1, old0);
+			cpu(16#D211#, false); assert v(6) = '1' report "CAPABILITY" severity failure;
+			cpu(16#D217#, false); assert v(7) = '0' report "page 2" severity failure;
+			cpu(16#D220#, false); assert v(5 downto 4) = "10" report "CAPABILITY2" severity failure;
+			-- all of RESTRICT off changes neither
+			sta(16#D217#, 0); cpu(16#D211#, false); assert v(6) = '1' report "CAPABILITY, restricted" severity failure;
+			cpu(16#D220#, false); assert v(5) = '1' report "CAPABILITY2, restricted" severity failure;
+			sta(16#D217#, 16#3F#);
+			read_flash(0, 0); assert word = old0 report "word 0 before" severity failure;
+			read_flash(1, 0); assert word = old1 report "word 1 before" severity failure;
+
+			-- Store of pokeycfg 1.7: back up the page, unprotect, erase, write and verify it all
+			for i in 2 to 511 loop read_flash(i, 0); page(i) := word; end loop;
+			assert page(2) = x"FFFFFFFF" and page(511) = x"FFFFFFFF" report "the rest of the page" severity failure;
+			read_flash(1, 1); write_flash(1, 1, word or x"007FFFFF");
+			read_flash(1, 1); write_flash(1, 1, (word or x"00700000") and x"FFF00000");
+			read_flash(0, 1); assert word(1 downto 0) = "00" report "busy" severity failure;
+			expect(x"0000000000000000", "the control area");
+			page(0) := new0; page(1) := new1;
+			for i in 0 to 511 loop write_flash(i, 0, page(i)); end loop;
+			for i in 0 to 511 loop
+				read_flash(i, 0);
+				assert word = page(i) report "verify at " & integer'image(i) & ": " & to_hstring(word) severity failure;
+			end loop;
+			expect(new1 & new0, "stored");
+			-- and of 1.8, which knows from CAPABILITY2 that it needs only the two words
+			write_flash(0, 0, not new0); write_flash(1, 0, not new1);
+			read_flash(0, 0); assert word = not new0 report "word 0 of 1.8" severity failure;
+			read_flash(1, 0); assert word = not new1 report "word 1 of 1.8" severity failure;
+			write_flash(0, 0, new0); write_flash(1, 0, new1);
+			expect(new1 & new0, "stored by 1.8");
+			write_flash(16#2000#, 0, x"12345678"); write_flash(16#101#, 0, x"12345678"); -- a core update
+			expect(new1 & new0, "a write elsewhere");
+			live(old1, old0);                                 -- not in use yet
+			sta(16#D212#, 16#11#);                            -- an Apply
+			expect(new1 & new0, "Apply");
+
+			atari_reset; live(new1, new0); expect(new1 & new0, "after a reset");
+			sta(16#D20C#, 0);
+
+			-- stereo and mono: the defaults, and the settings stay
+			for m in 1 to 2 loop
+				mode_now <= m; atari_reset;
+				assert << signal .tb_pokeymax_atari.dut.core.config.post_divide_reg : std_logic_vector(7 downto 0) >> = old0(15 downto 8) report "just POKEYs" severity failure;
+				sta(16#D20C#, 16#3F#); write_flash(0, 0, x"55555555"); -- to POKEY
+				expect(new1 & new0, "just POKEYs");
+			end loop;
+			mode_now <= 0; atari_reset; live(new1, new0);
+			-- the config window has to be open
+			sta(16#D20C#, 0); write_flash(0, 0, x"55555555"); expect(new1 & new0, "window closed");
+
+			-- the firmware: 16 bits at a time, then all
+			host_data <= x"1111222233334444"; host_write <= "0100"; wait until rising_edge(clk); host_write <= "0000";
+			expect(new1(31 downto 16) & x"2222" & new0, "16 bits");
+			host_write <= "1111"; wait until rising_edge(clk); host_write <= "0000";
+			expect(x"1111222233334444", "64 bits");
+			atari_reset; live(x"11112222", x"33334444");
+			host_data <= (others => '0'); host_write <= "1111"; wait until rising_edge(clk); host_write <= "0000";
+			atari_reset; live(old1, old0);
+			sta(16#D20C#, 0);
+		end procedure;
 	begin
 		for i in 16#2000# to 16#3FFF# loop mem(i) := std_logic_vector(to_unsigned((i * 7 + i / 256) mod 256, 8)); end loop;
 		for i in 1 to 10 loop wait until rising_edge(clk); end loop;
 		if sdram_ready = '0' then wait until sdram_ready = '1'; end if;
 		for i in 1 to 600 loop wait until rising_edge(clk); end loop; -- the cache clears its tags
 		wait until rising_edge(clk);
+		power_n <= '1';
 		reset_n <= '1';
-		noise <= calm = 0;
+		noise <= calm = 0 and store = 0; -- a reset in the middle of an SDRAM access is not for this model
 		for i in 1 to 50 loop wait until rising_edge(clk); end loop;
+
+		if store = 1 then
+			store_test;
+			report "PASSED store";
+			stop <= true;
+			finish;
+		end if;
 
 		if mode /= 0 or fifo = 0 then
 			switches;
