@@ -60,6 +60,11 @@ PORT
 	VBXE_WRITE_ENABLE : out std_logic;
 	VBXE_SOFT_RESET : out std_logic; -- comes from any $8x write to GTIA
 
+	-- For the firmware's menu. HALT is its request to pause the 6502. VBXE_HIDE follows it when no access that could be to
+	-- VBXE's memory is going on. The 6502 has to stay paused until VBXE_HIDE is 0 again.
+	HALT : in std_logic := '0';
+	VBXE_HIDE : out std_logic;
+
 	-- VBXE MEMAC
 	memac_address : out std_logic_vector(15 downto 0);
 	memac_write_enable : out std_logic;
@@ -242,6 +247,8 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal ram_chip_select : std_logic;
 	signal sdram_chip_select : std_logic;
 	signal memac_chip_select : std_logic;
+	signal vbxe_hide_reg : std_logic;
+	signal vbxe_hide_next : std_logic;
 	
 --	signal sdram_request_next : std_logic;
 --	signal sdram_request_reg : std_logic;
@@ -345,6 +352,7 @@ BEGIN
 			antic_fetch_real_reg <= '0';	
 			pbi_cycle_reg <= '0';
 			sample_last_reg <= '0';
+			vbxe_hide_reg <= '0';
 
 			last_bus_reg <= (others=>'0');
 
@@ -371,6 +379,7 @@ BEGIN
 			antic_fetch_real_reg <= antic_fetch_real_next;
 			pbi_cycle_reg <= pbi_cycle_next;
 			sample_last_reg <= sample_last_next;
+			vbxe_hide_reg <= vbxe_hide_next;
 
 			last_bus_reg <= last_bus_next;
 
@@ -713,6 +722,16 @@ BEGIN
 	memac_antic_access <= antic_fetch_real_next;
 	memac_data_write <= data_write_next(7 downto 0);
 	memac_request <= memac_chip_select;
+
+	-- An access ends with the memory it started with, and the 6502's last one before a pause (CPU_FETCH) is still VBXE's
+	process(vbxe_hide_reg, state_next, HALT, VBXE_SWITCH, CPU_FETCH)
+	begin
+		vbxe_hide_next <= vbxe_hide_reg;
+		if (state_next = state_idle) then
+			vbxe_hide_next <= HALT and VBXE_SWITCH and (vbxe_hide_reg or not(CPU_FETCH));
+		end if;
+	end process;
+	VBXE_HIDE <= vbxe_hide_reg;
 
 	-- a little sdram glue - move to sdram wrapper? TODO
 	--SDRAM_REQUEST_COMPLETE <= (SDRAM_REPLY xnor sdram_request_reg) and not(start_request);

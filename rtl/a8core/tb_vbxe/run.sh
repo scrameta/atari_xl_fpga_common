@@ -1,5 +1,6 @@
 #!/bin/bash
-# GHDL 4.x test of the whole core with VBXE off and on. usage: ./run.sh
+# GHDL 4.x test of the whole core with VBXE off and on. usage: ./run.sh [menu]
+# menu: instead the firmware's menu while VBXE is in use, see tb_vbxe_menu
 # Takes a few minutes. GHDL=ghdl-gcc FLAGS=-Wc,-O1 is slower to compile and quicker to run.
 set -e
 cd "$(dirname "$0")/../.."
@@ -35,9 +36,14 @@ edit('a8core_vbxe_vbxe.vhdl',
 P
 cd $W
 $GHDL -i $O src/*
-$GHDL -m $O $FLAGS tb_vbxe
+top=tb_vbxe; runs=("-gsw=0" "-gsw=1")
+if [ "$1" = menu ]; then top=tb_vbxe_menu; runs=("-gsplit=0" "-gsplit=1" "-gsplit=0 -gturbo=16" "-gsplit=1 -gturbo=16"); fi
+$GHDL -m $O $FLAGS $top
 fail=0; pids=""
-for s in 0 1; do $GHDL -r $O tb_vbxe -gsw=$s --ieee-asserts=disable > log.$s 2>&1 & pids="$pids $!"; done
+n=0
+for g in "${runs[@]}"; do
+  n=$((n+1)); $GHDL -r $O $top $g --ieee-asserts=disable > log.$n 2>&1 & pids="$pids $!"
+done
 for p in $pids; do wait $p || fail=1; done
 grep -h "report note\|failure\|error" log.* || true
 [ $fail = 0 ] && echo "ALL PASSED" || { echo FAILED; exit 1; }
