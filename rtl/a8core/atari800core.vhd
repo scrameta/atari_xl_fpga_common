@@ -72,6 +72,10 @@ ENTITY atari800core IS
 		-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4.
 		POKEYMAX_SETTINGS : IN std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
 
+		-- What the user wants of it. After a change of the mode the core needs a reset
+		POKEYMAX_MODE : IN std_logic_vector(1 downto 0) := "00"; -- 0:PokeyMAX, 1:just two POKEYs, 2:just one
+		SIO_FIFO_SWITCH : IN std_logic := '1'; -- 0:as without sio_fifo
+
 		-- PIA
 		CA1_IN : IN STD_LOGIC; -- SIO Proceed
 		CB1_IN : IN STD_LOGIC; -- SIO IRQ
@@ -409,6 +413,7 @@ SIGNAL	POKEY_REQUEST :  STD_LOGIC;
 SIGNAL	POKEY_REQUEST_COMPLETE :  STD_LOGIC;
 SIGNAL	POKEY_ADDR :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	POKEY_WRITE_N :  STD_LOGIC;
+SIGNAL	COVOX_ON :  STD_LOGIC; -- at $D6xx
 
 -- PokeyMAX's sample RAM
 SIGNAL	SAMPLE_REQUEST :  STD_LOGIC;
@@ -578,6 +583,8 @@ BEGIN
 
 VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
 
+COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1));
+
 ANTIC_TURBO <= '0';
 
 PBI_WIDTH_8bit_ACCESS <= WIDTH_8bit_access;
@@ -683,6 +690,8 @@ PORT MAP(CLK => CLK,
 		 IRQ_N => POKEY_IRQ,
 		 PAL => PAL,
 		 SETTINGS => POKEYMAX_SETTINGS,
+		 MODE => POKEYMAX_MODE,
+		 SIO_FIFO_SWITCH => SIO_FIFO_SWITCH,
 		 SIO_RXD => SIO_RXD,
 		 SIO_TXD => SIO_TXD,
 		 SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
@@ -804,6 +813,7 @@ PORT MAP(CLK => CLK,
 		 GTIA_WR_ENABLE => GTIA_WRITE_ENABLE,
 		 POKEY_REQUEST => POKEY_REQUEST,
 		 POKEY_REQUEST_COMPLETE => POKEY_REQUEST_COMPLETE,
+		 COVOX_SWITCH => COVOX_ON,
 		 POKEY_ADDR => POKEY_ADDR,
 		 POKEY_WRITE_N => POKEY_WRITE_N,
 		 SAMPLE_RAM_REQUEST => SAMPLE_MMU_REQUEST,

@@ -59,6 +59,8 @@ PORT
 	WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	DATA_OUT : OUT STD_LOGIC_VECTOR(7 downto 0);
 
+	SIO_FIFO_ALLOW : IN STD_LOGIC := '1';                 -- 0: as without enable_sio_fifo
+
 	-- registers kept elsewhere
 	FLASH_REGS_DO : IN STD_LOGIC_VECTOR(7 downto 0);      -- B, D-F: config_flash
 	SIO_EXT_DO : IN STD_LOGIC_VECTOR(7 downto 0);         -- SIOBORDER, SIOCTL, SIODIV, SIOTHR: POKEY 1
@@ -397,7 +399,7 @@ BEGIN
 	capability2(0) <= to_sl(enable_amy=1) and restrict_capability_reg(5);
 	capability2(1) <= to_sl(enable_copper=1 and enable_sample=1) and restrict_capability_reg(4) and restrict2_reg;
 	capability2(2) <= to_sl(enable_sample=1 and sample_ram_size=65536); -- 64 KiB sample RAM
-	capability2(3) <= to_sl(enable_sio_fifo=1); -- SIO receive FIFO (not gated by RESTRICT)
+	capability2(3) <= to_sl(enable_sio_fifo=1) and SIO_FIFO_ALLOW; -- SIO receive FIFO (not gated by RESTRICT)
 	capability2(7 downto 4) <= (others=>'0');
 
 	-- read data
@@ -409,7 +411,7 @@ BEGIN
 		sid_type_reg,sid_auto_reg,sid_ext1_reg,sid_ext2_reg,mix_sel1_reg,mix_sel2_reg,
 		restrict_capability_reg,restrict2_reg,channel_en_reg,
 		capability_visible,capability2,
-		FLASH_REGS_DO,SIO_EXT_DO
+		FLASH_REGS_DO,SIO_EXT_DO,SIO_FIFO_ALLOW
 		)
 	begin
 		DATA_OUT <= (others=>'1');
@@ -506,7 +508,7 @@ BEGIN
 			DATA_OUT(4 downto 0) <= channel_en_reg;
 		end if;
 
-		if (enable_sio_fifo=1 and ADDR_DECODED(10)='1') then
+		if (enable_sio_fifo=1 and SIO_FIFO_ALLOW='1' and ADDR_DECODED(10)='1') then
 			DATA_OUT <= SIO_EXT_DO; -- SIOBORDER
 		end if;
 
@@ -526,7 +528,7 @@ BEGIN
 			if (ADDR_DECODED(1)='1') then
 				DATA_OUT <= "0000000" & restrict2_reg;
 			end if;
-			if (enable_sio_fifo=1 and (ADDR_DECODED(2)='1' or ADDR_DECODED(3)='1' or ADDR_DECODED(4)='1')) then
+			if (enable_sio_fifo=1 and SIO_FIFO_ALLOW='1' and (ADDR_DECODED(2)='1' or ADDR_DECODED(3)='1' or ADDR_DECODED(4)='1')) then
 				DATA_OUT <= SIO_EXT_DO; -- SIOCTL, SIODIV, SIOTHR
 			end if;
 		end if;
@@ -540,7 +542,7 @@ BEGIN
 	DETECT_RIGHT <= detect_right_reg;
 	PAL <= pal_reg;
 	PAL_STABLE <= pal_reg xnor pal_next;
-	SIO_FIFO_OFF <= sio_fifo_off_reg;
+	SIO_FIFO_OFF <= sio_fifo_off_reg or not(SIO_FIFO_ALLOW);
 	POST_DIVIDE <= post_divide_reg;
 	GTIA_ENABLE <= gtia_enable_reg;
 	ADC_VOLUME <= adc_volume_reg;

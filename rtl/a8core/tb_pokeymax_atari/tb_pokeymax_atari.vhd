@@ -4,6 +4,7 @@
 -- sample RAM and each value that reaches a channel must be the same.
 -- With own_port=1 the sample RAM is on its own port and bank of sdram_multiport instead, as with
 -- sample_ram_port=1 of atari800core. All the others go through sdram_cache to port 0, and there is a real SDRAM model.
+-- With mode or fifo not the default only what the user's switches change is checked.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -19,7 +20,9 @@ entity tb_pokeymax_atari is
 		own_port : natural := 0;
 		calm : natural := 0;                    -- 1: no ANTIC and DMA. Then the 6502 may never be late with own_port=1
 		sdram_max : natural := 14;              -- clocks for an SDRAM access
-		cycle_length : natural := 32
+		cycle_length : natural := 32;
+		mode : natural := 0;                    -- POKEYMAX_MODE: 1=two POKEYs, 2=one
+		fifo : natural := 1                     -- SIO_FIFO_SWITCH
 	);
 end entity;
 
@@ -53,6 +56,9 @@ architecture sim of tb_pokeymax_atari is
 	signal sdram_do : std_logic_vector(31 downto 0) := (others => 'X');
 	signal width_8, width_32 : std_logic;
 
+	signal mode_s : std_logic_vector(1 downto 0);
+	signal fifo_s, covox_s : std_logic;
+	signal audio_l, audio_r : std_logic_vector(15 downto 0);
 	signal pokey_request, pokey_write_n, pokey_ack : std_logic;
 	signal pokey_addr, pokey_do, cache_do : byte;
 	signal sr_request, sr_urgent, sr_ready, sr_write : std_logic;
@@ -98,6 +104,10 @@ begin
 		end if;
 	end process;
 
+	mode_s <= std_logic_vector(to_unsigned(mode, 2));
+	fifo_s <= '1' when fifo = 1 else '0';
+	covox_s <= '1' when mode = 0 else '0';           -- as in atari800core
+
 	decoder : entity work.address_decoder
 	generic map (covox => 1)
 	port map (
@@ -111,7 +121,7 @@ begin
 		ROM_DATA => x"00", GTIA_DATA => x"00", CACHE_GTIA_DATA => x"00", POKEY_DATA => pokey_do, CACHE_POKEY_DATA => cache_do,
 		ANTIC_DATA => x"00", CACHE_ANTIC_DATA => x"00", PIA_DATA => x"00", RAM_DATA => x"0000", PBI_DATA => x"00",
 		PBI_TAKEOVER => '0', RAM_REQUEST_COMPLETE => '1', ROM_REQUEST_COMPLETE => '1', PBI_REQUEST_COMPLETE => '1',
-		POKEY_REQUEST_COMPLETE => pokey_ack, PORTB => x"FF", rom_in_ram => '1', cart_select => "000000", ram_select => "000",
+		POKEY_REQUEST_COMPLETE => pokey_ack, COVOX_SWITCH => covox_s, PORTB => x"FF", rom_in_ram => '1', cart_select => "000000", ram_select => "000",
 		CART_RD5 => '0', PBI_MPD_N => '1',
 		MEMORY_DATA => memory_data, MEMORY_READY_ANTIC => ready_antic, MEMORY_READY_DMA => ready_dma, MEMORY_READY_CPU => ready_cpu,
 		POKEY_REQUEST => pokey_request, POKEY_ADDR => pokey_addr, POKEY_WRITE_N => pokey_write_n,
@@ -122,15 +132,15 @@ begin
 
 	dut : entity work.pokeymax_atari
 	generic map (cycle_length => cycle_length, pokeys => 2, enable_covox => 1, enable_psg => 1, enable_sample => 1,
-		enable_copper => 1, sample_ram_fast_bits => fast_bits)
+		enable_copper => 1, enable_sio_fifo => 1, sample_ram_fast_bits => fast_bits)
 	port map (
 		CLK => clk, RESET_N => reset_n, ENABLE_CYCLE => enable,
 		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => write_data(7 downto 0),
 		ACK => pokey_ack, DATA_OUT => pokey_do, CACHE_DATA_OUT => cache_do, IRQ_N => open,
-		PAL => '1', SETTINGS => settings,
+		PAL => '1', SETTINGS => settings, MODE => mode_s, SIO_FIFO_SWITCH => fifo_s,
 		SIO_RXD => '1', SIO_TXD => open, SIO_CLOCKIN_IN => '1', SIO_CLOCKIN_OUT => open, SIO_CLOCKIN_OE => open, SIO_CLOCKOUT => open,
 		KEYBOARD_SCAN => open, KEYBOARD_RESPONSE => "11", POT_IN => x"00", POT_RESET => open,
-		GTIA_SOUND => '0', SIO_AUDIO => x"00", AUDIO_L => open, AUDIO_R => open,
+		GTIA_SOUND => '0', SIO_AUDIO => x"00", AUDIO_L => audio_l, AUDIO_R => audio_r,
 		SAMPLE_RAM_REQUEST => sr_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_READY => sr_ready, SAMPLE_RAM_ADDR => sr_addr,
 		SAMPLE_RAM_WRITE_ENABLE => sr_write, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READ_DATA => sr_read_data);
 
@@ -434,6 +444,69 @@ begin
 				end case;
 			end loop;
 		end procedure;
+		-- the last write to a register of POKEY 1 or 2, from the freezer's copy
+		procedure mirror(ad : natural; d : natural; what : string) is
+		begin
+			cpu(ad, false);
+			assert unsigned(memory_data(15 downto 8)) = d report what & ": " & to_hstring(memory_data(15 downto 8)) severity failure;
+		end procedure;
+		procedure border(d : natural; what : string) is
+		begin
+			for i in 1 to 4 loop wait until rising_edge(clk); end loop;
+			n := to_integer(unsigned(<< signal .tb_pokeymax_atari.dut.core.pokey1.fifo_on.border_reg : std_logic_vector(5 downto 0) >>));
+			assert n = d report what & ": the border is " & integer'image(n) severity failure;
+		end procedure;
+		-- what the user's switches change
+		procedure switches is
+			variable high : integer := -32768;
+			variable low : integer := 32767;
+		begin
+			border(16 * fifo, "after reset");
+			sta(16#D200#, 16#55#); sta(16#D210#, 16#66#);
+			mirror(16#D210#, 16#66#, "$D210");
+			if mode = 2 then mirror(16#D200#, 16#66#, "one POKEY, everywhere");
+			else mirror(16#D200#, 16#55#, "two POKEYs"); end if;
+
+			if mode = 0 then
+				check(16#D20C#, 1);
+				sta(16#D20C#, 16#3F#);
+				cpu(16#D220#, false);
+				assert v(3) = fifo_s report "CAPABILITY2" severity failure;
+				check(16#D21A#, 16#10# * fifo + 16#FF# * (1 - fifo));
+				sta(16#D210#, 16#30#); border(16 * fifo, "the setting"); -- a program that writes FIFO on
+				sta(16#D21A#, 16#08#); border(8 * fifo, "SIOBORDER");
+				sta(16#D20C#, 0);
+			else
+				-- no config, and nothing but POKEY
+				check(16#D20C#, 16#FF#); check(16#D21C#, 16#FF#);
+				sta(16#D20C#, 16#3F#);
+				check(16#D20C#, 16#FF#); 
+				sta(16#D217#, 16#3F#);                        -- would be RESTRICT
+				sta(16#D200#, 16#11#); sta(16#D210#, 16#12#);
+				if mode = 2 then mirror(16#D200#, 16#12#, "still one POKEY");
+				else mirror(16#D200#, 16#11#, "still two POKEYs"); mirror(16#D210#, 16#12#, "still two POKEYs"); end if;
+				-- the other chips' places are POKEY 1's
+				a := 16#D220#;
+				while a < 16#D300# loop
+					sta(a, a / 16 mod 256); mirror(16#D200#, a / 16 mod 256, "$" & to_hstring(to_unsigned(a, 16)));
+					a := a + 16;
+				end loop;
+				-- and there is no covox at $D6xx, which would be a write to POKEY 1
+				sta(16#D200#, 16#21#); sta(16#D600#, 16#77#); mirror(16#D200#, 16#21#, "covox");
+			end if;
+			-- the FIFO's own command works without the config
+			sta(16#D20C#, 16#85#); border(5 * fifo, "$D20C");
+
+			-- POKEY 1 plays, and with one POKEY it is the same on both sides
+			sta(16#D208#, 0); sta(16#D20F#, 3); sta(16#D200#, 2); sta(16#D201#, 16#AF#);
+			for i in 1 to 60000 loop
+				wait until rising_edge(clk);
+				high := maximum(high, to_integer(signed(audio_l)));
+				low := minimum(low, to_integer(signed(audio_l)));
+				assert mode /= 2 or audio_l = audio_r report "left and right" severity failure;
+			end loop;
+			assert high - low > 100 report "no sound: " & integer'image(low) & " to " & integer'image(high) severity failure;
+		end procedure;
 	begin
 		for i in 16#2000# to 16#3FFF# loop mem(i) := std_logic_vector(to_unsigned((i * 7 + i / 256) mod 256, 8)); end loop;
 		for i in 1 to 10 loop wait until rising_edge(clk); end loop;
@@ -443,6 +516,13 @@ begin
 		reset_n <= '1';
 		noise <= calm = 0;
 		for i in 1 to 50 loop wait until rising_edge(clk); end loop;
+
+		if mode /= 0 or fifo = 0 then
+			switches;
+			report "PASSED mode " & integer'image(mode) & " fifo " & integer'image(fifo);
+			stop <= true;
+			finish;
+		end if;
 
 		-- the settings from the port, with the machine's PAL
 		check(16#D20C#, 1);

@@ -41,7 +41,10 @@ ENTITY atari800core_simple_sdram is
 		stereo : integer := 1;
 
 		-- resistor ladder style 8-bit sample thing
-		covox : integer := 1
+		covox : integer := 1;
+
+		-- 1:SIO FIFO in the first POKEY, see atari800core
+		sio_fifo : integer := 0
 	);
 	PORT
 	(
@@ -152,6 +155,8 @@ ENTITY atari800core_simple_sdram is
 		THROTTLE_COUNT_6502 : in std_logic_vector(5 downto 0); -- standard speed is cycle_length-1
 		emulated_cartridge_select: in std_logic_vector(5 downto 0);
 		freezer_enable: in std_logic := '0';
+		POKEYMAX_MODE : in std_logic_vector(1 downto 0) := "00"; -- 0:all there is, 1:just two POKEYs, 2:just one. Needs a reset
+		SIO_FIFO_SWITCH : in std_logic := '1'; -- 0:as without sio_fifo
 		freezer_activate: in std_logic := '0';
 		atari800mode: in std_logic := '0'
 	);
@@ -323,6 +328,7 @@ atari800xl : entity work.atari800core
 		low_memory => low_memory,
 		stereo => stereo,
 		covox => covox,
+		sio_fifo => sio_fifo,
 		internal_ram => internal_ram
 	)
 	PORT MAP
@@ -434,6 +440,8 @@ atari800xl : entity work.atari800core
 		HALT => HALT,
 		TURBO_VBLANK_ONLY => TURBO_VBLANK_ONLY,
 		freezer_enable => freezer_enable,
+		POKEYMAX_MODE => POKEYMAX_MODE,
+		SIO_FIFO_SWITCH => SIO_FIFO_SWITCH,
 		freezer_activate => freezer_activate,
 		atari800mode => atari800mode
 	);
