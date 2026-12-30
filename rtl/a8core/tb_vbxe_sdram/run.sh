@@ -1,6 +1,7 @@
 #!/bin/bash
-# GHDL 4.x test of the whole core with VBXE in SDRAM. usage: ./run.sh. Needs ca65 and ld65 of cc65
+# GHDL 4.x test of the whole core with VBXE in SDRAM. usage: ./run.sh [torture]. Needs ca65 and ld65 of cc65
 # Takes one to two hours, and 4 CPUs. First tb_vbxe_ports, a few minutes, which has only the memory. GHDL=ghdl-gcc FLAGS=-Wc,-O1 is slower to compile and quicker to run.
+# torture: instead testbench/vbxe_torture's program, with PokeyMAX's sample engine in the same SDRAM. About half an hour
 set -e
 cd "$(dirname "$0")/../.."
 GHDL=${GHDL:-ghdl}
@@ -34,15 +35,23 @@ edit('a8core_vbxe_vbxe.vhdl',
 				if gtia_hpos = x"BC" then xdl_field_end <= '1'; end if;""", 1))
 P
 ca65 -o $W/program.o a8core/tb_vbxe_sdram/program.s; ld65 -t none -S 49152 -o $W/program.bin $W/program.o
+T=../testbench/vbxe_torture
+ca65 -D SIM=1 -o $W/torture.o $T/torture.s; ld65 -C $T/sim.cfg -o $W/torture.bin $W/torture.o
+ca65 -D SIM=1 -D WRONG_PIXEL=1 -o $W/wrong.o $T/torture.s; ld65 -C $T/sim.cfg -o $W/wrong.bin $W/wrong.o
 cd $W
 $GHDL -i $O src/*
+top=tb_vbxe_sdram; runs=("-gturbo=1" "-gturbo=1 -gsample_period=12" "-gturbo=8" "-gturbo=32")
+if [ "$1" = torture ]; then
+  top=tb_vbxe_torture; runs=("-gturbo=1" "-gturbo=2 -grounds=12" "-gturbo=32 -grounds=40" "-gturbo=32 -gprogram=wrong.bin -gwrong_pixel=true")
+else
 $GHDL -m $O $FLAGS tb_vbxe_ports
 $GHDL -r $O tb_vbxe_ports --ieee-asserts=disable
-$GHDL -m $O $FLAGS tb_vbxe_sdram
+fi
+$GHDL -m $O $FLAGS $top
 fail=0; pids=""
 n=0
-for g in "-gturbo=1" "-gturbo=1 -gsample_period=12" "-gturbo=8" "-gturbo=32"; do
-  n=$((n+1)); $GHDL -r $O tb_vbxe_sdram $g --ieee-asserts=disable > log.$n 2>&1 & pids="$pids $!"
+for g in "${runs[@]}"; do
+  n=$((n+1)); $GHDL -r $O $top $g --ieee-asserts=disable > log.$n 2>&1 & pids="$pids $!"
 done
 for p in $pids; do wait $p || fail=1; done
 grep -h "report note\|failure\|error" log.* || true
