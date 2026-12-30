@@ -44,7 +44,18 @@ ENTITY atari800core_simple_sdram is
 		covox : integer := 1;
 
 		-- 1:SIO FIFO in the first POKEY, see atari800core
-		sio_fifo : integer := 0
+		sio_fifo : integer := 0;
+
+		-- the rest of PokeyMAX, see atari800core. sid and amy need cycle_length 32
+		quad : integer := 0;
+		sid : integer := 0;
+		psg : integer := 0;
+		sample : integer := 0;
+		copper : integer := 0; -- needs sample
+		amy : integer := 0;
+		audio_routing : integer := 0;
+		sample_ram_port : integer := 0; -- 1:the sample RAM is on the ports SAMPLE_RAM_*, see sdram_atari
+		pokeymax_version : string := "ATARI   "
 	);
 	PORT
 	(
@@ -129,6 +140,14 @@ ENTITY atari800core_simple_sdram is
 		SDRAM_16BIT_WRITE_ENABLE : out std_logic;
 		SDRAM_8BIT_WRITE_ENABLE : out std_logic;
 		SDRAM_REFRESH : out std_logic;
+
+		-- PokeyMAX's sample RAM, with sample_ram_port=1
+		SAMPLE_RAM_REQUEST : out std_logic;
+		SAMPLE_RAM_ADDR : out std_logic_vector(15 downto 0);
+		SAMPLE_RAM_WRITE_ENABLE : out std_logic;
+		SAMPLE_RAM_WRITE_DATA : out std_logic_vector(7 downto 0);
+		SAMPLE_RAM_READY : in std_logic := '0';
+		SAMPLE_RAM_READ_DATA : in std_logic_vector(7 downto 0) := (others=>'0');
 
 		-- DMA memory map differs
 		-- e.g. some special addresses to read behind hardware registers
@@ -329,6 +348,16 @@ atari800xl : entity work.atari800core
 		stereo => stereo,
 		covox => covox,
 		sio_fifo => sio_fifo,
+		quad => quad,
+		sid => sid,
+		psg => psg,
+		sample => sample,
+		copper => copper,
+		amy => amy,
+		audio_routing => audio_routing,
+		sample_ram_port => sample_ram_port,
+		sample_ram_fast_bits => 11*copper, -- 2K in block RAM for the copper
+		pokeymax_version => pokeymax_version,
 		internal_ram => internal_ram
 	)
 	PORT MAP
@@ -410,6 +439,13 @@ atari800xl : entity work.atari800core
 		SDRAM_WRITE_ENABLE => SDRAM_WRITE_ENABLE,
 		SDRAM_ADDR => SDRAM_ADDR,
 		SDRAM_DO => SDRAM_DO,
+
+		SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
+		SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+		SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+		SAMPLE_RAM_READ_DATA => SAMPLE_RAM_READ_DATA,
 
 		RAM_ADDR => RAM_ADDR,
 		RAM_DO => RAM_DO,

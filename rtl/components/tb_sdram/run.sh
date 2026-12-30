@@ -14,6 +14,8 @@ for s in $(seq 1 ${1:-2}); do start -gseed=$s; done
 start -gseed=21 -gpaced=1 -glimit=24 -gaccesses=15000
 start -gseed=22 -gpaced=1 -glimit=24 -gaccesses=15000 -gfast_command=0
 start -gseed=11 -gfast_command=0
+start -gseed=13 -gfast_command=0 -gregistered=1
+start -gseed=23 -gpaced=1 -glimit=25 -gaccesses=15000 -gfast_command=0 -gregistered=1
 start -gseed=12 -grow_width=12 -gcolumn_width=8 -gaccesses=5000
 wait
 for i in $(seq 1 $n); do cat name.$i; sed 's/^.*(report note): //' log.$i | grep -v @0ms; done
