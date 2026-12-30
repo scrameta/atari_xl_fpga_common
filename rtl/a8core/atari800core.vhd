@@ -341,6 +341,10 @@ signal VIDEO_B_WIDE : std_logic_vector(7 downto 0);
 
 -- VBXE basic interface
 SIGNAL VBXE_ON : STD_LOGIC; -- built in and switched on
+SIGNAL VBXE_HIDE : STD_LOGIC; -- the firmware's menu is shown: GTIA's picture and the Atari's memory, as without VBXE. It keeps its state
+SIGNAL VBXE_VISIBLE : STD_LOGIC; -- on and not hidden
+SIGNAL VBXE_XCOLOR_GTIA : STD_LOGIC;
+SIGNAL PAUSE_6502 : STD_LOGIC;
 SIGNAL GTIA_VBXE_COLOUR_CLOCK : STD_LOGIC;
 SIGNAL VBXE_SOFT_RESET : STD_LOGIC;
 SIGNAL VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
@@ -379,6 +383,8 @@ signal GTIA_PF3_OUT : std_logic_vector(7 downto 0);
 signal VBXE_XCOLOR : std_logic;
 signal CLIP_SIDES_GTIA : std_logic;
 signal XCOLOR_GTIA : std_logic;
+signal CLIP_SIDES_MERGED : std_logic; -- VBXE's, or the user's while it is hidden
+signal XCOLOR_MERGED : std_logic;
  
 -- VBXE palette
 signal VBXE_PF_PALETTE : std_logic_vector(1 downto 0);
@@ -470,6 +476,7 @@ generic (
 port (
 	clk : in std_logic;
 	enable : in std_logic;
+	hide : in std_logic := '0';
 	ver_127 : in std_logic := '0';
 	turbo : in std_logic := '0';
 	gtia_clip_in : in std_logic := '0';
@@ -582,6 +589,8 @@ constant pokeys : integer := number_of_pokeys;
 BEGIN 
 
 VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
+VBXE_VISIBLE <= VBXE_ON and not(VBXE_HIDE);
+PAUSE_6502 <= HALT or VBXE_HIDE;
 
 COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1));
 
@@ -611,7 +620,7 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
 		 MEMORY_WAIT_CPU => PBI_CPU_WAIT,
 		 ANTIC_REFRESH => ANTIC_REFRESH_CYCLE,
-		 PAUSE_6502 => HALT,
+		 PAUSE_6502 => PAUSE_6502,
 		 THROTTLE_COUNT_6502 => THROTTLE_COUNT_6502_ADJ,
 		 ANTIC_ENABLE_179 => ANTIC_ENABLE_179,
 		 oldcpu_enable => ENABLE_179_MEMWAIT,
@@ -858,6 +867,8 @@ PORT MAP(CLK => CLK,
 		 CACHE_VBXE_DATA => CACHE_VBXE_DO,
 		 VBXE_WRITE_ENABLE => VBXE_WRITE_ENABLE,
 		 VBXE_SOFT_RESET => VBXE_SOFT_RESET,
+		 HALT => HALT,
+		 VBXE_HIDE => VBXE_HIDE,
 		 memac_address => memac_address,
 		 memac_write_enable => memac_write_enable,
 		 memac_cpu_access => memac_cpu_access,
@@ -892,8 +903,8 @@ PORT MAP(CLK => CLK,
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
 		 PAL => PAL,
-		 CLIP_SIDES => CLIP_SIDES_GTIA,
-		 GTIA_XCOLOR => XCOLOR_GTIA,
+		 CLIP_SIDES => CLIP_SIDES_MERGED,
+		 GTIA_XCOLOR => XCOLOR_MERGED,
 		 ENABLE_179 => ANTIC_ENABLE_179,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_HIGHRES => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
@@ -915,7 +926,7 @@ PORT MAP(CLK => CLK,
 		 GTIA_COLOUR_OUT => GTIA_COLOUR,
 		 DATA_OUT => GTIA_DO,
 		 COLOUR_CLOCK_VBXE => GTIA_VBXE_COLOUR_CLOCK,
-		 VBXE_XCOLOR => VBXE_XCOLOR,
+		 VBXE_XCOLOR => VBXE_XCOLOR_GTIA,
 		 GTIA_HIGHRES_OUT => GTIA_HIGHRES_OUT,
 		 GTIA_HIGHRES_IN => GTIA_HIGHRES_IN,
 		 GTIA_ACTIVE_HR_OUT => GTIA_ACTIVE_HR_OUT,
@@ -939,7 +950,10 @@ PORT MAP(CLK => CLK,
 		 VBXE_PALETTE_OUT => VBXE_PALETTE);
 
 GTIA_SOUND <= CONSOL_OUT(3);
-GTIA_VBXE_COLOUR_CLOCK <= VBXE_ON and ANTIC_VBXE_COLOUR_CLOCK_OUT;
+GTIA_VBXE_COLOUR_CLOCK <= VBXE_VISIBLE and ANTIC_VBXE_COLOUR_CLOCK_OUT;
+VBXE_XCOLOR_GTIA <= VBXE_XCOLOR and not(VBXE_HIDE);
+CLIP_SIDES_MERGED <= GTIA_CLIP_SIDES when VBXE_HIDE='1' else CLIP_SIDES_GTIA;
+XCOLOR_MERGED <= GTIA_XCOLOR when VBXE_HIDE='1' else XCOLOR_GTIA;
 
 gen_vbxe_on : if enable_vbxe=1 generate
 	signal VIDEO_R_VBXE : std_logic_vector(7 downto 0);
@@ -956,6 +970,7 @@ GENERIC MAP (cycle_length => cycle_length, atmap_bram => true, palette_path => v
 PORT MAP(
 	CLK => CLK,
 	ENABLE => VBXE_ON,
+	HIDE => VBXE_HIDE,
 	VER_127 => VBXE_VER_127,
 	TURBO => VBXE_TURBO,
 	GTIA_CLIP_IN => GTIA_CLIP_SIDES,
@@ -1041,7 +1056,7 @@ PORT MAP(
 	VSYNC => GTIA_VSYNC,
 	GTIA_HPOS => GTIA_HPOS);
 
-	memac_check <= VBXE_MEMAC_CHECK and VBXE_ON;
+	memac_check <= VBXE_MEMAC_CHECK and VBXE_VISIBLE;
 
 	vbxe_mirror : entity work.reg_file
 	generic map(BYTES=>32,WIDTH=>5)
@@ -1056,9 +1071,9 @@ PORT MAP(
 	vbxe_gtia_palette : entity work.gtia_palette
 		port map (PAL=>PAL, ATARI_COLOUR=>VBXE_COLOUR, R_next=>VIDEO_R_GTIA, G_next=>VIDEO_G_GTIA, B_next=>VIDEO_B_GTIA);
 
-	VIDEO_R_WIDE <= VIDEO_R_VBXE when VBXE_ON = '1' else VIDEO_R_GTIA;
-	VIDEO_G_WIDE <= VIDEO_G_VBXE when VBXE_ON = '1' else VIDEO_G_GTIA;
-	VIDEO_B_WIDE <= VIDEO_B_VBXE when VBXE_ON = '1' else VIDEO_B_GTIA;
+	VIDEO_R_WIDE <= VIDEO_R_VBXE when VBXE_VISIBLE = '1' else VIDEO_R_GTIA;
+	VIDEO_G_WIDE <= VIDEO_G_VBXE when VBXE_VISIBLE = '1' else VIDEO_G_GTIA;
+	VIDEO_B_WIDE <= VIDEO_B_VBXE when VBXE_VISIBLE = '1' else VIDEO_B_GTIA;
 end generate;
 
 gen_vbxe_off : if enable_vbxe=0 generate

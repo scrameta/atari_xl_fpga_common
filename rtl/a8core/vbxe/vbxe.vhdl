@@ -32,6 +32,7 @@ generic (
 port (
 	clk : in std_logic;
 	enable : in std_logic;
+	hide : in std_logic := '0'; -- its picture isn't shown (the firmware's menu is), so nothing can collide with it
 	ver_127 : in std_logic := '0';
 	turbo : in std_logic := '0';
 	gtia_clip_in : in std_logic := '0';
@@ -445,7 +446,7 @@ signal colclear : std_logic;
 begin
 
 process(gtia_pf0,gtia_pf1,gtia_pf2,gtia_pf3,gtia_highres,gtia_active_hr,gtia_prior,gtia_prior_raw,
-	enable,xdl_active_reg,xdl_map_live_reg,xdl_map_wd_reg,xdl_map_sindex_reg,xdl_map_buffer_data_out,
+	enable,hide,xdl_active_reg,xdl_map_live_reg,xdl_map_wd_reg,xdl_map_sindex_reg,xdl_map_buffer_data_out,
 	xdl_ov_pal_reg,gtia_palette_reg,xdl_pf_pal_reg,xdl_pf_pal_set_reg,xdl_gp_reg,xdl_ov_text_reg,xdl_pixels_reg,xdl_ptrans_reg,xdl_pixel_sindex_reg,
 	p0_reg,p1_reg,p2_reg,p3_reg,xdl_map_buffer_index_reg,coldetect_reg,colclear,gtia_hpos,xdl_map_active_reg,
 	xdl_mapscr_h_reg,xdl_ov_active_reg,xdl_ovscr_h_reg,video_clock_antic_highres,xdl_ov_live_reg,
@@ -582,7 +583,7 @@ begin
 		if (xdl_ov_live_reg = '1') and (or_reduce(gtia_prior and ov_prior) = '1') then
 			xdl_ov_pixel <= xdl_pixels_reg(xdl_pixel_sindex_reg);
 			xdl_ov_pixel_active <= not(xdl_ptrans_reg(xdl_pixel_sindex_reg));
-			if xdl_ptrans_reg(xdl_pixel_sindex_reg) = '0' then
+			if (xdl_ptrans_reg(xdl_pixel_sindex_reg) = '0') and (hide = '0') then
 				if colmask_reg(to_integer(unsigned(xdl_pixels_reg(xdl_pixel_sindex_reg)(7 downto 5)))) = '1' then
 					coldetect_next <= coldetect_reg or ((xdl_map_buffer_data_out(27) and xdl_map_active_reg) & gtia_prior(6 downto 0));
 				end if;
