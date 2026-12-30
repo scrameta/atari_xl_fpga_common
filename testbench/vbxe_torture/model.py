@@ -120,7 +120,7 @@ class Atari:
             if f & 2048: take(1); prior = take(1)
             for y in range(h if prior else 0):
                 line = self.vram[adr+y//(8 if text else 1)*step:][:336 if not text else 168]
-                if text: line = [c & 0x7F for c in line[1::2]]
+                if text: line = [p for c in line[1::2] for p in (c & 0x7F, c if c & 0x80 else 0)]
                 line = bytes(line)
                 if self.chance('picture', 3000): line = b'\x91'+line[1:]
                 if any(c and self.v[0x49] >> (c >> 5) & 1 for c in set(line)): self.collision |= 1

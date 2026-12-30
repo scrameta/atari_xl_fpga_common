@@ -2,7 +2,7 @@
 ;   1 four channels of samples: the bytes that play are read back ($D280-$D283)
 ;   2 ADPCM: a channel's decoded values must be the same each time
 ;   3 sample RAM: written and read by the 6502, and what the channels play is still there
-;   4 VBXE's picture: only pixels of $20-$3F are allowed, others set the collision register ($D64A)
+;   4 VBXE's picture: only pixels of $20-$3F are allowed (and $A0-$BF, behind the text), others set the collision register ($D64A)
 ;   5 blitter: copies in several ways, each compared with XOR and the collision code ($D650)
 ;   6 MEMAC: VBXE's memory written and read by the 6502. ANTIC also has 10 lines of text there
 ;   7 RAM: $4000-$7FFF, and the four banks of a 130XE if they are there
@@ -60,6 +60,7 @@ DMACTL = $D400
 CHACTL = $D401
 DLIST = $D402
 CHBASE = $D409
+FONT = $E000
 WSYNC = $D40A
 VCOUNT = $D40B
 NMIEN = $D40E
@@ -1128,7 +1129,7 @@ vblank3: pla
 find_hardware:
 	jsr text
 	.word screen
-	scr "VBXE + SAMPLES TORTURE TEST 1.2", 0
+	scr "VBXE + SAMPLES TORTURE TEST 1.3", 0
 	lda V_CONTROL
 	cmp #$10
 	beq vbxe_ok
@@ -1274,21 +1275,20 @@ vbxe1:	lda lists,x
 	sta window+v_lists+$100,x
 	lda xdl,x
 	sta window+v_xdl,x
-	txa                   ; font: all different
-	eor rnd,x
+	lda FONT,x            ; the OS's font, and the same inverse
 	sta window+v_font,x
-	lda rnd,x
-	sta window+v_font+$100,x
-	asl
-	sta window+v_font+$200,x
-	eor #$99
-	sta window+v_font+$300,x
-	lsr
+	eor #$FF
 	sta window+v_font+$400,x
-	eor #$66
+	lda FONT+$100,x
+	sta window+v_font+$100,x
+	eor #$FF
 	sta window+v_font+$500,x
-	txa
+	lda FONT+$200,x
+	sta window+v_font+$200,x
+	eor #$FF
 	sta window+v_font+$600,x
+	lda FONT+$300,x
+	sta window+v_font+$300,x
 	eor #$FF
 	sta window+v_font+$700,x
 	inx
@@ -1300,19 +1300,29 @@ vbxe2:	txa                   ; ramp of 512: $20-$3F
 	ora #$20
 	sta window,x
 	sta window+$100,x
-	txa                   ; text: characters, and attributes $20-$3F
+	txa                   ; text: characters in order, and attributes $B0-$BF: $30-$3F on $B0-$BF
 	lsr
-	bcc vbxe3
-	and #$1F
-	ora #$20
-	bne vbxe4
-vbxe3:	lda rnd,x
+	bcc vbxe4
+	lsr
+	and #$0F
+	ora #$B0
 vbxe4:	sta window+(v_text&$FFF),x
 	sta window+(v_text&$FFF)+$100,x
 	sta window+(v_text&$FFF)+$200,x
 	sta window+(v_text&$FFF)+$300,x
 	inx
 	bne vbxe2
+	ldx #0                ; the first line has words
+	ldy #0
+vbxe11:	lda overlay_text,y
+	sec
+	sbc #1
+	sta window+(v_text&$FFF),x
+	inx
+	inx
+	iny
+	cpy #42
+	bne vbxe11
 	set V_MEMS, $88       ; the first cells of the map: PF0, PF1, PF2, attributes
 	ldx #0
 vbxe5:	lda #0
@@ -1351,7 +1361,7 @@ vbxe7:	txa
 	set V_BLIT+2, 0
 	set V_BUSY, 1
 	jsr blit_wait
-	; palette 1: $20-$3F blue and green, all others red
+	; palette 1: $20-$3F blue and green, $A0-$BF black, all others red
 	set V_CSEL, 0
 	set V_CSEL+1, 1
 	tax
@@ -1360,11 +1370,16 @@ vbxe8:	txa
 	and #$E0
 	cmp #$20
 	beq vbxe9
-	set $D646, $FF
+	cmp #$A0
+	beq vbxe12
+	lda #$FF
+vbxe12a: sta $D646
 	lda #0
 	sta $D647
 	sta $D648
 	beq vbxe10
+vbxe12:	lda #0
+	beq vbxe12a
 vbxe9:	set $D646, 0
 	txa
 	and #$1F
@@ -1386,7 +1401,7 @@ vbxe10:	inx
 	sta V_PRIOR+1
 	sta V_PRIOR+2
 	sta V_PRIOR+3
-	set V_COLMASK, $FD    ; all but $20-$3F
+	set V_COLMASK, $DD    ; all but $20-$3F and $A0-$BF
 	set V_MEMB, $54       ; ANTIC has $50000-$53FFF at $4000-$7FFF
 	set $D654, 0
 	rts
@@ -1432,6 +1447,8 @@ show_high:
 	.repeat TESTS, i
 	.byte >(screen+160+i*40)
 	.endrepeat
+overlay_text:
+	scr "OVERLAY TEXT: THIS MUST BE EASY TO READ.  "
 name0:	scr "1 SAMPLES  O "
 name1:	scr "2 ADPCM    O "
 name2:	scr "3 SAMP.RAM O "
@@ -1493,7 +1510,7 @@ xdl:	.word gmon+mapoff+rptl+ovadr+ovatt             ; 136 lines, fetched but beh
 	.faraddr v_map
 	.word 172
 	.byte 0, 0, 7, 0, $12, $FF
-	.word last+tmon+rptl+ovadr+chbase+ovatt        ; 3 lines of text
+	.word last+tmon+mapoff+rptl+ovadr+chbase+ovatt        ; 3 lines of text
 	.byte 23
 	.faraddr v_text
 	.word 168
