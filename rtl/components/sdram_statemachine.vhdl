@@ -15,7 +15,8 @@ generic
 	ADDRESS_WIDTH : natural := 22;
 	ROW_WIDTH : natural := 12;
 	AP_BIT : natural := 10;
-	COLUMN_WIDTH : natural := 8
+	COLUMN_WIDTH : natural := 8;
+	REFRESH_CLOCKS : natural := 768 -- of CLK_SDRAM. One refresh is due each of these, up to 2048. 8192 in 64ms is 886 at 113.4MHz, less some for late ones
 );
 PORT 
 ( 
@@ -112,15 +113,23 @@ ARCHITECTURE vhdl OF sdram_statemachine IS
 	signal delay_reg : std_logic_vector(13 downto 0);
 	
 	signal cycles_since_refresh_next : std_logic_vector(10 downto 0);
-	signal cycles_since_refresh_reg : std_logic_vector(10 downto 0); -- we expect a refresh about every 2000 cycles (approx 8ns each) - if this overflows we store the pending refresh below
+	signal cycles_since_refresh_reg : std_logic_vector(10 downto 0); -- at REFRESH_CLOCKS another refresh is due and we store the pending refresh below
 	
 	signal refresh_pending_next : std_logic_vector(11 downto 0);
-	signal refresh_pending_reg : std_logic_vector(11 downto 0); -- valid to do all 4096 once per 64ms
+	signal refresh_pending_reg : std_logic_vector(11 downto 0); -- valid to do them late, as long as all rows are done once per 64ms
 	
 	signal suggest_refresh : std_logic; -- i.e. do we have any pending?
-	signal force_refresh : std_logic; -- i.e. do we NEED to refresh - up to 64ms...
-	signal require_refresh : std_logic; -- i.e. we NEED to refresh or we have some pending and the client says it is a good time	
+	signal require_refresh : std_logic; -- i.e. we have some pending and the client says it is a good time, or it is stopped
 	signal refreshing_now : std_logic;
+	signal another_refresh : std_logic; -- i.e. one more is due
+	
+	signal refresh_window_next : std_logic_vector(5 downto 0);
+	signal refresh_window_reg : std_logic_vector(5 downto 0); -- cycles since the start of antic's refresh cycle, which has 64
+	signal refresh_window_open : std_logic; -- i.e. a refresh that starts now is done before antic's refresh cycle ends
+	
+	signal antic_silent_next : std_logic_vector(5 downto 0);
+	signal antic_silent_reg : std_logic_vector(5 downto 0); -- refreshes that came due since antic's last refresh cycle
+	signal antic_stopped : std_logic; -- i.e. held in reset. When it runs it has a refresh cycle on each line, so at most 9 come due
 	
 	signal idle_priority : std_logic_vector(3 downto 0);
 
@@ -203,6 +212,8 @@ BEGIN
 			delay_reg <= (others=>'0');
 			refresh_pending_reg <= (others=>'0');
 			cycles_since_refresh_reg <= (others=>'0');
+			refresh_window_reg <= (others=>'0');
+			antic_silent_reg <= (others=>'0');
 			data_out_reg <= (others=>'0');
 			reply_reg <= '0';
 			
@@ -225,6 +236,8 @@ BEGIN
 			delay_reg <= delay_next;
 			refresh_pending_reg <= refresh_pending_next;
 			cycles_since_refresh_reg <= cycles_since_refresh_next;
+			refresh_window_reg <= refresh_window_next;
+			antic_silent_reg <= antic_silent_next;
 			data_out_reg <= data_out_next;
 			reply_reg <= reply_next;
 			
@@ -310,39 +323,51 @@ BEGIN
 	end process;
 	
 	-- refresh counters
-	process(cycles_since_refresh_reg, refresh_pending_reg, refresh_sreg, refreshing_now, force_refresh, suggest_refresh)
-	begin
-		cycles_since_refresh_next <= std_logic_vector(unsigned(cycles_since_refresh_reg)+1);
-		refresh_pending_next <= refresh_pending_reg;
-		suggest_refresh <= '0';
-		force_refresh <= '0';
-		
-		if (refresh_pending_reg > X"000") then -- refresh_pending updates before refresh completes
-			suggest_refresh <= '1';
-		end if;
-		
-		if (refresh_pending_reg = X"FFF") then
-			force_refresh <= '1';
-		end if;
-		
-		require_refresh <= force_refresh or (suggest_refresh and refresh_sreg);
-		
-		if (refreshing_now = '1') then
-			-- refreshing right now
-			cycles_since_refresh_next <= (others=>'0');
-			
-			-- This is one of our pending refreshes (if we have any)			
-			if (suggest_refresh = '1') then
-				refresh_pending_next <= std_logic_vector(unsigned(refresh_pending_reg) -1);
-			end if;
-		else
-			if (cycles_since_refresh_reg = "11111111111") then
-				refresh_pending_next <= std_logic_vector(unsigned(refresh_pending_reg) +1);
-				cycles_since_refresh_next <= (others=>'0');
-			end if;
-		end if;
+	-- The time goes on during a refresh, otherwise each one makes the next one late
+	another_refresh <= '1' when unsigned(cycles_since_refresh_reg)=REFRESH_CLOCKS-1 else '0';
+	cycles_since_refresh_next <= (others=>'0') when another_refresh='1' else std_logic_vector(unsigned(cycles_since_refresh_reg)+1);
 
+	process(refresh_pending_reg, refreshing_now, another_refresh)
+	begin
+		refresh_pending_next <= refresh_pending_reg;
+		
+		if (another_refresh = '1' and refreshing_now = '0') then
+			refresh_pending_next <= std_logic_vector(unsigned(refresh_pending_reg) +1);
+		elsif (another_refresh = '0' and refreshing_now = '1') then -- we only refresh if some are pending
+			refresh_pending_next <= std_logic_vector(unsigned(refresh_pending_reg) -1);
+		end if;
 	end process;
+	
+	-- Start none in the last quarter of antic's refresh cycle, so that none is in the way of the next cycle
+	refresh_window_open <= refresh_sreg and not(refresh_window_reg(5) and refresh_window_reg(4));
+	
+	process(refresh_window_reg, refresh_sreg, refresh_window_open)
+	begin
+		refresh_window_next <= refresh_window_reg;
+		
+		if (refresh_sreg = '0') then
+			refresh_window_next <= (others=>'0');
+		elsif (refresh_window_open = '1') then
+			refresh_window_next <= std_logic_vector(unsigned(refresh_window_reg)+1);
+		end if;
+	end process;
+	
+	-- With antic stopped there is no good time to wait for. Then do them as they come due, so that none are left over when it starts
+	antic_stopped <= '1' when antic_silent_reg = "111111" else '0';
+	
+	process(antic_silent_reg, refresh_sreg, another_refresh, antic_stopped)
+	begin
+		antic_silent_next <= antic_silent_reg;
+		
+		if (refresh_sreg = '1') then
+			antic_silent_next <= (others=>'0');
+		elsif (another_refresh = '1' and antic_stopped = '0') then
+			antic_silent_next <= std_logic_vector(unsigned(antic_silent_reg)+1);
+		end if;
+	end process;
+	
+	suggest_refresh <= '0' when refresh_pending_reg = X"000" else '1';
+	require_refresh <= suggest_refresh and (refresh_window_open or antic_stopped);
 	
 	--
 	process(reset_client_n_reg,sdram_state_reg,delay_reg, idle_priority, data_out_reg, read_en_sreg, write_en_sreg, address_in_sreg, data_in_sreg, reply_reg, require_refresh, dq_in_reg, dqm_mask_sreg, request_sreg)
