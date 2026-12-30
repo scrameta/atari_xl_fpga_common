@@ -141,7 +141,7 @@ begin
 
 	sdram : if memory>0 generate
 		model : entity work.sdram_model
-		generic map (row_width=>row_width, column_width=>column_width, init_file=>"speed.hex", check_refresh=>memory=2, check_init=>memory=2, t_rp=>t_rp)
+		generic map (row_width=>row_width, column_width=>column_width, init_file=>"speed.hex", check_refresh=>true, check_init=>memory=2, t_rp=>t_rp)
 		port map (clk=>dram_clk, cke=>m_ctl(2), cs_n=>m_ctl(3), ras_n=>m_ctl(4), cas_n=>m_ctl(5), we_n=>m_ctl(6), ldqm=>m_ctl(7), udqm=>m_ctl(8),
 			ba=>m_ctl(1 downto 0), addr=>m_addr, dq=>dq, refreshes=>refreshes);
 	end generate;
@@ -203,6 +203,40 @@ begin
 	end generate;
 
 	core_reset_n <= reset_n and ready;
+
+	-- sdram_statemachine may only refresh in antic's refresh cycles, and must be done by their end
+	old_refresh : if memory=1 generate
+		process(clk_sdram)
+			constant t_rfc_clocks : natural := 9; -- from the command until the state is idle again
+			variable clocks, busy, latest, n : natural := 0;
+			variable outside, over, held, most, here : natural := 0;
+			variable is_refresh, done : boolean := false;
+		begin
+			if rising_edge(clk_sdram) and core_reset_n='1' then
+				is_refresh := c_ctl(3)='0' and c_ctl(4)='0' and c_ctl(5)='0' and c_ctl(6)='1';
+				if refresh='1' then clocks := clocks+1; else clocks := 0; here := 0; end if;
+				if busy>0 then
+					busy := busy-1;
+					if refresh='0' then over := over+1; end if;
+					if sdram_request='1' then held := held+1; end if;
+				end if;
+				if is_refresh then
+					n := n+1; busy := t_rfc_clocks; here := here+1;
+					if refresh='0' then outside := outside+1; end if;
+					if clocks>latest then latest := clocks; end if;
+					if here>most then most := here; end if;
+				end if;
+			end if;
+			if now>20 ms and not done then
+				done := true;
+				report "refreshes in 20ms: " & integer'image(n) & " (2560 needed), outside antic's cycle " & integer'image(outside)
+					& ", clocks past its end " & integer'image(over) & ", requests while refreshing " & integer'image(held)
+					& ", latest start " & integer'image(latest) & " of 64, most in a cycle " & integer'image(most);
+				assert outside=0 and over=0 report "a refresh outside antic's refresh cycle" severity failure;
+				assert n>=2560 report "too few refreshes" severity failure;
+			end if;
+		end process;
+	end generate;
 
 	normal_on : if normal=1 generate
 		process(clk)
