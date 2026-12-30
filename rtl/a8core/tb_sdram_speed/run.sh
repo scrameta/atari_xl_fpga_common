@@ -43,12 +43,12 @@ if [ $# -gt 0 ]; then start $*; else
   for b in 8 11 12 13; do start -gmemory=2 -gsize_bits=$b; done
   start -gmemory=2 -gload=1
   start -gmemory=2 -gfast_command=0 -gused_ports=1
-  start -gmemory=2 -gfast_command=0 -gused_ports=2 -gsize_bits=12 -gregistered=1
+  start -gmemory=2 -gfast_command=0 -gused_ports=1 -gsize_bits=12 -gregistered=1
   start -gnormal=1 -gmemory=0 -gtrace=trace.block
   start -gnormal=1 -gmemory=1 -gtrace=trace.old
   start -gnormal=1 -gmemory=2 -gtrace=trace.new
   start -gnormal=1 -gmemory=2 -gfast_command=0 -gused_ports=1 -gtrace=trace.board
-  start -gnormal=1 -gmemory=2 -gfast_command=0 -gused_ports=2 -gsize_bits=12 -gregistered=1 -gtrace=trace.registered
+  start -gnormal=1 -gmemory=2 -gfast_command=0 -gused_ports=1 -gsize_bits=12 -gregistered=1 -gtrace=trace.registered
   start -gnormal=1 -gmemory=2 -gload=2 -gtrace=trace.load
   start -gnormal=1 -gmemory=2 -gload=2 -gsize_bits=6 -gtrace=trace.small
 fi

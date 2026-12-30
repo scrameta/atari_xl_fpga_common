@@ -100,7 +100,7 @@ It is one cache for everything the address decoder sends to SDRAM: 6502 code and
 - **Writes:** the 6502 is told at once that a write is done. If that write is still waiting for the SDRAM, the next access waits behind it.
 - **Other ports:** the cache does not see what they write. VBXE and sample memory must never be read through it, so the 6502 has to reach them through ports 2 and 3.
 - **Registers and block RAM:** these never reach the cache, as the decoder answers them itself.
-- **Slower FPGAs:** with the generic `registered=1` the answer comes from registers, one core clock later. It cuts the path from the tags and data to the 6502. In simulation the 6502 then reaches 10.0x with 4KB of cache, and at 1x each bus cycle is still the same as with block RAM.
+- **Slower FPGAs:** with the generic `registered=1` the answer comes from registers, one core clock later. It cuts the path from the tags and data to the 6502. In simulation the 6502 then reaches 9.9x with 4KB of cache, and at 1x each bus cycle is still the same as with block RAM.
 
 ### Which port goes first
 
@@ -189,7 +189,7 @@ With 1KB blocks, a copy is faster when source and destination fall in different 
 
 ## MiST and Turbo Chameleon
 
-These have a 25K logic element Cyclone III and use [`sdram_atari`](../../rtl/components/sdram_atari.vhdl): a 4KB cache with `registered=1` on port 0, PokeyMAX's samples on port 1, and `fast_command=0`. Its generic `multiport=0` builds the old controller instead. Neither has been through Quartus or on a board with this yet.
+These have a 25K logic element Cyclone III and use [`sdram_atari`](../../rtl/components/sdram_atari.vhdl): a 4KB cache with `registered=1` on port 0 and `fast_command=0`. Their PokeyMAX has no samples; `sample_port=1` adds port 1 for them. `multiport=0` builds the old controller instead. None of these boards has been through Quartus or on a board with this yet.
 
 ## Getting past 15x
 

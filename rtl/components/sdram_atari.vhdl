@@ -11,13 +11,14 @@ use work.sdram_pkg.all;
 
 -- All the SDRAM that atari800core_simple_sdram wants, for boards with one 32MB chip: 13 row bits, 9 column bits, 16 bit.
 -- * the core's memory, 8MB in bank 0, through a cache
--- * PokeyMAX's sample RAM, 64KB in bank 1, on a port of its own
+-- * with sample_port=1, PokeyMAX's sample RAM, 64KB in bank 1, on a port of its own
 --
 -- multiport=0 is sdram_statemachine instead: no cache, and no port for the samples, so the core needs sample_ram_port=0
 ENTITY sdram_atari IS
 GENERIC
 (
 	multiport : natural := 1;
+	sample_port : natural range 0 to 1 := 1; -- 0 for a core without samples: less logic
 	cache_bits : natural := 12;              -- 2**n bytes, see sdram_cache
 	cache_registered : natural := 1          -- see sdram_cache
 );
@@ -65,8 +66,8 @@ PORT
 END sdram_atari;
 
 ARCHITECTURE vhdl OF sdram_atari IS
-	signal req : sdram_request_array(0 to 1);
-	signal rsp : sdram_response_array(0 to 1);
+	signal req : sdram_request_array(0 to sample_port);
+	signal rsp : sdram_response_array(0 to sample_port);
 BEGIN
 	multiport_on : if multiport/=0 generate
 		cache : entity work.sdram_cache
@@ -94,30 +95,37 @@ BEGIN
 			RSP => rsp(0)
 		);
 
-		samples : entity work.sdram_byte_port
-		GENERIC MAP
-		(
-			address_width => 16,
-			base => "01"&"000"&x"00000"
-		)
-		PORT MAP
-		(
-			CLK => CLK_SYSTEM,
-			RESET_N => RESET_N,
-			REQUEST => SAMPLE_RAM_REQUEST,
-			WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
-			ADDR => SAMPLE_RAM_ADDR,
-			WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
-			READY => SAMPLE_RAM_READY,
-			READ_DATA => SAMPLE_RAM_READ_DATA,
-			REQ => req(1),
-			RSP => rsp(1)
-		);
+		samples_on : if sample_port/=0 generate
+			samples : entity work.sdram_byte_port
+			GENERIC MAP
+			(
+				address_width => 16,
+				base => "01"&"000"&x"00000"
+			)
+			PORT MAP
+			(
+				CLK => CLK_SYSTEM,
+				RESET_N => RESET_N,
+				REQUEST => SAMPLE_RAM_REQUEST,
+				WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+				ADDR => SAMPLE_RAM_ADDR,
+				WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+				READY => SAMPLE_RAM_READY,
+				READ_DATA => SAMPLE_RAM_READ_DATA,
+				REQ => req(1),
+				RSP => rsp(1)
+			);
+		end generate;
+
+		samples_off : if sample_port=0 generate
+			SAMPLE_RAM_READY <= '0';
+			SAMPLE_RAM_READ_DATA <= (others=>'0');
+		end generate;
 
 		controller : entity work.sdram_multiport
 		GENERIC MAP
 		(
-			ports => 2,
+			ports => 1+sample_port,
 			row_width => 13,
 			column_width => 9,
 			fast_command => 0            -- 1 needs sdram_multiport.sdc
