@@ -88,6 +88,11 @@ ENTITY zpucore IS
 		ZPU_OUT7 : out std_logic_vector(31 downto 0);
 		ZPU_OUT8 : out std_logic_vector(31 downto 0);
 
+		-- PokeyMAX's settings, see pokeymax_settings_store
+		ZPU_SETTINGS : in std_logic_vector(63 downto 0) := (others=>'0');
+		ZPU_SETTINGS_WRITE : out std_logic_vector(1 downto 0);
+		ZPU_SETTINGS_WRITE_DATA : out std_logic_vector(31 downto 0);
+
 		-- nMHz clock, for timer. Divided by n before use.
 		CLK_nMHz : in std_logic;
 
@@ -189,6 +194,10 @@ PORT MAP (
 	OUT6 => ZPU_OUT6,
 	OUT7 => ZPU_OUT7,
 	OUT8 => ZPU_OUT8,
+
+	SETTINGS => ZPU_SETTINGS,
+	SETTINGS_WRITE => ZPU_SETTINGS_WRITE,
+	SETTINGS_WRITE_DATA => ZPU_SETTINGS_WRITE_DATA,
 
 	PLL_WRITE => ZPU_PLL_WRITE,
 	PLL_DATA => ZPU_PLL_DATA,

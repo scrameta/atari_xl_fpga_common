@@ -39,6 +39,7 @@ ENTITY atari800core IS
 		amy : integer := 0; -- 1:amy, needs cycle_length 32
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
 		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
+		pokeymax_settings_store : integer := 0; -- 1:pokeycfg can store the settings, see pokeymax_settings_store
 		internal_ram : integer := 0; 
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
@@ -69,8 +70,11 @@ ENTITY atari800core IS
 		SIO_AUDIO : IN std_logic_vector(7 downto 0);
 
 		-- PokeyMAX's settings: words 1 and 0 of config_regs, loaded at each reset. PAL replaces bit 5.
+		-- 0 is the defaults.
 		-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4.
 		POKEYMAX_SETTINGS : IN std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
+		POKEYMAX_SETTINGS_WRITE : OUT std_logic_vector(1 downto 0); -- with pokeymax_settings_store, one clock: the word to change
+		POKEYMAX_SETTINGS_WRITE_DATA : OUT std_logic_vector(31 downto 0);
 
 		-- What the user wants of it. After a change of the mode the core needs a reset
 		POKEYMAX_MODE : IN std_logic_vector(1 downto 0) := "00"; -- 0:PokeyMAX, 1:just two POKEYs, 2:just one
@@ -684,6 +688,7 @@ GENERIC MAP(cycle_length => cycle_length,
 		 enable_sio_fifo => sio_fifo,
 		 enable_routing => audio_routing,
 		 enable_amy => amy,
+		 settings_store => pokeymax_settings_store,
 		 sample_ram_fast_bits => sample_ram_fast_bits,
 		 version => pokeymax_version)
 PORT MAP(CLK => CLK,
@@ -699,6 +704,8 @@ PORT MAP(CLK => CLK,
 		 IRQ_N => POKEY_IRQ,
 		 PAL => PAL,
 		 SETTINGS => POKEYMAX_SETTINGS,
+		 SETTINGS_WRITE => POKEYMAX_SETTINGS_WRITE,
+		 SETTINGS_WRITE_DATA => POKEYMAX_SETTINGS_WRITE_DATA,
 		 MODE => POKEYMAX_MODE,
 		 SIO_FIFO_SWITCH => SIO_FIFO_SWITCH,
 		 SIO_RXD => SIO_RXD,

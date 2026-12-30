@@ -306,7 +306,7 @@ Ten registers at the free end of the SAMPLE block:
 
 | Address | Name | Bits |
 |---|---|---|
-| `$D220` | `CAPABILITY2` (R) | bit 0 AMY; bit 1 COPPER; bit 2 64 KiB sample RAM (0 = less: 42 KiB, on the 10M08 41 or 45 KiB); bit 3 SIO receive FIFO; bits 4–7 reserved |
+| `$D220` | `CAPABILITY2` (R) | bit 0 AMY; bit 1 COPPER; bit 2 64 KiB sample RAM (0 = less: 42 KiB, on the 10M08 41 or 45 KiB); bit 3 SIO receive FIFO; bit 4 reserved for the settings list (`pokey/sio_fifo_spec.md`); bit 5 only the settings can be stored, there is no core flash (`CAPABILITY` bit 6 is 1 too, see `a8core/pokeymax_settings_store.vhdl`); bits 6–7 reserved |
 | `$D221` | `RESTRICT2` (R/W) | bit 0 COPPER on; bits 1–7 reserved |
 | `$D222-$D224` | SIO FIFO | `SIOCTL`, `SIODIV`, `SIOTHR` (sio_fifo_spec.md) |
 | `$D225-$D22F` | reserved | |

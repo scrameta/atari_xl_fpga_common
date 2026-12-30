@@ -29,6 +29,7 @@ GENERIC
 	enable_sample : integer := 0;
 	enable_flash : integer := 0;
 	enable_settings : integer := 0;  -- load the settings at reset (CONFIG_FLASH_*) also without enable_flash
+	enable_settings_store : integer := 0; -- CPU_FLASH_* without enable_flash, needs enable_settings: whatever is there keeps just the settings
 	enable_adc : integer := 0;
 	enable_routing : integer := 0;
 	enable_copper : integer := 0;
@@ -403,6 +404,7 @@ GENERIC MAP
 	enable_sample => enable_sample,
 	enable_flash => enable_flash,
 	enable_settings => enable_settings,
+	enable_settings_store => enable_settings_store,
 	enable_adc => enable_adc,
 	enable_routing => enable_routing,
 	enable_amy => enable_amy,
@@ -460,7 +462,7 @@ PORT MAP
 	CHANNEL_EN => CHANNEL_EN
 );
 
-config_flash_on : if enable_flash=1 generate
+config_flash_on : if enable_flash=1 or enable_settings_store=1 generate
 	config_flash1 : entity work.config_flash
 	GENERIC MAP
 	(
@@ -492,7 +494,7 @@ config_flash_on : if enable_flash=1 generate
 	);
 end generate config_flash_on;
 
-config_flash_off : if enable_flash=0 generate
+config_flash_off : if enable_flash=0 and enable_settings_store=0 generate
 	FLASH_REGS_DO <= (others=>'1');
 	CPU_FLASH_REQUEST <= '0';
 	CPU_FLASH_ADDR <= (others=>'0');
@@ -502,7 +504,7 @@ config_flash_off : if enable_flash=0 generate
 end generate config_flash_off;
 
 -- the settings without the flash registers
-config_settings_on : if enable_flash=0 and enable_settings=1 generate
+config_settings_on : if enable_flash=0 and enable_settings=1 and enable_settings_store=0 generate
 	config_flash1 : entity work.config_flash
 	GENERIC MAP
 	(
@@ -534,7 +536,7 @@ config_settings_on : if enable_flash=0 and enable_settings=1 generate
 	);
 end generate config_settings_on;
 
-config_settings_off : if enable_flash=0 and enable_settings=0 generate
+config_settings_off : if enable_flash=0 and enable_settings=0 and enable_settings_store=0 generate
 	CONFIG_FLASH_REQUEST <= '0';
 	CONFIG_LOAD_ADDR <= "0";
 end generate config_settings_off;

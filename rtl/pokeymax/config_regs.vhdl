@@ -37,6 +37,7 @@ GENERIC
 	enable_sample : integer := 0;
 	enable_flash : integer := 0;
 	enable_settings : integer := 0;                       -- 1: load the saved settings also without enable_flash
+	enable_settings_store : integer := 0;                 -- 1: the flash registers are there, but only for the settings
 	enable_adc : integer := 0;
 	enable_routing : integer := 0;
 	enable_amy : integer := 0;
@@ -391,7 +392,7 @@ BEGIN
 	capability(3) <= to_sl(enable_psg=1);
 	capability(4) <= to_sl(enable_covox=1);
 	capability(5) <= to_sl(enable_sample=1);
-	capability(6) <= to_sl(enable_flash=1);
+	capability(6) <= to_sl(enable_flash=1 or enable_settings_store=1);
 	capability(7) <= to_sl(enable_sample=1 and sample_ram_size=65536) when sidmax=1 else to_sl(enable_routing=1);
 
 	capability_visible <= capability and "11"&restrict_capability_reg(4)&restrict_capability_reg(4 downto 0);
@@ -400,7 +401,9 @@ BEGIN
 	capability2(1) <= to_sl(enable_copper=1 and enable_sample=1) and restrict_capability_reg(4) and restrict2_reg;
 	capability2(2) <= to_sl(enable_sample=1 and sample_ram_size=65536); -- 64 KiB sample RAM
 	capability2(3) <= to_sl(enable_sio_fifo=1) and SIO_FIFO_ALLOW; -- SIO receive FIFO (not gated by RESTRICT)
-	capability2(7 downto 4) <= (others=>'0');
+	capability2(4) <= '0'; -- reserved for the settings list, see pokey/sio_fifo_spec.md
+	capability2(5) <= to_sl(enable_settings_store=1); -- only the settings can be stored, there is no core flash (not gated by RESTRICT)
+	capability2(7 downto 6) <= (others=>'0');
 
 	-- read data
 	process(
