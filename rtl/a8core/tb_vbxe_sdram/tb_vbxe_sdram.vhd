@@ -18,7 +18,9 @@ use work.sdram_pkg.all;
 use work.tb_vbxe_pkg.all;
 
 entity tb_vbxe_system is
-	generic (sdram : integer; sample_period : positive; trace : boolean);
+	generic (sdram : integer; sample_period : positive; trace : boolean;
+		samples : integer := 0;                                -- 1: PokeyMAX's sample engine is on the port instead, only with sdram=1
+		program : string := "program.bin");
 	port (
 		clk, clk_sdram, reset_n : in std_logic;
 		speed : in std_logic_vector(5 downto 0);
@@ -36,7 +38,7 @@ architecture sim of tb_vbxe_system is
 	type mem_t is array(natural range <>) of std_logic_vector(7 downto 0);
 	impure function rom_file return mem_t is
 		type file_t is file of character;
-		file f : file_t open read_mode is "program.bin";
+		file f : file_t open read_mode is program;
 		variable c : character;
 		variable m : mem_t(0 to 16383);
 	begin
@@ -65,13 +67,16 @@ architecture sim of tb_vbxe_system is
 	signal vram_stream : std_logic_vector(1 downto 0);
 	signal read_ahead, drop : std_logic_vector(2 downto 0);
 	signal memac_request, memac_write, memac_complete, blitter_request, blitter_write, blitter_complete : std_logic := '0';
+	signal sample_request, sample_write, sample_ready : std_logic := '0';
+	signal sample_addr : std_logic_vector(15 downto 0);
+	signal sample_data, sample_q : std_logic_vector(7 downto 0) := (others=>'0');
 	signal r, g, b : std_logic_vector(7 downto 0);
 	signal vs, hs, blank : std_logic;
 begin
 	video <= vs&hs&blank&r&g&b;
 
 	core : entity work.atari800core
-	generic map (cycle_length=>32, stereo=>0, enable_vbxe=>1, vbxe_split_memory=>sdram)
+	generic map (cycle_length=>32, stereo=>0, enable_vbxe=>1, vbxe_split_memory=>sdram, sample=>samples, sample_ram_port=>samples)
 	port map (
 		CLK=>clk, RESET_N=>reset_n,
 		VIDEO_VS=>vs, VIDEO_HS=>hs, VIDEO_R=>r, VIDEO_G=>g, VIDEO_B=>b, VIDEO_BLANK=>blank,
@@ -95,6 +100,8 @@ begin
 		vbxe_memac_wr_en=>memac_write, vbxe_memac_request_complete=>memac_complete,
 		vbxe_blitter_addr=>blitter_addr, vbxe_blitter_data=>blitter_data, vbxe_blitter_data_in=>blitter_q, vbxe_blitter_request=>blitter_request,
 		vbxe_blitter_wr_en=>blitter_write, vbxe_blitter_request_complete=>blitter_complete,
+		SAMPLE_RAM_REQUEST=>sample_request, SAMPLE_RAM_ADDR=>sample_addr, SAMPLE_RAM_WRITE_ENABLE=>sample_write, SAMPLE_RAM_WRITE_DATA=>sample_data,
+		SAMPLE_RAM_READY=>sample_ready, SAMPLE_RAM_READ_DATA=>sample_q,
 		RAM_SELECT=>"000", CART_EMULATION_SELECT=>"000000", PAL=>'0', ROM_IN_RAM=>'0', THROTTLE_COUNT_6502=>speed, HALT=>'0',
 		TURBO_VBLANK_ONLY=>'0', freezer_enable=>'0', freezer_activate=>'0', ATARI800MODE=>'0'
 	);
@@ -267,21 +274,29 @@ begin
 		port map (clk=>dram_clk, cke=>m_ctl(2), cs_n=>m_ctl(3), ras_n=>m_ctl(4), cas_n=>m_ctl(5), we_n=>m_ctl(6),
 			ldqm=>m_ctl(7), udqm=>m_ctl(8), ba=>m_ctl(1 downto 0), addr=>m_addr, dq=>dq);
 
-		-- the samples: another row each time
-		process(clk)
-			variable n, row : natural := 0;
-		begin
-			if rising_edge(clk) then
-				if rsp(2).ready='1' then req(2).valid <= '0'; end if;
-				n := n+1;
-				if n>=sample_period and sdram_reset_n='1' then
-					n := 0;
-					row := (row+1) mod 64;
-					req(2).valid <= '1';
-					req(2).addr <= "01"&std_logic_vector(to_unsigned(row,13))&x"00";
+		reader : if samples=0 generate
+			-- the samples: another row each time
+			process(clk)
+				variable n, row : natural := 0;
+			begin
+				if rising_edge(clk) then
+					if rsp(2).ready='1' then req(2).valid <= '0'; end if;
+					n := n+1;
+					if n>=sample_period and sdram_reset_n='1' then
+						n := 0;
+						row := (row+1) mod 64;
+						req(2).valid <= '1';
+						req(2).addr <= "01"&std_logic_vector(to_unsigned(row,13))&x"00";
+					end if;
 				end if;
-			end if;
-		end process;
+			end process;
+		end generate;
+		engine : if samples=1 generate
+			port1 : entity work.sdram_byte_port
+			generic map (address_width=>16, base=>"01"&"000"&x"00000")
+			port map (CLK=>clk, RESET_N=>sdram_reset_n, REQUEST=>sample_request, WRITE_ENABLE=>sample_write, ADDR=>sample_addr,
+				WRITE_DATA=>sample_data, READY=>sample_ready, READ_DATA=>sample_q, REQ=>req(2), RSP=>rsp(2));
+		end generate;
 	end generate;
 end sim;
 
