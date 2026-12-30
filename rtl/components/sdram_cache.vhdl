@@ -17,6 +17,7 @@ use work.sdram_pkg.all;
 -- * a read that hits is complete in the clock after the request, like block RAM
 -- * a read that misses is complete when its word comes, which is the first of the line. The rest of the line
 --   follows behind it, and can be used as it comes.
+-- * with registered=1 both of these are a clock later
 -- * writes go to the SDRAM and into a line that is there already. The 6502 doesn't wait for them, unless the
 --   write before is still here.
 --
@@ -25,7 +26,8 @@ ENTITY sdram_cache IS
 GENERIC
 (
 	size_bits : natural := 13;               -- 8KB. At most 13 is best: these are not changed by banking, so early
-	base : std_logic_vector(24 downto 23) := "00" -- which 8MB of the SDRAM
+	base : std_logic_vector(24 downto 23) := "00"; -- which 8MB of the SDRAM
+	registered : natural := 0                -- 1: COMPLETE and DATA_OUT are from registers, so all is a clock later. For slower FPGAs
 );
 PORT
 (
@@ -135,6 +137,10 @@ ARCHITECTURE vhdl OF sdram_cache IS
 	signal data_line : std_logic_vector(31 downto 0);
 	signal data_aligned : std_logic_vector(31 downto 0);
 	signal line_got_word : std_logic;
+
+	-- to the decoder, straight or through a register
+	signal complete_reg, complete_next : std_logic;
+	signal data_out_reg, data_out_next : std_logic_vector(31 downto 0);
 BEGIN
 	-- register
 	process(CLK,RESET_N)
@@ -155,6 +161,8 @@ BEGIN
 			clear_reg <= (others=>'0');
 			forget_reg <= '0';
 			forget_line_reg <= (others=>'0');
+			complete_reg <= '0';
+			data_out_reg <= (others=>'0');
 		elsif (CLK'event and CLK='1') then
 			now_reg <= now_next;
 			then_reg <= then_next;
@@ -171,6 +179,8 @@ BEGIN
 			clear_reg <= clear_next;
 			forget_reg <= forget_next;
 			forget_line_reg <= forget_line_next;
+			complete_reg <= complete_next;
+			data_out_reg <= data_out_next;
 		end if;
 	end process;
 
@@ -228,7 +238,17 @@ BEGIN
 		end if;
 	end process;
 
-	COMPLETE <= (done and not(now_reg.posted)) or (WRITE_EN and post);
+	straight : if registered=0 generate
+		complete_next <= (done and not(now_reg.posted)) or (WRITE_EN and post);
+		COMPLETE <= complete_next;
+		DATA_OUT <= data_out_next;
+	end generate;
+	-- WRITE_EN can stay on after the request, and a second COMPLETE would be taken for the next access
+	through_register : if registered/=0 generate
+		complete_next <= (done and not(now_reg.posted)) or (REQUEST and WRITE_EN and post);
+		COMPLETE <= complete_reg;
+		DATA_OUT <= data_out_reg;
+	end generate;
 
 	-- where is it?
 	tag_match <= '1' when tag_read='1'&now_reg.addr(22 downto size_bits) else '0';
@@ -375,7 +395,7 @@ BEGIN
 	data_line <= line_reg(to_integer(unsigned(now_reg.addr(3 downto 2)))) when line_got_word='1' else RSP.rdata;
 	data_aligned <= data_line when in_line='1' else data_ram;
 
-	with now_reg.addr(1 downto 0) select DATA_OUT <=
+	with now_reg.addr(1 downto 0) select data_out_next <=
 		data_aligned when "00",
 		data_aligned(7 downto 0)&data_aligned(31 downto 8) when "01",
 		data_aligned(15 downto 0)&data_aligned(31 downto 16) when "10",

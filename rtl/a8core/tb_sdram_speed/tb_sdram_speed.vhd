@@ -16,6 +16,7 @@ use work.sdram_pkg.all;
 
 entity tb_sdram_speed is
 	generic (memory : natural := 2; size_bits : natural := 13; load : natural := 0; fast_command : natural := 1;
+		registered : natural := 0;       -- of sdram_cache
 		used_ports : positive := 4;      -- of sdram_multiport. load needs all 4
 		normal : natural := 0; cycles_wanted : natural := 36000; trace : string := "trace");
 end tb_sdram_speed;
@@ -156,7 +157,7 @@ begin
 
 	new_one : if memory=2 generate
 		cache : entity work.sdram_cache
-		generic map (size_bits=>size_bits)
+		generic map (size_bits=>size_bits, registered=>registered)
 		port map (CLK=>clk, RESET_N=>reset_n, DATA_IN=>write_data, ADDRESS_IN=>sdram_addr,
 			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>w8, WORD_ACCESS=>w16, LONGWORD_ACCESS=>w32,
 			COMPLETE=>sdram_complete, DATA_OUT=>sdram_do, REQ=>req(0), RSP=>rsp(0));

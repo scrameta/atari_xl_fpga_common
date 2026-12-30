@@ -16,6 +16,7 @@ entity tb_sdram is
 		paced : natural := 0;           -- 1: one access each 32 clocks, as the Atari does at normal speed
 		limit : natural := 0;           -- if not 0, no access of the cache's side may take more clocks
 		fast_command : natural := 1;
+		registered : natural := 0;      -- of the cache
 		row_width : natural := 13;
 		column_width : natural := 9);
 end tb_sdram;
@@ -67,6 +68,7 @@ begin
 		ba=>m_ctl(1 downto 0), addr=>m_addr, dq=>dq, refreshes=>refreshes, activates=>activates, reads=>reads, writes=>writes);
 
 	cache : entity work.sdram_cache
+	generic map (registered=>registered)
 	port map (CLK=>clk, RESET_N=>reset_n, DATA_IN=>data_in, ADDRESS_IN=>address_in, READ_EN=>read_en, WRITE_EN=>write_en, REQUEST=>request,
 		BYTE_ACCESS=>byte_access, WORD_ACCESS=>word_access, LONGWORD_ACCESS=>longword_access, COMPLETE=>complete, DATA_OUT=>data_out,
 		REQ=>req(0), RSP=>rsp(0));
@@ -147,7 +149,7 @@ begin
 				cpu('1',a,size,d,n);
 			else
 				cpu('0',a,size,x"00000000",n);
-				if n=1 then hits := hits+1; else misses := misses+1; miss_clocks := miss_clocks+n; end if;
+				if n=1+registered then hits := hits+1; else misses := misses+1; miss_clocks := miss_clocks+n; end if;
 				for i in 0 to size-1 loop
 					first := a/4*4 + (a+i) mod 4;
 					if ram(first)>=0 then
