@@ -162,6 +162,9 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal amy_rom_ready : std_logic;
 	signal amy_rom_addr : std_logic_vector(16 downto 0);
 
+	signal sio_rxd_sync : std_logic;
+	signal sio_data_volume : std_logic_vector(1 downto 0);
+	signal sio_data_audio : unsigned(15 downto 0);
 	signal sio_audio_wide : unsigned(15 downto 0);
 	signal audio : SIGNED_AUDIO_TYPE(3 downto 0);
 
@@ -242,7 +245,23 @@ BEGIN
 	SETTINGS_WRITE(0) <= flash_write and to_sl(flash_addr=x"0000");
 	SETTINGS_WRITE(1) <= flash_write and to_sl(flash_addr=x"0001");
 
-	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
+	-- the noise of the data line, as loud as on PokeyMAX's own boards (sio_audio.vhdl there)
+	sio_rxd_synchronizer : entity work.synchronizer
+	PORT MAP
+	(
+		CLK => CLK,
+		RAW => SIO_RXD,
+		SYNC => sio_rxd_sync
+	);
+
+	with sio_data_volume select sio_data_audio <=
+		(10 => sio_rxd_sync, others => '0') when "01",
+		(11 => sio_rxd_sync, others => '0') when "10",
+		(12 => sio_rxd_sync, others => '0') when "11",
+		(others => '0') when others;
+
+	-- SIO_AUDIO is as loud as one POKEY channel
+	sio_audio_wide <= ("00" & unsigned(SIO_AUDIO) & "000000") + sio_data_audio;
 
 	tables : entity work.pokeymax_tables
 	GENERIC MAP
@@ -352,7 +371,7 @@ BEGIN
 		GTIA_AUDIO => GTIA_SOUND,
 		SIO_AUDIO => sio_audio_wide,
 		ADC_VOLUME => open,
-		SIO_DATA_VOLUME => open,
+		SIO_DATA_VOLUME => sio_data_volume,
 
 		AUDIO_OUT => audio,
 		CHANNEL_EN => open,

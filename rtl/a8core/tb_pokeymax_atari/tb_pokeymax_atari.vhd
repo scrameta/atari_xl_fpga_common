@@ -70,6 +70,7 @@ architecture sim of tb_pokeymax_atari is
 	signal atari_write_data : std_logic_vector(31 downto 0);
 	signal fifo_s, covox_s : std_logic;
 	signal audio_l, audio_r : std_logic_vector(15 downto 0);
+	signal sio_rxd : std_logic := '1';
 	signal pokey_request, pokey_write_n, pokey_ack : std_logic;
 	signal pokey_addr, pokey_do, cache_do : byte;
 	signal sr_request, sr_urgent, sr_ready, sr_write : std_logic;
@@ -156,7 +157,7 @@ begin
 		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => write_data(7 downto 0),
 		ACK => pokey_ack, DATA_OUT => pokey_do, CACHE_DATA_OUT => cache_do, IRQ_N => open,
 		PAL => '1', SETTINGS => settings_in, SETTINGS_WRITE => atari_write, SETTINGS_WRITE_DATA => atari_write_data, MODE => mode_s, SIO_FIFO_SWITCH => fifo_s,
-		SIO_RXD => '1', SIO_TXD => open, SIO_CLOCKIN_IN => '1', SIO_CLOCKIN_OUT => open, SIO_CLOCKIN_OE => open, SIO_CLOCKOUT => open,
+		SIO_RXD => sio_rxd, SIO_TXD => open, SIO_CLOCKIN_IN => '1', SIO_CLOCKIN_OUT => open, SIO_CLOCKIN_OE => open, SIO_CLOCKOUT => open,
 		KEYBOARD_SCAN => open, KEYBOARD_RESPONSE => "11", POT_IN => x"00", POT_RESET => open,
 		GTIA_SOUND => '0', SIO_AUDIO => x"00", AUDIO_L => audio_l, AUDIO_R => audio_r,
 		SAMPLE_RAM_REQUEST => sr_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_READY => sr_ready, SAMPLE_RAM_ADDR => sr_addr,
@@ -474,11 +475,54 @@ begin
 			n := to_integer(unsigned(<< signal .tb_pokeymax_atari.dut.core.pokey1.fifo_on.border_reg : std_logic_vector(5 downto 0) >>));
 			assert n = d report what & ": the border is " & integer'image(n) severity failure;
 		end procedure;
+		-- the data line of a load: the step it makes on the left and right outputs. Each bit is compared with the
+		-- mean of the ones before and after it, as the DC blocker is still settling after a reset
+		procedure loading(step_l, step_r : out integer) is
+			type levels_type is array(0 to 12) of integer;
+			variable l, r : levels_type;
+			variable sum_l, sum_r : integer := 0;
+		begin
+			for i in levels_type'range loop                    -- 19200 baud, about 93 cycles per bit
+				sio_rxd <= '1' when i mod 2 = 1 else '0';
+				for j in 1 to 93 loop wait until rising_edge(clk) and enable = '1'; end loop;
+				l(i) := to_integer(signed(audio_l)); r(i) := to_integer(signed(audio_r));
+			end loop;
+			for i in 0 to 4 loop
+				sum_l := sum_l + l(2*i+3) - (l(2*i+2) + l(2*i+4)) / 2;
+				sum_r := sum_r + r(2*i+3) - (r(2*i+2) + r(2*i+4)) / 2;
+			end loop;
+			sio_rxd <= '1';
+			step_l := sum_l / 5; step_r := sum_r / 5;
+		end procedure;
+		procedure sio_noise is
+			type steps_type is array(0 to 3) of integer;
+			variable l, r : steps_type;
+		begin
+			loading(l(2), r(2));                               -- as after a reset
+			report "loading: " & integer'image(l(2)) & " left, " & integer'image(r(2)) & " right";
+			assert l(2) > 200 and r(2) > 200 report "loading is silent" severity failure;
+			if mode = 0 then
+				sta(16#D20C#, 16#3F#);
+				for vol in 0 to 3 loop
+					cpu(16#D213#, false);
+					sta(16#D213#, vol * 64 + to_integer(unsigned(v(5 downto 0))));
+					loading(l(vol), r(vol));
+					report "loading at volume " & integer'image(vol) & ": " & integer'image(l(vol)) & " left, " & integer'image(r(vol)) & " right";
+				end loop;
+				assert abs(l(0)) < 20 and abs(r(0)) < 20 report "volume 0 is not silent" severity failure;
+				for vol in 1 to 3 loop                             -- twice as loud each time, divided by 4 and 8 ($E4)
+					assert abs(l(vol) - 128 * 2**vol) < 16 + 8 * 2**vol and abs(r(vol) - 64 * 2**vol) < 16 + 4 * 2**vol
+						report "volume " & integer'image(vol) severity failure;
+				end loop;
+				sta(16#D20C#, 0);
+			end if;
+		end procedure;
 		-- what the user's switches change
 		procedure switches is
 			variable high : integer := -32768;
 			variable low : integer := 32767;
 		begin
+			sio_noise;
 			border(16 * fifo, "after reset");
 			sta(16#D200#, 16#55#); sta(16#D210#, 16#66#);
 			mirror(16#D210#, 16#66#, "$D210");
