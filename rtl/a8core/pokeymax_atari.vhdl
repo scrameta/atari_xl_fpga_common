@@ -11,6 +11,7 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use work.AudioTypes.all;
 use work.CommonFunctions.all;
+use work.PokeymaxVersion.all;
 
 -- PokeyMAX (rtl/pokeymax) in the Atari core, in the place of its POKEYs and mixer.
 -- The settings come from a port at each reset, the tables are in logic and the sample RAM is 64K of the
@@ -38,7 +39,9 @@ GENERIC
 	settings_store : integer := 0;                        -- 1: PokeyMAX's flash registers write the settings, to SETTINGS_WRITE
 	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
 
-	version : string := "ATARI   "                        -- 8 char string atascii
+	-- name of the board, atascii. pokeycfg shows the version (pokeymax/version.vhdl) and then this.
+	-- No digit as the 4th character: pokeycfg takes that one for the size of PokeyMAX's FPGA
+	board : string(1 to 6) := "ATARI "
 );
 PORT
 (
@@ -305,7 +308,7 @@ BEGIN
 		sample_ram_size => 65536,
 		sample_ram_slow => 1,
 		sample_ram_fast_bits => sample_ram_fast_bits,
-		version => version
+		version => POKEYMAX_VERSION & board
 	)
 	PORT MAP
 	(
