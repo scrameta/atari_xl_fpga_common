@@ -7,12 +7,14 @@
 ---------------------------------------------------------------------------
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 ENTITY reg_file IS
 generic
 (
 	BYTES : natural := 1;
-	WIDTH : natural := 1
+	WIDTH : natural := 1;
+	SAVE_LOGIC : integer := 0 -- 1:in an MLAB instead of registers. Needs BYTES=2**WIDTH. For FPGAs without MLABs use 0
 );
 PORT 
 ( 
@@ -37,12 +39,30 @@ ARCHITECTURE vhdl OF reg_file IS
 	END component;
 
 	type reg_file_type is array(bytes-1 downto 0) of std_LOGIC_VECTOR(7 downto 0);
+BEGIN
+mlab_on : if SAVE_LOGIC=1 generate
+	signal mem : reg_file_type;
+	attribute ramstyle : string;
+	attribute ramstyle of mem : signal is "MLAB, no_rw_check";
+begin
+	process(clk)
+	begin
+		if (clk'event and clk='1') then
+			if (WR_EN='1') then
+				mem(to_integer(unsigned(ADDR))) <= DATA_IN;
+			end if;
+		end if;
+	end process;
 
+	DATA_OUT <= mem(to_integer(to_01(unsigned(ADDR))));
+end generate mlab_on;
+
+mlab_off : if SAVE_LOGIC=0 generate
 	signal digit_next : reg_file_type;
 	signal digit_reg : reg_file_type;
 	
 	signal addr_decoded : std_logic_vector(2**width-1 downto 0);
-BEGIN
+begin
 	complete_address_decoder1 : complete_address_decoder
 		generic map (width => WIDTH)
 		port map (addr_in => addr, addr_decoded => addr_decoded);
@@ -81,5 +101,6 @@ BEGIN
 			end if;
 		end loop;	
 	end process;
+end generate mlab_off;
 		
 END vhdl;
