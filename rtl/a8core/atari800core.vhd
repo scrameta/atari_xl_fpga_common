@@ -38,7 +38,7 @@ ENTITY atari800core IS
 		sio_fifo : integer := 0;
 		amy : integer := 0; -- 1:amy, needs cycle_length 32
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
-		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
+		pokeymax_board : string(1 to 6) := "ATARI "; -- the board, after the version in what pokeycfg shows. See pokeymax_atari
 		pokeymax_settings_store : integer := 0; -- 1:pokeycfg can store the settings, see pokeymax_settings_store
 		internal_ram : integer := 0; 
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
@@ -690,7 +690,7 @@ GENERIC MAP(cycle_length => cycle_length,
 		 enable_amy => amy,
 		 settings_store => pokeymax_settings_store,
 		 sample_ram_fast_bits => sample_ram_fast_bits,
-		 version => pokeymax_version)
+		 board => pokeymax_board)
 PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
 		 ENABLE_CYCLE => ANTIC_ENABLE_179,

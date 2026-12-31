@@ -55,7 +55,7 @@ ENTITY atari800core_simple_sdram is
 		amy : integer := 0;
 		audio_routing : integer := 0;
 		sample_ram_port : integer := 0; -- 1:the sample RAM is on the ports SAMPLE_RAM_*, see sdram_atari
-		pokeymax_version : string := "ATARI   "
+		pokeymax_board : string(1 to 6) := "ATARI " -- the board, after the version in what pokeycfg shows. See pokeymax_atari
 	);
 	PORT
 	(
@@ -357,7 +357,7 @@ atari800xl : entity work.atari800core
 		audio_routing => audio_routing,
 		sample_ram_port => sample_ram_port,
 		sample_ram_fast_bits => 11*copper, -- 2K in block RAM for the copper
-		pokeymax_version => pokeymax_version,
+		pokeymax_board => pokeymax_board,
 		internal_ram => internal_ram
 	)
 	PORT MAP

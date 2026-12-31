@@ -12,6 +12,7 @@ use ieee.numeric_std.all;
 use ieee.math_real.all;
 use std.env.finish;
 use work.sdram_pkg.all;
+use work.PokeymaxVersion.all;
 
 entity tb_pokeymax_atari is
 	generic (
@@ -32,6 +33,7 @@ architecture sim of tb_pokeymax_atari is
 	subtype byte is std_logic_vector(7 downto 0);
 	-- not the defaults: saturate off, sio fifo setting off, divide $E4, gtia on all outputs, restrict $1F
 	constant settings : std_logic_vector(63 downto 0) := x"1F001F22" & x"04BFE410";
+	constant version : string(1 to 8) := POKEYMAX_VERSION & "TBENCH";
 
 	signal clk, reset_n : std_logic := '0';
 	signal stop : boolean := false;
@@ -146,7 +148,8 @@ begin
 
 	dut : entity work.pokeymax_atari
 	generic map (cycle_length => cycle_length, pokeys => 2, enable_covox => 1, enable_psg => 1, enable_sample => 1,
-		enable_copper => 1, enable_sio_fifo => 1, settings_store => store, sample_ram_fast_bits => fast_bits)
+		enable_copper => 1, enable_sio_fifo => 1, settings_store => store, sample_ram_fast_bits => fast_bits,
+		board => "TBENCH")
 	port map (
 		CLK => clk, RESET_N => reset_n, ENABLE_CYCLE => enable,
 		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => write_data(7 downto 0),
@@ -671,6 +674,9 @@ begin
 		sta(16#D20C#, 16#3F#);
 		check(16#D210#, 16#30#); check(16#D212#, 16#E4#); check(16#D213#, 16#8F#); check(16#D217#, 16#5F#);
 		check(16#D211#, 2#00111001#);                    -- two POKEYs, PSG, covox and samples
+		for i in version'range loop                        -- the version string, as pokeycfg reads it
+			sta(16#D214#, i - 1); check(16#D214#, character'pos(version(i)));
+		end loop;
 		sta(16#D212#, 16#50#); check(16#D212#, 16#50#);  -- and they can be changed
 		sta(16#D20C#, 0);
 		-- the freezer's copy of POKEY's registers: the config window's writes aren't in it
