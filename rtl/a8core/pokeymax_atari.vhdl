@@ -37,6 +37,7 @@ GENERIC
 	enable_routing : integer := 0;
 	enable_amy : integer := 0;                            -- needs cycle_length 32: AMY's clock is CLK/14
 	settings_store : integer := 0;                        -- 1: PokeyMAX's flash registers write the settings, to SETTINGS_WRITE
+	save_logic : integer := 0;                            -- 1: mirrors in MLABs, tables in a block RAM
 	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
 
 	-- name of the board, atascii. pokeycfg shows the version (pokeymax/version.vhdl) and then this.
@@ -247,7 +248,8 @@ BEGIN
 	GENERIC MAP
 	(
 		enable_sid => enable_sid,
-		enable_amy => enable_amy
+		enable_amy => enable_amy,
+		tables_in_ram => save_logic
 	)
 	PORT MAP
 	(
@@ -405,7 +407,7 @@ BEGIN
 
 	-- POKEY 1 and 2's registers are write only: the freezer reads them here
 	pokey1_mirror : entity work.reg_file
-	GENERIC MAP(BYTES => 16, WIDTH => 4)
+	GENERIC MAP(BYTES => 16, WIDTH => 4, SAVE_LOGIC => save_logic)
 	PORT MAP
 	(
 		CLK => CLK,
@@ -417,7 +419,7 @@ BEGIN
 
 	pokey2_mirror_on : if pokeys>1 generate
 		pokey2_mirror : entity work.reg_file
-		GENERIC MAP(BYTES => 16, WIDTH => 4)
+		GENERIC MAP(BYTES => 16, WIDTH => 4, SAVE_LOGIC => save_logic)
 		PORT MAP
 		(
 			CLK => CLK,

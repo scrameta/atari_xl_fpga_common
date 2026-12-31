@@ -40,6 +40,7 @@ ENTITY atari800core IS
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
 		pokeymax_board : string(1 to 6) := "ATARI "; -- the board, after the version in what pokeycfg shows. See pokeymax_atari
 		pokeymax_settings_store : integer := 0; -- 1:pokeycfg can store the settings, see pokeymax_settings_store
+		save_logic : integer := 0; -- 1:small register files in MLABs and a table in one more block RAM, for a nearly full Cyclone V
 		internal_ram : integer := 0; 
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
@@ -689,6 +690,7 @@ GENERIC MAP(cycle_length => cycle_length,
 		 enable_routing => audio_routing,
 		 enable_amy => amy,
 		 settings_store => pokeymax_settings_store,
+		 save_logic => save_logic,
 		 sample_ram_fast_bits => sample_ram_fast_bits,
 		 board => pokeymax_board)
 PORT MAP(CLK => CLK,
@@ -1150,7 +1152,7 @@ PORT MAP(pokey_irq => POKEY_IRQ,
 		 
 -- TODO - generic ram infer?
 gtia_mirror : entity work.reg_file
-generic map(BYTES=>32,WIDTH=>5)
+generic map(BYTES=>32,WIDTH=>5,SAVE_LOGIC=>save_logic)
 port map(
 	CLK => CLK,
 	ADDR => PBI_ADDR_INT(4 downto 0),
@@ -1160,7 +1162,7 @@ port map(
 );	
 
 antic_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
+generic map(BYTES=>16,WIDTH=>4,SAVE_LOGIC=>save_logic)
 port map(
 	CLK => CLK,
 	ADDR => PBI_ADDR_INT(3 downto 0),

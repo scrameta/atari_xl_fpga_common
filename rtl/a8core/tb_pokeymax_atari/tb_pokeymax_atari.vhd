@@ -25,6 +25,7 @@ entity tb_pokeymax_atari is
 		cycle_length : natural := 32;
 		mode : natural := 0;                    -- POKEYMAX_MODE: 1=two POKEYs, 2=one
 		fifo : natural := 1;                    -- SIO_FIFO_SWITCH
+		save_logic : natural := 0;              -- 1: mirrors in MLABs, tables in block RAM
 		store : natural := 0                    -- 1: with pokeymax_settings_store, and only that is checked
 	);
 end entity;
@@ -148,7 +149,7 @@ begin
 
 	dut : entity work.pokeymax_atari
 	generic map (cycle_length => cycle_length, pokeys => 2, enable_covox => 1, enable_psg => 1, enable_sample => 1,
-		enable_copper => 1, enable_sio_fifo => 1, settings_store => store, sample_ram_fast_bits => fast_bits,
+		enable_copper => 1, enable_sio_fifo => 1, settings_store => store, save_logic => save_logic, sample_ram_fast_bits => fast_bits,
 		board => "TBENCH")
 	port map (
 		CLK => clk, RESET_N => reset_n, ENABLE_CYCLE => enable,
