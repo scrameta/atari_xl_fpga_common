@@ -27,6 +27,7 @@ ENTITY atari800core IS
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
 		sid : integer := 0; -- 0(none),1(two: 6581 or 8580. 6 block RAMs, for cycle_length 32)
+		sid_mono : integer := 0; -- 1:with sid, just the first one, on both sides
 		covox : integer := 1;
 		-- the rest of PokeyMAX, see rtl/pokeymax
 		quad : integer := 0; -- 1:four pokeys
@@ -683,6 +684,7 @@ GENERIC MAP(cycle_length => cycle_length,
 		 pokeys => pokeys,
 		 enable_covox => covox,
 		 enable_sid => sid,
+		 sid_mono => sid_mono,
 		 enable_psg => psg,
 		 enable_sample => sample,
 		 enable_copper => copper,

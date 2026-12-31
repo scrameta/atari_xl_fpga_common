@@ -17,6 +17,7 @@ ENTITY SID_pair IS
 GENERIC
 (
 	wave_base : integer := 42496; --to_integer(unsigned(x"a600"));
+	mono : integer := 0;          -- 1: just the first SID, on both outputs
 	paddles : integer := 1;       -- 0: no paddles on POT_X/POT_Y
 	wave_logic : integer := 0;    -- combined waves from: 0=the wave tables in flash, 1=logic, 2=a formula (small, not exact)
 	wave_formula_bits : integer := 1 -- for the formula, bits per clock: 1 or 2
@@ -75,6 +76,7 @@ ARCHITECTURE vhdl OF SID_pair IS
 	signal ext : EXT_TYPE;
 	signal rom_addr : ROM_ADDR_TYPE;
 	signal pot_resets : std_logic_vector(1 downto 0);
+	signal audio : SIGNED_AUDIO_TYPE(1 downto 0);
 
 	signal wave_request : std_logic_vector(1 downto 0);
 	signal wave_osc : WAVE_OSC_TYPE;
@@ -192,7 +194,7 @@ BEGIN
 	ext(0) <= EXT1;
 	ext(1) <= EXT2;
 
-	sids : for i in 0 to 1 generate
+	sids : for i in 0 to 1-mono generate
 		sid : entity work.SID_top
 		GENERIC MAP
 		(
@@ -217,7 +219,7 @@ BEGIN
 			POT_Y => POT_Y,
 			POT_RESET => pot_resets(i),
 
-			AUDIO => AUDIO_OUT(i),
+			AUDIO => audio(i),
 
 			SIDTYPE => SIDTYPE(i),
 			EXT => ext(i),
@@ -242,9 +244,25 @@ BEGIN
 		);
 	end generate sids;
 
+	mono_on : if mono=1 generate
+		audio(1) <= audio(0);
+		DO(1) <= (others=>'0');
+		DRIVE_DO(1) <= '0';
+		pot_resets(1) <= '0';
+		rom_addr(1) <= (others=>'0');
+		ROM_REQUEST(1) <= '0';
+		wave_request(1) <= '0';
+		wave_osc(1) <= (others=>'0');
+		wave_select(1) <= (others=>'0');
+		filter_bp(1) <= (others=>'0');
+		filter_hp(1) <= (others=>'0');
+		f_raw(1) <= (others=>'0');
+	end generate mono_on;
+
 	-- output
 	POT_RESET <= pot_resets(0);
 	ROM_ADDR1 <= rom_addr(0);
 	ROM_ADDR2 <= rom_addr(1);
+	AUDIO_OUT <= audio;
 
 END vhdl;

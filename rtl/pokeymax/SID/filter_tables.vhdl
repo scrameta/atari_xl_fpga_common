@@ -16,7 +16,8 @@ use ieee.numeric_std.all;
 -- PokeyMAX's flash, for systems without one. The data is there one clock after the address.
 -- They are for a clock of 58.3MHz: the cutoff frequency goes with the clock.
 --
--- F is 2048 words of 26 bits, 6 block RAMs (M10K). Q is in logic.
+-- F is 2048 words of 26 bits, 6 block RAMs (M10K). Q is in logic: its register is 0 when Q isn't asked for, or
+-- Quartus makes it 18 more bits of F's block RAM.
 ENTITY SID_filter_tables IS
 PORT
 (
@@ -303,7 +304,9 @@ ARCHITECTURE vhdl OF SID_filter_tables IS
 	signal f_addr : std_logic_vector(10 downto 0);
 	signal f_reg : std_logic_vector(25 downto 0);
 	signal q_reg : std_logic_vector(17 downto 0);
+	signal q_next : std_logic_vector(17 downto 0);
 	signal select_q_reg : std_logic;
+	signal select_q_next : std_logic;
 BEGIN
 	f_addr <= ADDR(11) & ADDR(9 downto 0);
 
@@ -312,10 +315,13 @@ BEGIN
 	begin
 		if (clk'event and clk='1') then
 			f_reg <= f(to_integer(unsigned(f_addr)))(25 downto 0);
-			q_reg <= q(to_integer(unsigned(ADDR(4 downto 0))))(17 downto 0);
-			select_q_reg <= not(ADDR(11) or ADDR(10));
+			q_reg <= q_next;
+			select_q_reg <= select_q_next;
 		end if;
 	end process;
+
+	select_q_next <= not(ADDR(11) or ADDR(10));
+	q_next <= q(to_integer(unsigned(ADDR(4 downto 0))))(17 downto 0) when select_q_next='1' else (others=>'0');
 
 	-- output
 	process(f_reg,q_reg,select_q_reg)
