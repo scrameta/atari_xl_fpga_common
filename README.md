@@ -39,7 +39,7 @@ controller, board-specific I/O) wrapped around what lives here.
 
 | Path | Description |
 | --- | --- |
-| `doc` | The documents. `doc/pokeymax`: the [copper](doc/pokeymax/copper_spec.md), its [programs](doc/pokeymax/copper_programs.md) and [assembler](doc/pokeymax/copasm.md), and the [SIO receive FIFO](doc/pokeymax/sio_fifo_spec.md). `doc/sdram-multiport`, `doc/gtia-prior-timing`. |
+| `doc` | The documents. `doc/pokeymax`: the [copper](doc/pokeymax/copper_spec.md), its [programs](doc/pokeymax/copper_programs.md) and [assembler](doc/pokeymax/copasm.md), the [SIO receive FIFO](doc/pokeymax/sio_fifo_spec.md), and AMY: the [Rev C specification](doc/pokeymax/amy/AMY_REV_C_SPECIFICATION.md) and Atari's [original documents](doc/pokeymax/amy/original_as_markdown/). Notes on how the cores were made are beside the RTL, in `rtl/pokeymax/AMY/core_development` and `rtl/pokeymax/SID/investigation`. `doc/sdram-multiport`, `doc/gtia-prior-timing`. |
 | `rtl/a8core` | The main Atari 800XL/5200 core RTL. |
 | `rtl/pokeymax` | The PokeyMAX core (`pokeymax_core.vhdl`): POKEY, SID, PSG, AMY, samples with the copper, Covox and the mixer, with test benches (`tb_*/run.sh`). `rtl/a8core` takes its POKEY from `rtl/pokeymax/pokey`. The PokeyMAX version of all the cores is in `version.vhdl`. The PokeyMAX board is in atari_xl_fpga. |
 | `rtl/components` | Shared, largely Atari-agnostic building blocks used by the core. SDRAM: `sdram_statemachine.vhdl` is the controller the boards use. `sdram_multiport.vhdl` with `sdram_cache.vhdl` is its faster successor, simulated only so far ([design](doc/sdram-multiport/sdram-multiport.md), `tb_sdram/run.sh`, and `rtl/a8core/tb_sdram_speed/run.sh` for the 6502's speed). |
