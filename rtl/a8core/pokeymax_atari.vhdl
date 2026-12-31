@@ -30,6 +30,7 @@ GENERIC
 	pokeys : integer := 1;                                -- 1, 2 or 4
 	enable_covox : integer := 0;
 	enable_sid : integer := 0;                            -- PokeyMAX's two, 6581 or 8580. For cycle_length 32
+	sid_mono : integer := 0;                              -- 1: just the first SID, on both sides
 	enable_psg : integer := 0;
 	enable_sample : integer := 0;
 	enable_copper : integer := 0;                         -- with enable_sample
@@ -313,6 +314,7 @@ BEGIN
 		pokeys => pokeys,
 		enable_amy => enable_amy,
 		enable_sid => enable_sid,
+		sid_mono => sid_mono,
 		sid_wave_logic => 2, -- the small formula
 		enable_psg => enable_psg,
 		enable_covox => enable_covox,

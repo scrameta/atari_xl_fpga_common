@@ -24,6 +24,7 @@ GENERIC
 	pokeys : integer := 1; -- 1-4
 	enable_amy : integer := 0;
 	enable_sid : integer := 0;
+	sid_mono : integer := 0;         -- 1: just the first SID ($D240), on both sides
 	enable_psg : integer := 0;
 	enable_covox : integer := 0;
 	enable_sample : integer := 0;
@@ -701,6 +702,7 @@ sid_on : if enable_sid=1 generate
 	(
 		wave_base => sid_wave_base,
 		wave_logic => sid_wave_logic,
+		mono => sid_mono,
 		paddles => 0
 	)
 	PORT MAP
