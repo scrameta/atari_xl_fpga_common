@@ -1,8 +1,8 @@
 # copasm: an assembler for the PokeyMAX copper
 
-`copasm.py` turns copper assembly source into the bytes to load into sample RAM. It's one Python 3
+[`copasm.py`](../../rtl/pokeymax/sample/copper_tools/copasm.py), in `rtl/pokeymax/sample/copper_tools`, turns copper assembly source into the bytes to load into sample RAM. It's one Python 3
 file and needs nothing else. The instructions are those of
-[copper_spec.md](../copper_spec.md), section 3, written the same way.
+[copper_spec.md](copper_spec.md), section 3, written the same way.
 
 [amycop.cop](https://github.com/scrameta/atari_xl_fpga/blob/main/atari_800xl/atari_chips/pokeyv2/AMY/players/note_engine/src/amycop.cop) and [amyvoice.cop](https://github.com/scrameta/atari_xl_fpga/blob/main/atari_800xl/atari_chips/pokeyv2/AMY/players/note_engine/src/amyvoice.cop) are a complete, commented program: the
 note engine that the three AMY players use, in the atari_xl_fpga repository.

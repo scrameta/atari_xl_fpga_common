@@ -401,7 +401,7 @@ BEGIN
 	capability2(1) <= to_sl(enable_copper=1 and enable_sample=1) and restrict_capability_reg(4) and restrict2_reg;
 	capability2(2) <= to_sl(enable_sample=1 and sample_ram_size=65536); -- 64 KiB sample RAM
 	capability2(3) <= to_sl(enable_sio_fifo=1) and SIO_FIFO_ALLOW; -- SIO receive FIFO (not gated by RESTRICT)
-	capability2(4) <= '0'; -- reserved for the settings list, see pokey/sio_fifo_spec.md
+	capability2(4) <= '0'; -- reserved for the settings list, see doc/pokeymax/sio_fifo_spec.md
 	capability2(5) <= to_sl(enable_settings_store=1); -- only the settings can be stored, there is no core flash (not gated by RESTRICT)
 	capability2(7 downto 6) <= (others=>'0');
 

@@ -306,7 +306,7 @@ Ten registers at the free end of the SAMPLE block:
 
 | Address | Name | Bits |
 |---|---|---|
-| `$D220` | `CAPABILITY2` (R) | bit 0 AMY; bit 1 COPPER; bit 2 64 KiB sample RAM (0 = less: 42 KiB, on the 10M08 41 or 45 KiB); bit 3 SIO receive FIFO; bit 4 reserved for the settings list (`pokey/sio_fifo_spec.md`); bit 5 only the settings can be stored, there is no core flash (`CAPABILITY` bit 6 is 1 too, see `a8core/pokeymax_settings_store.vhdl`); bits 6–7 reserved |
+| `$D220` | `CAPABILITY2` (R) | bit 0 AMY; bit 1 COPPER; bit 2 64 KiB sample RAM (0 = less: 42 KiB, on the 10M08 41 or 45 KiB); bit 3 SIO receive FIFO; bit 4 reserved for the settings list (`sio_fifo_spec.md`); bit 5 only the settings can be stored, there is no core flash (`CAPABILITY` bit 6 is 1 too, see `a8core/pokeymax_settings_store.vhdl`); bits 6–7 reserved |
 | `$D221` | `RESTRICT2` (R/W) | bit 0 COPPER on; bits 1–7 reserved |
 | `$D222-$D224` | SIO FIFO | `SIOCTL`, `SIODIV`, `SIOTHR` (sio_fifo_spec.md) |
 | `$D225-$D22F` | reserved | |
@@ -430,8 +430,8 @@ Quartus, the whole `full_quad` build with `SPLIT` and `MUL`: 15,254 of 15,840 LE
 ## 11. Tools and tests
 
 - **Model and assembler:**
-  - [`copper_tools/copper.py`](copper_tools/copper.py): a Python model of the instruction set and scheduler, with its tests in `tests/` (`test_store.py` for `STORE` and `LDA (R14)+`);
-  - `copasm.py`, beside it: an assembler for this spec's syntax. [`copasm.md`](copper_tools/copasm.md) describes it.
+  - [`copper_tools/copper.py`](../../rtl/pokeymax/sample/copper_tools/copper.py): a Python model of the instruction set and scheduler, with its tests in `tests/` (`test_store.py` for `STORE` and `LDA (R14)+`);
+  - `copasm.py`, beside it: an assembler for this spec's syntax. [`copasm.md`](copasm.md) describes it.
 - `tb_sio_fifo/tb_copper_store.vhd` (GHDL; `tb_sio_fifo/run.sh`) tests `STORE` and `LDA (R14)+`:
   - 40 `STORE`s across a page boundary, then the checksum loop of section 3.3 over them, with the final pointer checked;
   - `LDA (R14)+` keeping C, and the byte going out with `MOVA`;

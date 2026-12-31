@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""copasm.py - an assembler for the PokeyMAX copper (sample/copper_spec.md v0.14). See copasm.md.
+"""copasm.py - an assembler for the PokeyMAX copper (copper_spec.md v0.14). See copasm.md; both are in doc/pokeymax.
 
   python3 copasm.py prog.cop -o prog.bin [-l prog.lst] [-s prog.inc] [-I DIR] [-D NAME=VALUE]
 
@@ -370,7 +370,7 @@ def assemble(file='text', text=None, include=(), defines=None, files=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Assembler for the PokeyMAX copper (see copasm.md)')
+    ap = argparse.ArgumentParser(description='Assembler for the PokeyMAX copper (see doc/pokeymax/copasm.md)')
     ap.add_argument('source')
     ap.add_argument('-o', metavar='BIN', help='the assembled bytes, from the lowest address used to the highest')
     ap.add_argument('-l', metavar='LST', help='a listing: address, bytes, source')
