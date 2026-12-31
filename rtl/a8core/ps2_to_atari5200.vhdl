@@ -28,11 +28,20 @@ PORT
 	PS2_CLK : IN STD_LOGIC := '1';
 	PS2_DAT : IN STD_LOGIC := '1';
 	INPUT : IN STD_LOGIC_VECTOR(31 downto 0) := (others=>'0');
+	INPUT2 : IN STD_LOGIC_VECTOR(1 downto 0) := (others=>'0'); -- optional, 1=pressed. 0:FKEYS(8), 1:FKEYS(9)
 	
 	KEYBOARD_SCAN : IN STD_LOGIC_VECTOR(5 downto 0);
 	KEYBOARD_RESPONSE : OUT STD_LOGIC_VECTOR(1 downto 0);
 
 	FIRE2 : IN STD_LOGIC_VECTOR(3 downto 0);
+
+	-- Optional, the keypad of each controller, 1=pressed. The bit numbers are those of KEYBOARD_SCAN(4 downto 1), inverted
+	-- 15:1 14:2 13:3 12:start 11:4 10:5 9:6 8:pause 7:7 6:8 5:9 4:reset 3:* 2:0 1:#
+	KEYPAD1 : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+	KEYPAD2 : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+	KEYPAD3 : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+	KEYPAD4 : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+
 	CONTROLLER_SELECT : IN STD_LOGIC_VECTOR(1 downto 0);
 
 	FKEYS : OUT STD_LOGIC_VECTOR(11 downto 0);
@@ -69,6 +78,7 @@ ARCHITECTURE vhdl OF ps2_to_atari5200 IS
 
 	signal atari_keyboard : std_logic_vector(15 downto 0);
 
+	signal keypad_sel : std_logic_vector(15 downto 0);
 	signal fire_pressed_sel : std_logic;
 BEGIN
 	process(clk,reset_n)
@@ -223,8 +233,8 @@ end generate;
 		fkeys_int(5)<=ps2_keys_reg(16#0B#);
 		fkeys_int(6)<=ps2_keys_reg(16#83#);
 		fkeys_int(7)<=ps2_keys_reg(16#0a#);
-		fkeys_int(8)<=ps2_keys_reg(16#01#);
-		fkeys_int(9)<=ps2_keys_reg(16#09#);
+		fkeys_int(8)<=ps2_keys_reg(16#01#) or INPUT2(0);
+		fkeys_int(9)<=ps2_keys_reg(16#09#) or INPUT2(1);
 		fkeys_int(10)<=ps2_keys_reg(16#78#);
 		fkeys_int(11)<=ps2_keys_reg(16#07#);
 
@@ -232,12 +242,18 @@ end generate;
 		freezer_activate_int <= ps2_keys_reg(16#7e#) or ps2_keys_reg(16#171#);
 	end process;
 
+	with controller_select select
+		keypad_sel <= KEYPAD1 when "00",
+			KEYPAD2 when "01",
+			KEYPAD3 when "10",
+			KEYPAD4 when others;
+
 	-- provide results as if we were a grid to pokey...
-	process(keyboard_scan, atari_keyboard, fire_pressed_sel)
+	process(keyboard_scan, atari_keyboard, keypad_sel, fire_pressed_sel)
 		begin	
 			keyboard_response <= (others=>'1');		
 			
-			if (atari_keyboard(to_integer(unsigned(not(keyboard_scan(4 downto 1))))) = '1') then
+			if ((atari_keyboard(to_integer(unsigned(not(keyboard_scan(4 downto 1))))) or keypad_sel(to_integer(unsigned(not(keyboard_scan(4 downto 1)))))) = '1') then
 				keyboard_response(0) <= '0';
 			end if;
 			

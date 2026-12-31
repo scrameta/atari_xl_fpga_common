@@ -19,7 +19,8 @@ ENTITY ps2_to_atari800 IS
 GENERIC
 (
 	ps2_enable : integer := 1;
-	direct_enable : integer := 0
+	direct_enable : integer := 0;
+	cursor_keys : integer := 0 -- 1:the PC cursor keys also move the Atari cursor (press control and - = + *)
 );
 PORT 
 ( 
@@ -30,8 +31,12 @@ PORT
 	INPUT : IN STD_LOGIC_VECTOR(31 downto 0) := (others=>'0');
 	ATARI_KEYBOARD_OUT : OUT STD_LOGIC_VECTOR(63 downto 0);
 
-	KEY_TYPE : IN STD_LOGIC; -- 0 = ISO (EUROPEAN STYLE KEYBOARD), 1 = ANSI (AMERICAN STYLE KEYBOARD) 
+	KEY_TYPE : IN STD_LOGIC := '0'; -- 0 = ISO (EUROPEAN STYLE KEYBOARD), 1 = ANSI (AMERICAN STYLE KEYBOARD) 
 	
+	-- Optional, more ways to press keys, 1=pressed
+	INPUT2 : IN STD_LOGIC_VECTOR(4 downto 0) := (others=>'0'); -- 0:start, 1:select, 2:option, 3:FKEYS(8), 4:FKEYS(9)
+	SPACE_FORCE : IN STD_LOGIC := '0';
+
 	KEYBOARD_SCAN : IN STD_LOGIC_VECTOR(5 downto 0);
 	KEYBOARD_RESPONSE : OUT STD_LOGIC_VECTOR(1 downto 0);
 
@@ -145,7 +150,7 @@ end generate;
 	end process;
 
 	-- map to atari key code
-	process(ps2_keys_reg,key_type)
+	process(ps2_keys_reg,key_type,input2,space_force)
 	begin
 		atari_keyboard <= (others=>'0');
 
@@ -199,7 +204,7 @@ end generate;
 		atari_keyboard(60)<=ps2_keys_reg(16#58#); -- CAPS
 		atari_keyboard(44)<=ps2_keys_reg(16#0D#); -- TAB
 		atari_keyboard(12)<=ps2_keys_reg(16#5A#); -- RETURN
-		atari_keyboard(33)<=ps2_keys_reg(16#29#); -- SPACE
+		atari_keyboard(33)<=ps2_keys_reg(16#29#) or SPACE_FORCE; -- SPACE
 		atari_keyboard(54)<=ps2_keys_reg(16#4E#); -- LESS THAN
 		atari_keyboard(55)<=ps2_keys_reg(16#55#); -- GREATER THAN
 		atari_keyboard(15)<=ps2_keys_reg(16#5B#); -- EQUAL
@@ -223,12 +228,31 @@ end generate;
 		atari_keyboard(19)<=ps2_keys_reg(16#04#); -- 1200XL F3
 		atari_keyboard(20)<=ps2_keys_reg(16#0c#); -- 1200XL F4
 		
-		consol_start_int<=ps2_keys_reg(16#0B#);
-		consol_select_int<=ps2_keys_reg(16#83#);
-		consol_option_int<=ps2_keys_reg(16#0a#);
+		consol_start_int<=ps2_keys_reg(16#0B#) or INPUT2(0);
+		consol_select_int<=ps2_keys_reg(16#83#) or INPUT2(1);
+		consol_option_int<=ps2_keys_reg(16#0a#) or INPUT2(2);
 		shift_pressed<=ps2_keys_reg(16#12#) or ps2_keys_reg(16#59#);
 		control_pressed<=ps2_keys_reg(16#14#) or ps2_keys_reg(16#114#);
 		
+		if (cursor_keys = 1) then
+			if (ps2_keys_reg(16#175#) = '1') then -- up
+				atari_keyboard(14) <= '1';
+				control_pressed <= '1';
+			end if;
+			if (ps2_keys_reg(16#172#) = '1') then -- down
+				atari_keyboard(15) <= '1';
+				control_pressed <= '1';
+			end if;
+			if (ps2_keys_reg(16#16b#) = '1') then -- left
+				atari_keyboard(6) <= '1';
+				control_pressed <= '1';
+			end if;
+			if (ps2_keys_reg(16#174#) = '1') then -- right
+				atari_keyboard(7) <= '1';
+				control_pressed <= '1';
+			end if;
+		end if;
+
 		break_pressed<=ps2_keys_reg(16#0E#) or ps2_keys_reg(16#77#); -- BREAK (ADDED 0E IN ADDITION TO 77)
 		
 		fkeys_int(0)<=ps2_keys_reg(16#05#);
@@ -239,8 +263,8 @@ end generate;
 		fkeys_int(5)<=ps2_keys_reg(16#0B#);
 		fkeys_int(6)<=ps2_keys_reg(16#83#);
 		fkeys_int(7)<=ps2_keys_reg(16#0a#);
-		fkeys_int(8)<=ps2_keys_reg(16#01#);
-		fkeys_int(9)<=ps2_keys_reg(16#09#);
+		fkeys_int(8)<=ps2_keys_reg(16#01#) or INPUT2(3);
+		fkeys_int(9)<=ps2_keys_reg(16#09#) or INPUT2(4);
 		fkeys_int(10)<=ps2_keys_reg(16#78#);
 		fkeys_int(11)<=ps2_keys_reg(16#07#);
 		
