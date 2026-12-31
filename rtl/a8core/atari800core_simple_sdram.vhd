@@ -41,7 +41,21 @@ ENTITY atari800core_simple_sdram is
 		stereo : integer := 1;
 
 		-- resistor ladder style 8-bit sample thing
-		covox : integer := 1
+		covox : integer := 1;
+
+		-- 1:SIO FIFO in the first POKEY, see atari800core
+		sio_fifo : integer := 0;
+
+		-- the rest of PokeyMAX, see atari800core. sid and amy need cycle_length 32
+		quad : integer := 0;
+		sid : integer := 0;
+		psg : integer := 0;
+		sample : integer := 0;
+		copper : integer := 0; -- needs sample
+		amy : integer := 0;
+		audio_routing : integer := 0;
+		sample_ram_port : integer := 0; -- 1:the sample RAM is on the ports SAMPLE_RAM_*, see sdram_atari
+		pokeymax_board : string(1 to 6) := "ATARI " -- the board, after the version in what pokeycfg shows. See pokeymax_atari
 	);
 	PORT
 	(
@@ -127,6 +141,14 @@ ENTITY atari800core_simple_sdram is
 		SDRAM_8BIT_WRITE_ENABLE : out std_logic;
 		SDRAM_REFRESH : out std_logic;
 
+		-- PokeyMAX's sample RAM, with sample_ram_port=1
+		SAMPLE_RAM_REQUEST : out std_logic;
+		SAMPLE_RAM_ADDR : out std_logic_vector(15 downto 0);
+		SAMPLE_RAM_WRITE_ENABLE : out std_logic;
+		SAMPLE_RAM_WRITE_DATA : out std_logic_vector(7 downto 0);
+		SAMPLE_RAM_READY : in std_logic := '0';
+		SAMPLE_RAM_READ_DATA : in std_logic_vector(7 downto 0) := (others=>'0');
+
 		-- DMA memory map differs
 		-- e.g. some special addresses to read behind hardware registers
 		-- 0x0000-0xffff: Atari registers + 3 mirrors (bit 16/17)
@@ -152,6 +174,8 @@ ENTITY atari800core_simple_sdram is
 		THROTTLE_COUNT_6502 : in std_logic_vector(5 downto 0); -- standard speed is cycle_length-1
 		emulated_cartridge_select: in std_logic_vector(5 downto 0);
 		freezer_enable: in std_logic := '0';
+		POKEYMAX_MODE : in std_logic_vector(1 downto 0) := "00"; -- 0:all there is, 1:just two POKEYs, 2:just one. Needs a reset
+		SIO_FIFO_SWITCH : in std_logic := '1'; -- 0:as without sio_fifo
 		freezer_activate: in std_logic := '0';
 		atari800mode: in std_logic := '0'
 	);
@@ -323,6 +347,17 @@ atari800xl : entity work.atari800core
 		low_memory => low_memory,
 		stereo => stereo,
 		covox => covox,
+		sio_fifo => sio_fifo,
+		quad => quad,
+		sid => sid,
+		psg => psg,
+		sample => sample,
+		copper => copper,
+		amy => amy,
+		audio_routing => audio_routing,
+		sample_ram_port => sample_ram_port,
+		sample_ram_fast_bits => 11*copper, -- 2K in block RAM for the copper
+		pokeymax_board => pokeymax_board,
 		internal_ram => internal_ram
 	)
 	PORT MAP
@@ -405,6 +440,13 @@ atari800xl : entity work.atari800core
 		SDRAM_ADDR => SDRAM_ADDR,
 		SDRAM_DO => SDRAM_DO,
 
+		SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
+		SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
+		SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
+		SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
+		SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+		SAMPLE_RAM_READ_DATA => SAMPLE_RAM_READ_DATA,
+
 		RAM_ADDR => RAM_ADDR,
 		RAM_DO => RAM_DO,
 		RAM_REQUEST => RAM_REQUEST,
@@ -434,6 +476,8 @@ atari800xl : entity work.atari800core
 		HALT => HALT,
 		TURBO_VBLANK_ONLY => TURBO_VBLANK_ONLY,
 		freezer_enable => freezer_enable,
+		POKEYMAX_MODE => POKEYMAX_MODE,
+		SIO_FIFO_SWITCH => SIO_FIFO_SWITCH,
 		freezer_activate => freezer_activate,
 		atari800mode => atari800mode
 	);

@@ -22,21 +22,26 @@ ENTITY atari800core IS
 		video_bits : integer := 8;
 		palette : integer :=0; -- 0:gtia colour on VIDEO_B, 1:on. Not used with enable_vbxe=1
 		enable_vbxe : integer := 0; -- 1:VBXE by Wojciech Mostowski, needs the files in a8core/vbxe and 512KB of fast RAM. VIDEO_R/G/B are then always RGB
+		vbxe_split_memory : integer := 0; -- 1:VBXE's memory may be slow at times, as with vbxe_sdram. Uses the signals below vbxe_vram_* too
 		vbxe_palette_path : string := "a8core/vbxe/"; -- where Quartus finds pal_r.mif, pal_g.mif and pal_b.mif
 		low_memory : integer := 0; -- 0:8MB memory map, 1:1MB memory map
 		stereo : integer := 1;
 		sid : integer := 0; -- 0(none),1(two: 6581 or 8580. 6 block RAMs, for cycle_length 32)
+		sid_mono : integer := 0; -- 1:with sid, just the first one, on both sides
 		covox : integer := 1;
 		-- the rest of PokeyMAX, see rtl/pokeymax
 		quad : integer := 0; -- 1:four pokeys
 		psg : integer := 0; -- 1:two
-		sample : integer := 0; -- 1:sample engine and covox, with its RAM in SDRAM. Not with low_memory
+		sample : integer := 0; -- 1:sample engine and covox, with its RAM in SDRAM. With low_memory it needs sample_ram_port
 		copper : integer := 0; -- 1:copper, needs sample
 		sample_ram_fast_bits : integer := 0; -- the first 2**n bytes of the sample RAM are in block RAM instead: faster for the copper
+		sample_ram_port : integer := 0; -- 0:the sample RAM is in the core's SDRAM, 1:it is on the ports SAMPLE_RAM_*
 		sio_fifo : integer := 0;
 		amy : integer := 0; -- 1:amy, needs cycle_length 32
 		audio_routing : integer := 0; -- 1:mix_sel and recording to sample RAM
-		pokeymax_version : string := "ATARI   "; -- 8 characters, shown by pokeycfg
+		pokeymax_board : string(1 to 6) := "ATARI "; -- the board, after the version in what pokeycfg shows. See pokeymax_atari
+		pokeymax_settings_store : integer := 0; -- 1:pokeycfg can store the settings, see pokeymax_settings_store
+		save_logic : integer := 0; -- 1:small register files in MLABs and a table in one more block RAM, for a nearly full Cyclone V
 		internal_ram : integer := 0; 
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
@@ -67,8 +72,15 @@ ENTITY atari800core IS
 		SIO_AUDIO : IN std_logic_vector(7 downto 0);
 
 		-- PokeyMAX's settings: words 1 and 0 of config_regs, loaded at each reset. PAL replaces bit 5.
+		-- 0 is the defaults.
 		-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4.
 		POKEYMAX_SETTINGS : IN std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
+		POKEYMAX_SETTINGS_WRITE : OUT std_logic_vector(1 downto 0); -- with pokeymax_settings_store, one clock: the word to change
+		POKEYMAX_SETTINGS_WRITE_DATA : OUT std_logic_vector(31 downto 0);
+
+		-- What the user wants of it. After a change of the mode the core needs a reset
+		POKEYMAX_MODE : IN std_logic_vector(1 downto 0) := "00"; -- 0:PokeyMAX, 1:just two POKEYs, 2:just one
+		SIO_FIFO_SWITCH : IN std_logic := '1'; -- 0:as without sio_fifo
 
 		-- PIA
 		CA1_IN : IN STD_LOGIC; -- SIO Proceed
@@ -112,6 +124,13 @@ ENTITY atari800core IS
 		PBI_REQUEST : out STD_LOGIC;
 		PBI_TAKEOVER : in STD_LOGIC;
 		PBI_RELEASE : in STD_LOGIC := '0';
+		-- 1: the PBI and cartridge only get accesses to their regions, so the rest runs at full speed, see pbi_area.
+		-- Then PBI_TAKEOVER is not used, and the next 4 come from pbi6502
+		PBI_REGIONS : in STD_LOGIC := '0';
+		PBI_WINDOW : in STD_LOGIC := '0';
+		PBI_BUS_8000 : in STD_LOGIC := '0';
+		PBI_BUS_A000 : in STD_LOGIC := '0';
+		PBI_BUS_D800 : in STD_LOGIC := '0';
 		PBI_REQUEST_COMPLETE : in STD_LOGIC;
 		PBI_DISABLE : in STD_LOGIC;
 		-- TODO - also need to allow rest of PBI accesses, refresh handling etc. Can wait...
@@ -179,6 +198,14 @@ ENTITY atari800core IS
 		SDRAM_ADDR : out STD_LOGIC_VECTOR(22 DOWNTO 0);
 		SDRAM_DO : in STD_LOGIC_VECTOR(31 DOWNTO 0);
 
+		-- PokeyMAX's sample RAM, with sample_ram_port=1. Request, address and data held until ready.
+		SAMPLE_RAM_REQUEST : OUT STD_LOGIC;
+		SAMPLE_RAM_ADDR : OUT STD_LOGIC_VECTOR(15 DOWNTO 0);
+		SAMPLE_RAM_WRITE_ENABLE : OUT STD_LOGIC;
+		SAMPLE_RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
+		SAMPLE_RAM_READY : IN STD_LOGIC := '0'; -- one clock, with the read data
+		SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS=>'0');
+
 		RAM_ADDR : OUT STD_LOGIC_VECTOR(18 DOWNTO 0);
 		RAM_DO : IN STD_LOGIC_VECTOR(15 DOWNTO 0);
 		RAM_REQUEST : OUT STD_LOGIC;
@@ -224,6 +251,25 @@ ENTITY atari800core IS
 		vbxe_vram_request : out std_logic;
 		vbxe_vram_wr_en : out std_logic;
 		vbxe_vram_request_complete : in std_logic := '0';
+		-- Only with vbxe_split_memory=1. Connect these and vbxe_vram_* to vbxe_sdram
+		vbxe_vram_stream : out std_logic_vector(1 downto 0);
+		vbxe_overlay_next : out std_logic_vector(18 downto 0);
+		vbxe_xdl_next : out std_logic_vector(18 downto 0);
+		vbxe_map_next : out std_logic_vector(18 downto 0);
+		vbxe_read_ahead : out std_logic_vector(2 downto 0);
+		vbxe_drop : out std_logic_vector(2 downto 0);
+		vbxe_memac_addr : out std_logic_vector(18 downto 0);
+		vbxe_memac_data : out std_logic_vector(7 downto 0);
+		vbxe_memac_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+		vbxe_memac_request : out std_logic;
+		vbxe_memac_wr_en : out std_logic;
+		vbxe_memac_request_complete : in std_logic := '0';
+		vbxe_blitter_addr : out std_logic_vector(18 downto 0);
+		vbxe_blitter_data : out std_logic_vector(7 downto 0);
+		vbxe_blitter_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+		vbxe_blitter_request : out std_logic;
+		vbxe_blitter_wr_en : out std_logic;
+		vbxe_blitter_request_complete : in std_logic := '0';
 
 		-- Special config params
    		RAM_SELECT : in std_logic_vector(2 downto 0); 
@@ -301,6 +347,10 @@ signal VIDEO_B_WIDE : std_logic_vector(7 downto 0);
 
 -- VBXE basic interface
 SIGNAL VBXE_ON : STD_LOGIC; -- built in and switched on
+SIGNAL VBXE_HIDE : STD_LOGIC; -- the firmware's menu is shown: GTIA's picture and the Atari's memory, as without VBXE. It keeps its state
+SIGNAL VBXE_VISIBLE : STD_LOGIC; -- on and not hidden
+SIGNAL VBXE_XCOLOR_GTIA : STD_LOGIC;
+SIGNAL PAUSE_6502 : STD_LOGIC;
 SIGNAL GTIA_VBXE_COLOUR_CLOCK : STD_LOGIC;
 SIGNAL VBXE_SOFT_RESET : STD_LOGIC;
 SIGNAL VBXE_DO : STD_LOGIC_VECTOR(7 downto 0);
@@ -339,6 +389,8 @@ signal GTIA_PF3_OUT : std_logic_vector(7 downto 0);
 signal VBXE_XCOLOR : std_logic;
 signal CLIP_SIDES_GTIA : std_logic;
 signal XCOLOR_GTIA : std_logic;
+signal CLIP_SIDES_MERGED : std_logic; -- VBXE's, or the user's while it is hidden
+signal XCOLOR_MERGED : std_logic;
  
 -- VBXE palette
 signal VBXE_PF_PALETTE : std_logic_vector(1 downto 0);
@@ -373,14 +425,18 @@ SIGNAL	POKEY_REQUEST :  STD_LOGIC;
 SIGNAL	POKEY_REQUEST_COMPLETE :  STD_LOGIC;
 SIGNAL	POKEY_ADDR :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	POKEY_WRITE_N :  STD_LOGIC;
+SIGNAL	COVOX_ON :  STD_LOGIC; -- at $D6xx
 
 -- PokeyMAX's sample RAM
-SIGNAL	SAMPLE_RAM_REQUEST :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_URGENT :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_READY :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
-SIGNAL	SAMPLE_RAM_WRITE_ENABLE :  STD_LOGIC;
-SIGNAL	SAMPLE_RAM_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_REQUEST :  STD_LOGIC;
+SIGNAL	SAMPLE_URGENT :  STD_LOGIC;
+SIGNAL	SAMPLE_READY :  STD_LOGIC;
+SIGNAL	SAMPLE_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	SAMPLE_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	SAMPLE_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_READ_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	SAMPLE_MMU_REQUEST :  STD_LOGIC;
+SIGNAL	SAMPLE_MMU_READY :  STD_LOGIC;
 
 -- MEMORY IS READY - input to all devices
 SIGNAL	MEMORY_DATA :  STD_LOGIC_VECTOR(31 DOWNTO 0);
@@ -404,6 +460,7 @@ SIGNAL PORTB_OPTIONS : STD_LOGIC_VECTOR(7 downto 0);
 
 -- PBI
 SIGNAL PBI_ADDR_INT : std_logic_vector(15 downto 0);
+SIGNAL PBI_CPU_WAIT : std_logic;
 
 -- cart
 signal cart_trig3_out: std_logic;
@@ -419,11 +476,13 @@ component VBXE is
 generic ( 
 	cycle_length : integer := 16; -- Currently unused, but leave just in case
 	atmap_bram : boolean := true;
-	palette_path : string := "rtl/vbxe/"
+	palette_path : string := "rtl/vbxe/";
+	split_memory : integer := 0
 );
 port (
 	clk : in std_logic;
 	enable : in std_logic;
+	hide : in std_logic := '0';
 	ver_127 : in std_logic := '0';
 	turbo : in std_logic := '0';
 	gtia_clip_in : in std_logic := '0';
@@ -497,7 +556,28 @@ port (
 	vram_data_in : in std_logic_vector(7 downto 0);
 	vram_request : out std_logic;
 	vram_wr_en : out std_logic;
-	vram_request_complete : in std_logic
+	vram_request_complete : in std_logic;
+
+	vram_stream : out std_logic_vector(1 downto 0);
+	overlay_next : out std_logic_vector(18 downto 0);
+	xdl_next : out std_logic_vector(18 downto 0);
+	map_next : out std_logic_vector(18 downto 0);
+	read_ahead : out std_logic_vector(2 downto 0);
+	drop : out std_logic_vector(2 downto 0);
+
+	memac_vram_addr : out std_logic_vector(18 downto 0);
+	memac_vram_data : out std_logic_vector(7 downto 0);
+	memac_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+	memac_vram_request : out std_logic;
+	memac_vram_wr_en : out std_logic;
+	memac_vram_request_complete : in std_logic := '0';
+
+	blitter_vram_addr : out std_logic_vector(18 downto 0);
+	blitter_vram_data_out : out std_logic_vector(7 downto 0);
+	blitter_vram_data_in : in std_logic_vector(7 downto 0) := (others => '0');
+	blitter_vram_request : out std_logic;
+	blitter_vram_wr_en : out std_logic;
+	blitter_vram_request_complete : in std_logic := '0'
 );
 end component;
 
@@ -515,6 +595,10 @@ constant pokeys : integer := number_of_pokeys;
 BEGIN 
 
 VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
+VBXE_VISIBLE <= VBXE_ON and not(VBXE_HIDE);
+PAUSE_6502 <= HALT or VBXE_HIDE;
+
+COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1));
 
 ANTIC_TURBO <= '0';
 
@@ -540,8 +624,9 @@ PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
 		 MEMORY_READY_CPU => MEMORY_READY_CPU,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
+		 MEMORY_WAIT_CPU => PBI_CPU_WAIT,
 		 ANTIC_REFRESH => ANTIC_REFRESH_CYCLE,
-		 PAUSE_6502 => HALT,
+		 PAUSE_6502 => PAUSE_6502,
 		 THROTTLE_COUNT_6502 => THROTTLE_COUNT_6502_ADJ,
 		 ANTIC_ENABLE_179 => ANTIC_ENABLE_179,
 		 oldcpu_enable => ENABLE_179_MEMWAIT,
@@ -592,21 +677,24 @@ PORT MAP(CLK => CLK,
 		 dma_address_out => ANTIC_ADDR);
 NMI_n <= ANTIC_NMI_n and EXT_NMI_N and FREEZER_TRIGGER_NMI_N;
 
-assert not(sample=1 and low_memory/=0) report "atari800core: the sample RAM has no place in the low memory maps" severity failure;
+assert not(sample=1 and low_memory/=0 and sample_ram_port=0) report "atari800core: the sample RAM has no place in the low memory maps" severity failure;
 
 pokeymax1 : entity work.pokeymax_atari
 GENERIC MAP(cycle_length => cycle_length,
 		 pokeys => pokeys,
 		 enable_covox => covox,
 		 enable_sid => sid,
+		 sid_mono => sid_mono,
 		 enable_psg => psg,
 		 enable_sample => sample,
 		 enable_copper => copper,
 		 enable_sio_fifo => sio_fifo,
 		 enable_routing => audio_routing,
 		 enable_amy => amy,
+		 settings_store => pokeymax_settings_store,
+		 save_logic => save_logic,
 		 sample_ram_fast_bits => sample_ram_fast_bits,
-		 version => pokeymax_version)
+		 board => pokeymax_board)
 PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
 		 ENABLE_CYCLE => ANTIC_ENABLE_179,
@@ -620,6 +708,10 @@ PORT MAP(CLK => CLK,
 		 IRQ_N => POKEY_IRQ,
 		 PAL => PAL,
 		 SETTINGS => POKEYMAX_SETTINGS,
+		 SETTINGS_WRITE => POKEYMAX_SETTINGS_WRITE,
+		 SETTINGS_WRITE_DATA => POKEYMAX_SETTINGS_WRITE_DATA,
+		 MODE => POKEYMAX_MODE,
+		 SIO_FIFO_SWITCH => SIO_FIFO_SWITCH,
 		 SIO_RXD => SIO_RXD,
 		 SIO_TXD => SIO_TXD,
 		 SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
@@ -634,13 +726,33 @@ PORT MAP(CLK => CLK,
 		 SIO_AUDIO => SIO_AUDIO,
 		 AUDIO_L => AUDIO_L,
 		 AUDIO_R => AUDIO_R,
-		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
-		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
-		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
-		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
-		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
-		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
-		 SAMPLE_RAM_READ_DATA => SDRAM_DO(7 DOWNTO 0));
+		 SAMPLE_RAM_REQUEST => SAMPLE_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_URGENT,
+		 SAMPLE_RAM_READY => SAMPLE_READY,
+		 SAMPLE_RAM_ADDR => SAMPLE_ADDR,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_WRITE_ENABLE,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_WRITE_DATA,
+		 SAMPLE_RAM_READ_DATA => SAMPLE_READ_DATA);
+
+-- the sample RAM through the address decoder, in the SDRAM that the 6502 uses
+SAMPLE_RAM_MMU_GEN : if sample_ram_port=0 generate
+	SAMPLE_MMU_REQUEST <= SAMPLE_REQUEST;
+	SAMPLE_READY <= SAMPLE_MMU_READY;
+	SAMPLE_READ_DATA <= SDRAM_DO(7 DOWNTO 0);
+	SAMPLE_RAM_REQUEST <= '0';
+end generate;
+
+-- or on its own port. The address decoder still makes the 6502 wait for SAMPLE_URGENT
+SAMPLE_RAM_PORT_GEN : if sample_ram_port=1 generate
+	SAMPLE_MMU_REQUEST <= '0';
+	SAMPLE_READY <= SAMPLE_RAM_READY;
+	SAMPLE_READ_DATA <= SAMPLE_RAM_READ_DATA;
+	SAMPLE_RAM_REQUEST <= SAMPLE_REQUEST;
+end generate;
+
+SAMPLE_RAM_ADDR <= SAMPLE_ADDR;
+SAMPLE_RAM_WRITE_ENABLE <= SAMPLE_WRITE_ENABLE;
+SAMPLE_RAM_WRITE_DATA <= SAMPLE_WRITE_DATA;
 
 pia1 : entity work.pia
 PORT MAP(CLK => CLK,
@@ -684,6 +796,11 @@ PORT MAP(CLK => CLK,
 		 PBI_REQUEST_COMPLETE => PBI_REQUEST_COMPLETE,
 		 PBI_TAKEOVER => PBI_TAKEOVER,
 		 PBI_RELEASE => PBI_RELEASE,
+		 PBI_REGIONS => PBI_REGIONS,
+		 PBI_WINDOW => PBI_WINDOW,
+		 PBI_BUS_8000 => PBI_BUS_8000,
+		 PBI_BUS_A000 => PBI_BUS_A000,
+		 PBI_BUS_D800 => PBI_BUS_D800,
 		 --PBI_DISABLE => PBI_DISABLE,
 		 --PBI_TAKEOVER => '0',
 		 --PBI_RELEASE => '0',
@@ -716,14 +833,15 @@ PORT MAP(CLK => CLK,
 		 GTIA_WR_ENABLE => GTIA_WRITE_ENABLE,
 		 POKEY_REQUEST => POKEY_REQUEST,
 		 POKEY_REQUEST_COMPLETE => POKEY_REQUEST_COMPLETE,
+		 COVOX_SWITCH => COVOX_ON,
 		 POKEY_ADDR => POKEY_ADDR,
 		 POKEY_WRITE_N => POKEY_WRITE_N,
-		 SAMPLE_RAM_REQUEST => SAMPLE_RAM_REQUEST,
-		 SAMPLE_RAM_URGENT => SAMPLE_RAM_URGENT,
-		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_RAM_WRITE_ENABLE,
-		 SAMPLE_RAM_ADDR => SAMPLE_RAM_ADDR,
-		 SAMPLE_RAM_WRITE_DATA => SAMPLE_RAM_WRITE_DATA,
-		 SAMPLE_RAM_READY => SAMPLE_RAM_READY,
+		 SAMPLE_RAM_REQUEST => SAMPLE_MMU_REQUEST,
+		 SAMPLE_RAM_URGENT => SAMPLE_URGENT,
+		 SAMPLE_RAM_WRITE_ENABLE => SAMPLE_WRITE_ENABLE,
+		 SAMPLE_RAM_ADDR => SAMPLE_ADDR,
+		 SAMPLE_RAM_WRITE_DATA => SAMPLE_WRITE_DATA,
+		 SAMPLE_RAM_READY => SAMPLE_MMU_READY,
 		 ANTIC_WR_ENABLE => ANTIC_WRITE_ENABLE,
 		 PIA_WR_ENABLE => PIA_WRITE_ENABLE,
 		 PIA_RD_ENABLE => PIA_READ_ENABLE,
@@ -742,6 +860,8 @@ PORT MAP(CLK => CLK,
 		 SDRAM_REQUEST => SDRAM_REQUEST,
 		 MEMORY_DATA => MEMORY_DATA,
 		 PBI_ADDR => PBI_ADDR_INT,
+		 PBI_BUS_ADDR => PBI_ADDR,
+		 PBI_CPU_WAIT => PBI_CPU_WAIT,
 		 RAM_ADDR => RAM_ADDR,
 		 ROM_ADDR => ROM_ADDR,
 		 SDRAM_ADDR => SDRAM_ADDR,
@@ -758,6 +878,8 @@ PORT MAP(CLK => CLK,
 		 CACHE_VBXE_DATA => CACHE_VBXE_DO,
 		 VBXE_WRITE_ENABLE => VBXE_WRITE_ENABLE,
 		 VBXE_SOFT_RESET => VBXE_SOFT_RESET,
+		 HALT => HALT,
+		 VBXE_HIDE => VBXE_HIDE,
 		 memac_address => memac_address,
 		 memac_write_enable => memac_write_enable,
 		 memac_cpu_access => memac_cpu_access,
@@ -792,8 +914,8 @@ PORT MAP(CLK => CLK,
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
 		 PAL => PAL,
-		 CLIP_SIDES => CLIP_SIDES_GTIA,
-		 GTIA_XCOLOR => XCOLOR_GTIA,
+		 CLIP_SIDES => CLIP_SIDES_MERGED,
+		 GTIA_XCOLOR => XCOLOR_MERGED,
 		 ENABLE_179 => ANTIC_ENABLE_179,
 		 COLOUR_CLOCK => ANTIC_COLOUR_CLOCK_OUT,
 		 COLOUR_CLOCK_HIGHRES => ANTIC_HIGHRES_COLOUR_CLOCK_OUT,
@@ -815,7 +937,7 @@ PORT MAP(CLK => CLK,
 		 GTIA_COLOUR_OUT => GTIA_COLOUR,
 		 DATA_OUT => GTIA_DO,
 		 COLOUR_CLOCK_VBXE => GTIA_VBXE_COLOUR_CLOCK,
-		 VBXE_XCOLOR => VBXE_XCOLOR,
+		 VBXE_XCOLOR => VBXE_XCOLOR_GTIA,
 		 GTIA_HIGHRES_OUT => GTIA_HIGHRES_OUT,
 		 GTIA_HIGHRES_IN => GTIA_HIGHRES_IN,
 		 GTIA_ACTIVE_HR_OUT => GTIA_ACTIVE_HR_OUT,
@@ -839,7 +961,10 @@ PORT MAP(CLK => CLK,
 		 VBXE_PALETTE_OUT => VBXE_PALETTE);
 
 GTIA_SOUND <= CONSOL_OUT(3);
-GTIA_VBXE_COLOUR_CLOCK <= VBXE_ON and ANTIC_VBXE_COLOUR_CLOCK_OUT;
+GTIA_VBXE_COLOUR_CLOCK <= VBXE_VISIBLE and ANTIC_VBXE_COLOUR_CLOCK_OUT;
+VBXE_XCOLOR_GTIA <= VBXE_XCOLOR and not(VBXE_HIDE);
+CLIP_SIDES_MERGED <= GTIA_CLIP_SIDES when VBXE_HIDE='1' else CLIP_SIDES_GTIA;
+XCOLOR_MERGED <= GTIA_XCOLOR when VBXE_HIDE='1' else XCOLOR_GTIA;
 
 gen_vbxe_on : if enable_vbxe=1 generate
 	signal VIDEO_R_VBXE : std_logic_vector(7 downto 0);
@@ -852,10 +977,11 @@ gen_vbxe_on : if enable_vbxe=1 generate
 begin
 
 vbxe_board : VBXE
-GENERIC MAP (cycle_length => cycle_length, atmap_bram => true, palette_path => vbxe_palette_path)
+GENERIC MAP (cycle_length => cycle_length, atmap_bram => true, palette_path => vbxe_palette_path, split_memory => vbxe_split_memory)
 PORT MAP(
 	CLK => CLK,
 	ENABLE => VBXE_ON,
+	HIDE => VBXE_HIDE,
 	VER_127 => VBXE_VER_127,
 	TURBO => VBXE_TURBO,
 	GTIA_CLIP_IN => GTIA_CLIP_SIDES,
@@ -886,6 +1012,25 @@ PORT MAP(
 	vram_request => vbxe_vram_request,
 	vram_wr_en => vbxe_vram_wr_en,
 	vram_request_complete => vbxe_vram_request_complete,
+
+	vram_stream => vbxe_vram_stream,
+	overlay_next => vbxe_overlay_next,
+	xdl_next => vbxe_xdl_next,
+	map_next => vbxe_map_next,
+	read_ahead => vbxe_read_ahead,
+	drop => vbxe_drop,
+	memac_vram_addr => vbxe_memac_addr,
+	memac_vram_data => vbxe_memac_data,
+	memac_vram_data_in => vbxe_memac_data_in,
+	memac_vram_request => vbxe_memac_request,
+	memac_vram_wr_en => vbxe_memac_wr_en,
+	memac_vram_request_complete => vbxe_memac_request_complete,
+	blitter_vram_addr => vbxe_blitter_addr,
+	blitter_vram_data_out => vbxe_blitter_data,
+	blitter_vram_data_in => vbxe_blitter_data_in,
+	blitter_vram_request => vbxe_blitter_request,
+	blitter_vram_wr_en => vbxe_blitter_wr_en,
+	blitter_vram_request_complete => vbxe_blitter_request_complete,
 
 	memac_address => memac_address,
 	memac_write_enable => memac_write_enable,
@@ -922,7 +1067,7 @@ PORT MAP(
 	VSYNC => GTIA_VSYNC,
 	GTIA_HPOS => GTIA_HPOS);
 
-	memac_check <= VBXE_MEMAC_CHECK and VBXE_ON;
+	memac_check <= VBXE_MEMAC_CHECK and VBXE_VISIBLE;
 
 	vbxe_mirror : entity work.reg_file
 	generic map(BYTES=>32,WIDTH=>5)
@@ -937,9 +1082,9 @@ PORT MAP(
 	vbxe_gtia_palette : entity work.gtia_palette
 		port map (PAL=>PAL, ATARI_COLOUR=>VBXE_COLOUR, R_next=>VIDEO_R_GTIA, G_next=>VIDEO_G_GTIA, B_next=>VIDEO_B_GTIA);
 
-	VIDEO_R_WIDE <= VIDEO_R_VBXE when VBXE_ON = '1' else VIDEO_R_GTIA;
-	VIDEO_G_WIDE <= VIDEO_G_VBXE when VBXE_ON = '1' else VIDEO_G_GTIA;
-	VIDEO_B_WIDE <= VIDEO_B_VBXE when VBXE_ON = '1' else VIDEO_B_GTIA;
+	VIDEO_R_WIDE <= VIDEO_R_VBXE when VBXE_VISIBLE = '1' else VIDEO_R_GTIA;
+	VIDEO_G_WIDE <= VIDEO_G_VBXE when VBXE_VISIBLE = '1' else VIDEO_G_GTIA;
+	VIDEO_B_WIDE <= VIDEO_B_VBXE when VBXE_VISIBLE = '1' else VIDEO_B_GTIA;
 end generate;
 
 gen_vbxe_off : if enable_vbxe=0 generate
@@ -956,6 +1101,20 @@ gen_vbxe_off : if enable_vbxe=0 generate
 	vbxe_vram_data <= (others=>'0');
 	vbxe_vram_request <= '0';
 	vbxe_vram_wr_en <= '0';
+	vbxe_vram_stream <= (others=>'0');
+	vbxe_overlay_next <= (others=>'0');
+	vbxe_xdl_next <= (others=>'0');
+	vbxe_map_next <= (others=>'0');
+	vbxe_read_ahead <= (others=>'0');
+	vbxe_drop <= (others=>'0');
+	vbxe_memac_addr <= (others=>'0');
+	vbxe_memac_data <= (others=>'0');
+	vbxe_memac_request <= '0';
+	vbxe_memac_wr_en <= '0';
+	vbxe_blitter_addr <= (others=>'0');
+	vbxe_blitter_data <= (others=>'0');
+	vbxe_blitter_request <= '0';
+	vbxe_blitter_wr_en <= '0';
 	GTIA_HIGHRES_IN <= '0';
 	GTIA_ACTIVE_HR_IN <= (others=>'0');
 	GTIA_PRIOR_IN <= (others=>'0');
@@ -995,7 +1154,7 @@ PORT MAP(pokey_irq => POKEY_IRQ,
 		 
 -- TODO - generic ram infer?
 gtia_mirror : entity work.reg_file
-generic map(BYTES=>32,WIDTH=>5)
+generic map(BYTES=>32,WIDTH=>5,SAVE_LOGIC=>save_logic)
 port map(
 	CLK => CLK,
 	ADDR => PBI_ADDR_INT(4 downto 0),
@@ -1005,7 +1164,7 @@ port map(
 );	
 
 antic_mirror : entity work.reg_file
-generic map(BYTES=>16,WIDTH=>4)
+generic map(BYTES=>16,WIDTH=>4,SAVE_LOGIC=>save_logic)
 port map(
 	CLK => CLK,
 	ADDR => PBI_ADDR_INT(3 downto 0),
@@ -1051,7 +1210,6 @@ end generate;
 	freezer_activate_combined <= freezer_trigger_activate or freezer_activate;
 
 -- outputs
-PBI_ADDR <= PBI_ADDR_INT;
 ENABLE_179_EARLY <= ANTIC_ENABLE_179;
 PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;

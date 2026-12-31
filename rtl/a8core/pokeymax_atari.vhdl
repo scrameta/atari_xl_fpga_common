@@ -11,6 +11,7 @@ USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use work.AudioTypes.all;
 use work.CommonFunctions.all;
+use work.PokeymaxVersion.all;
 
 -- PokeyMAX (rtl/pokeymax) in the Atari core, in the place of its POKEYs and mixer.
 -- The settings come from a port at each reset, the tables are in logic and the sample RAM is 64K of the
@@ -29,15 +30,20 @@ GENERIC
 	pokeys : integer := 1;                                -- 1, 2 or 4
 	enable_covox : integer := 0;
 	enable_sid : integer := 0;                            -- PokeyMAX's two, 6581 or 8580. For cycle_length 32
+	sid_mono : integer := 0;                              -- 1: just the first SID, on both sides
 	enable_psg : integer := 0;
 	enable_sample : integer := 0;
 	enable_copper : integer := 0;                         -- with enable_sample
 	enable_sio_fifo : integer := 0;
 	enable_routing : integer := 0;
 	enable_amy : integer := 0;                            -- needs cycle_length 32: AMY's clock is CLK/14
+	settings_store : integer := 0;                        -- 1: PokeyMAX's flash registers write the settings, to SETTINGS_WRITE
+	save_logic : integer := 0;                            -- 1: mirrors in MLABs, tables in a block RAM
 	sample_ram_fast_bits : integer := 0;                  -- the first 2**n bytes of the sample RAM are in block RAM, 0=none
 
-	version : string := "ATARI   "                        -- 8 char string atascii
+	-- name of the board, atascii. pokeycfg shows the version (pokeymax/version.vhdl) and then this.
+	-- No digit as the 4th character: pokeycfg takes that one for the size of PokeyMAX's FPGA
+	board : string(1 to 6) := "ATARI "
 );
 PORT
 (
@@ -59,7 +65,13 @@ PORT
 	IRQ_N : OUT STD_LOGIC;
 
 	PAL : IN STD_LOGIC;
-	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs
+	SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0);          -- two words of config_regs, loaded at reset. PAL replaces theirs. 0=the defaults
+	SETTINGS_WRITE : OUT STD_LOGIC_VECTOR(1 downto 0);    -- one clock, per word: SETTINGS is to have this from now on
+	SETTINGS_WRITE_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
+
+	-- switches for the user. MODE is to be followed by a reset, as that loads the settings
+	MODE : IN STD_LOGIC_VECTOR(1 downto 0) := "00";       -- 0=PokeyMAX, 1=just two POKEYs, 2=just one
+	SIO_FIFO_SWITCH : IN STD_LOGIC := '1';                -- 0=as without enable_sio_fifo
 
 	SIO_RXD : IN STD_LOGIC;
 	SIO_TXD : OUT STD_LOGIC;
@@ -92,6 +104,9 @@ PORT
 END pokeymax_atari;
 
 ARCHITECTURE vhdl OF pokeymax_atari IS
+	-- These are PokeyMAX's own defaults, but outputs 3 and 4 (used here) at 1/2 instead of 1/4
+	constant default_settings : std_logic_vector(63 downto 0) := x"1F003F2204BC5031";
+
 	-- 0: PokeyMAX has only its first 16 addresses
 	constant fancy : std_logic := to_sl(pokeys>1 or enable_covox=1 or enable_sid=1 or enable_psg=1 or enable_sample=1 or enable_amy=1);
 
@@ -115,7 +130,19 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal enable_cycle_half : std_logic;
 	signal enable_double_cycle : std_logic;
 
-	signal settings_pal : std_logic_vector(63 downto 0);
+	signal plain : std_logic;                             -- just POKEYs
+	signal mono : std_logic;
+	signal fancy_on : std_logic;
+	signal restricted : std_logic_vector(5 downto 0);
+	signal settings_wanted : std_logic_vector(63 downto 0);
+	signal settings_mode : std_logic_vector(63 downto 0);
+	signal settings_used : std_logic_vector(63 downto 0);
+	signal flash_request : std_logic;
+	signal flash_ready : std_logic;
+	signal flash_addr : std_logic_vector(15 downto 0);
+	signal flash_cfg : std_logic;
+	signal flash_write_n : std_logic;
+	signal flash_write : std_logic;
 	signal table_data : std_logic_vector(31 downto 0);
 
 	signal config_request : std_logic;
@@ -136,6 +163,9 @@ ARCHITECTURE vhdl OF pokeymax_atari IS
 	signal amy_rom_ready : std_logic;
 	signal amy_rom_addr : std_logic_vector(16 downto 0);
 
+	signal sio_rxd_sync : std_logic;
+	signal sio_data_volume : std_logic_vector(1 downto 0);
+	signal sio_data_audio : unsigned(15 downto 0);
 	signal sio_audio_wide : unsigned(15 downto 0);
 	signal audio : SIGNED_AUDIO_TYPE(3 downto 0);
 
@@ -175,7 +205,7 @@ BEGIN
 	addr_next <= ADDR;
 	write_n_next <= WRITE_N;
 	write_data_next <= DATA_IN;
-	cache_data_out_next <= cache_pokey2_do when addr_reg(4)='1' else cache_pokey1_do;
+	cache_data_out_next <= cache_pokey2_do when addr_reg(4)='1' and mono='0' else cache_pokey1_do;
 
 	half_cycle : entity work.delay_line
 	GENERIC MAP
@@ -193,27 +223,70 @@ BEGIN
 	);
 	enable_double_cycle <= ENABLE_CYCLE or enable_cycle_half;
 
-	-- SETTINGS, but with the machine's own PAL (word 0, bit 5)
-	settings_pal <= SETTINGS(63 downto 6) & PAL & SETTINGS(4 downto 0);
+	-- just POKEYs: no config, and the settings leave only the second POKEY
+	plain <= MODE(0) or MODE(1);
+	mono <= MODE(1);
+	fancy_on <= fancy and not(mono);
 
-	sio_audio_wide <= "00" & unsigned(SIO_AUDIO) & "000000"; -- as loud as one POKEY channel
+	settings_wanted <= default_settings when SETTINGS=x"0000000000000000" else SETTINGS;
+
+	-- just POKEYs: the user can't get at the settings then
+	settings_mode <= default_settings when plain='1' else settings_wanted;
+
+	with MODE select restricted <=
+		settings_mode(45 downto 40) when "00",
+		"000001" when "01",
+		"000000" when others;
+
+	-- with the machine's own PAL (word 0, bit 5) and the RESTRICT of MODE (word 1, bits 13-8)
+	settings_used <= settings_mode(63 downto 46) & restricted & settings_mode(39 downto 6) & PAL & settings_mode(4 downto 0);
+
+	-- a write to one of the two words. The rest of the flash isn't there
+	flash_write <= flash_ready and not(flash_write_n) and not(flash_cfg);
+	SETTINGS_WRITE(0) <= flash_write and to_sl(flash_addr=x"0000");
+	SETTINGS_WRITE(1) <= flash_write and to_sl(flash_addr=x"0001");
+
+	-- the noise of the data line, as loud as on PokeyMAX's own boards (sio_audio.vhdl there)
+	sio_rxd_synchronizer : entity work.synchronizer
+	PORT MAP
+	(
+		CLK => CLK,
+		RAW => SIO_RXD,
+		SYNC => sio_rxd_sync
+	);
+
+	with sio_data_volume select sio_data_audio <=
+		(10 => sio_rxd_sync, others => '0') when "01",
+		(11 => sio_rxd_sync, others => '0') when "10",
+		(12 => sio_rxd_sync, others => '0') when "11",
+		(others => '0') when others;
+
+	-- SIO_AUDIO is as loud as one POKEY channel
+	sio_audio_wide <= ("00" & unsigned(SIO_AUDIO) & "000000") + sio_data_audio;
 
 	tables : entity work.pokeymax_tables
 	GENERIC MAP
 	(
 		enable_sid => enable_sid,
-		enable_amy => enable_amy
+		enable_amy => enable_amy,
+		tables_in_ram => save_logic
 	)
 	PORT MAP
 	(
 		CLK => CLK,
 		RESET_N => RESET_N,
 
-		SETTINGS => settings_pal,
+		SETTINGS => settings_used,
+		CPU_SETTINGS => settings_wanted,
 
 		CONFIG_REQUEST => config_request,
 		CONFIG_READY => config_ready,
 		CONFIG_ADDR => config_addr,
+
+		CPU_REQUEST => flash_request,
+		CPU_READY => flash_ready,
+		CPU_ADDR => flash_addr,
+		CPU_CFG => flash_cfg,
 
 		ADPCM_STEP_REQUEST => adpcm_step_request,
 		ADPCM_STEP_READY => adpcm_step_ready,
@@ -241,12 +314,14 @@ BEGIN
 		pokeys => pokeys,
 		enable_amy => enable_amy,
 		enable_sid => enable_sid,
+		sid_mono => sid_mono,
 		sid_wave_logic => 2, -- the small formula
 		enable_psg => enable_psg,
 		enable_covox => enable_covox,
 		enable_sample => enable_sample,
 		enable_flash => 0,
 		enable_settings => 1,
+		enable_settings_store => settings_store,
 		enable_adc => 0,
 		enable_routing => enable_routing,
 		enable_copper => enable_copper,
@@ -256,7 +331,7 @@ BEGIN
 		sample_ram_size => 65536,
 		sample_ram_slow => 1,
 		sample_ram_fast_bits => sample_ram_fast_bits,
-		version => version
+		version => POKEYMAX_VERSION & board
 	)
 	PORT MAP
 	(
@@ -266,7 +341,9 @@ BEGIN
 		ENABLE_CYCLE => ENABLE_CYCLE,
 		ENABLE_DOUBLE_CYCLE => enable_double_cycle,
 
-		FANCY_ENABLE => fancy,
+		FANCY_ENABLE => fancy_on,
+		CONFIG_ALLOW => not(plain),
+		SIO_FIFO_ALLOW => SIO_FIFO_SWITCH,
 
 		CPU_REQUEST => request_reg,
 		CPU_ADDR => addr_reg,
@@ -296,7 +373,7 @@ BEGIN
 		GTIA_AUDIO => GTIA_SOUND,
 		SIO_AUDIO => sio_audio_wide,
 		ADC_VOLUME => open,
-		SIO_DATA_VOLUME => open,
+		SIO_DATA_VOLUME => sio_data_volume,
 
 		AUDIO_OUT => audio,
 		CHANNEL_EN => open,
@@ -314,12 +391,12 @@ BEGIN
 		POKEY_ADDR => pokey_addr,
 		POKEY_WRITE_DATA => pokey_write_data,
 
-		CPU_FLASH_REQUEST => open,
-		CPU_FLASH_COMPLETE => '0',
-		CPU_FLASH_ADDR => open,
-		CPU_FLASH_CFG => open,
-		CPU_FLASH_DATA => open,
-		CPU_FLASH_WRITE_N => open,
+		CPU_FLASH_REQUEST => flash_request,
+		CPU_FLASH_COMPLETE => flash_ready,
+		CPU_FLASH_ADDR => flash_addr,
+		CPU_FLASH_CFG => flash_cfg,
+		CPU_FLASH_DATA => SETTINGS_WRITE_DATA,
+		CPU_FLASH_WRITE_N => flash_write_n,
 
 		CONFIG_FLASH_REQUEST => config_request,
 		CONFIG_FLASH_COMPLETE => config_ready,
@@ -351,7 +428,7 @@ BEGIN
 
 	-- POKEY 1 and 2's registers are write only: the freezer reads them here
 	pokey1_mirror : entity work.reg_file
-	GENERIC MAP(BYTES => 16, WIDTH => 4)
+	GENERIC MAP(BYTES => 16, WIDTH => 4, SAVE_LOGIC => save_logic)
 	PORT MAP
 	(
 		CLK => CLK,
@@ -363,7 +440,7 @@ BEGIN
 
 	pokey2_mirror_on : if pokeys>1 generate
 		pokey2_mirror : entity work.reg_file
-		GENERIC MAP(BYTES => 16, WIDTH => 4)
+		GENERIC MAP(BYTES => 16, WIDTH => 4, SAVE_LOGIC => save_logic)
 		PORT MAP
 		(
 			CLK => CLK,

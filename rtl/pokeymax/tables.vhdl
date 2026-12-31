@@ -22,7 +22,8 @@ ENTITY pokeymax_tables IS
 GENERIC
 (
 	enable_sid : integer := 0;                            -- 1=the SID's filter tables, 6 block RAMs
-	enable_amy : integer := 0
+	enable_amy : integer := 0;
+	tables_in_ram : integer := 0                          -- 1=the ADPCM steps and PSG volumes in one block RAM, 0=in logic
 );
 PORT
 (
@@ -34,6 +35,14 @@ PORT
 	CONFIG_REQUEST : IN STD_LOGIC;
 	CONFIG_READY : OUT STD_LOGIC;
 	CONFIG_ADDR : IN STD_LOGIC_VECTOR(0 downto 0);
+
+	-- the CPU's flash registers, with just the settings behind them. All else reads as erased, and the control
+	-- area as not busy
+	CPU_REQUEST : IN STD_LOGIC := '0';
+	CPU_READY : OUT STD_LOGIC;
+	CPU_ADDR : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
+	CPU_CFG : IN STD_LOGIC := '0';
+	CPU_SETTINGS : IN STD_LOGIC_VECTOR(63 downto 0) := (others=>'0'); -- as they were stored
 
 	ADPCM_STEP_REQUEST : IN STD_LOGIC;
 	ADPCM_STEP_READY : OUT STD_LOGIC;
@@ -113,10 +122,30 @@ ARCHITECTURE vhdl OF pokeymax_tables IS
 		end case;
 	end function psg_volume;
 
-	-- one bit per request, in order of priority
-	signal request : std_logic_vector(5 downto 0);
-	signal ready_reg : std_logic_vector(5 downto 0);
-	signal ready_next : std_logic_vector(5 downto 0);
+	-- both tables: 0-127 ADPCM steps, 128-255 PSG volumes
+	function small_table return TABLE_TYPE is
+		variable res : TABLE_TYPE(0 to 255);
+		variable x : std_logic_vector(6 downto 0);
+	begin
+		for i in 0 to 127 loop
+			x := std_logic_vector(to_unsigned(i,7));
+			res(i) := adpcm_step(x);
+			res(i+128) := psg_volume(x(6 downto 5),x(4 downto 0));
+		end loop;
+		return res;
+	end function small_table;
+
+	-- one bit per request, in order of priority but the CPU's, bit 6: that is the last
+	signal request : std_logic_vector(6 downto 0);
+	signal ready_reg : std_logic_vector(6 downto 0);
+	signal ready_next : std_logic_vector(6 downto 0);
+
+	signal cpu_data : std_logic_vector(31 downto 0);
+
+	signal small_ready : std_logic;                       -- small_data is what was asked for
+	signal small_data : std_logic_vector(15 downto 0);
+	signal adpcm_data : std_logic_vector(15 downto 0);
+	signal psg_data : std_logic_vector(15 downto 0);
 
 	signal data_reg : std_logic_vector(31 downto 0);
 	signal data_next : std_logic_vector(31 downto 0);
@@ -138,10 +167,10 @@ BEGIN
 	end process;
 
 	-- a request is still up in the clock of its ready
-	request <= (CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST & AMY_ROM_REQUEST) and not(ready_reg);
+	request <= (CPU_REQUEST & CONFIG_REQUEST & ADPCM_STEP_REQUEST & PSG_PROFILE_REQUEST & SID_ROM_REQUEST & AMY_ROM_REQUEST) and not(ready_reg);
 
 	-- next state
-	process(request,data_reg,SETTINGS,CONFIG_ADDR,ADPCM_STEP_ADDR,PSG_PROFILE_ADDR)
+	process(request,data_reg,SETTINGS,CONFIG_ADDR,adpcm_data,psg_data,cpu_data)
 	begin
 		ready_next <= (others=>'0');
 		data_next <= data_reg;
@@ -155,18 +184,61 @@ BEGIN
 			end if;
 		elsif (request(4)='1') then
 			ready_next(4) <= '1';
-			data_next <= x"0000" & adpcm_step(ADPCM_STEP_ADDR);
+			data_next <= x"0000" & adpcm_data;
 		elsif (request(3)='1') then
 			ready_next(3) <= '1';
-			data_next <= x"0000" & psg_volume(PSG_PROFILE_ADDR(6 downto 5),PSG_PROFILE_ADDR(4 downto 0));
+			data_next <= x"0000" & psg_data;
 		elsif (request(2)='1') then
 			ready_next(2) <= '1'; -- sid_data
 		elsif (request(1)='1') then
 			ready_next(1) <= '1'; -- sid_data
 		elsif (request(0)='1') then
 			ready_next(0) <= '1'; -- amy_data
+		elsif (request(6)='1') then
+			ready_next(6) <= '1';
+			data_next <= cpu_data;
 		end if;
 	end process;
+
+	process(CPU_CFG,CPU_ADDR,CPU_SETTINGS)
+	begin
+		cpu_data <= (others=>'1');
+
+		if (CPU_CFG='1') then
+			cpu_data <= (others=>'0');
+		elsif (CPU_ADDR=x"0000") then
+			cpu_data <= CPU_SETTINGS(31 downto 0);
+		elsif (CPU_ADDR=x"0001") then
+			cpu_data <= CPU_SETTINGS(63 downto 32);
+		end if;
+	end process;
+
+	tables_logic : if tables_in_ram=0 generate
+		adpcm_data <= adpcm_step(ADPCM_STEP_ADDR);
+		psg_data <= psg_volume(PSG_PROFILE_ADDR(6 downto 5),PSG_PROFILE_ADDR(4 downto 0));
+		small_ready <= '0'; -- they are in data_reg
+		small_data <= (others=>'0');
+	end generate tables_logic;
+
+	tables_ram : if tables_in_ram=1 generate
+		constant rom : TABLE_TYPE(0 to 255) := small_table;
+		signal rom_addr : std_logic_vector(7 downto 0);
+		signal rom_data_reg : std_logic_vector(15 downto 0);
+	begin
+		rom_addr <= '0' & ADPCM_STEP_ADDR when request(4)='1' else '1' & PSG_PROFILE_ADDR;
+
+		process(clk)
+		begin
+			if (clk'event and clk='1') then
+				rom_data_reg <= rom(to_integer(to_01(unsigned(rom_addr))));
+			end if;
+		end process;
+
+		adpcm_data <= (others=>'0');
+		psg_data <= (others=>'0');
+		small_ready <= ready_reg(4) or ready_reg(3);
+		small_data <= rom_data_reg;
+	end generate tables_ram;
 
 	-- the first SID's turn is after the second's
 	sid_addr <= SID_ROM_ADDR2 when request(2)='1' else SID_ROM_ADDR1;
@@ -200,10 +272,15 @@ BEGIN
 	end generate amy_off;
 
 	-- output
+	CPU_READY <= ready_reg(6);
 	CONFIG_READY <= ready_reg(5);
 	ADPCM_STEP_READY <= ready_reg(4);
 	PSG_PROFILE_READY <= ready_reg(3);
 	SID_ROM_READY <= ready_reg(2 downto 1);
 	AMY_ROM_READY <= ready_reg(0);
-	DATA_OUT <= amy_data when ready_reg(0)='1' else sid_data when ready_reg(2 downto 1)/="00" else data_reg;
+	DATA_OUT <=
+		amy_data when ready_reg(0)='1' else
+		sid_data when ready_reg(2 downto 1)/="00" else
+		x"0000" & small_data when small_ready='1' else
+		data_reg;
 END vhdl;

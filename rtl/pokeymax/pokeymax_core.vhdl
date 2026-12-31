@@ -24,11 +24,13 @@ GENERIC
 	pokeys : integer := 1; -- 1-4
 	enable_amy : integer := 0;
 	enable_sid : integer := 0;
+	sid_mono : integer := 0;         -- 1: just the first SID ($D240), on both sides
 	enable_psg : integer := 0;
 	enable_covox : integer := 0;
 	enable_sample : integer := 0;
 	enable_flash : integer := 0;
 	enable_settings : integer := 0;  -- load the settings at reset (CONFIG_FLASH_*) also without enable_flash
+	enable_settings_store : integer := 0; -- CPU_FLASH_* without enable_flash, needs enable_settings: whatever is there keeps just the settings
 	enable_adc : integer := 0;
 	enable_routing : integer := 0;
 	enable_copper : integer := 0;
@@ -58,6 +60,8 @@ PORT
 	ENABLE_DOUBLE_CYCLE : IN STD_LOGIC;                      -- twice per 6502 cycle
 
 	FANCY_ENABLE : IN STD_LOGIC;                             -- 0=only the first 16 registers => mono
+	CONFIG_ALLOW : IN STD_LOGIC := '1';                      -- 0=no config registers, so software can't change the settings
+	SIO_FIFO_ALLOW : IN STD_LOGIC := '1';                    -- 0=as without enable_sio_fifo
 
 	-- 6502 access: request for one clock, the read data is taken with the ack
 	CPU_REQUEST : IN STD_LOGIC;
@@ -350,6 +354,8 @@ PORT MAP
 
 	FANCY_ENABLE => FANCY_ENABLE,
 	CONFIG_ENABLE => CONFIG_ENABLE,
+	CONFIG_ALLOW => CONFIG_ALLOW,
+	SIO_FIFO_ALLOW => SIO_FIFO_ALLOW,
 	RESTRICT_CAPABILITY => RESTRICT_CAPABILITY,
 	COPPER_AREA_EN => COPPER_AREA_EN,
 
@@ -399,6 +405,7 @@ GENERIC MAP
 	enable_sample => enable_sample,
 	enable_flash => enable_flash,
 	enable_settings => enable_settings,
+	enable_settings_store => enable_settings_store,
 	enable_adc => enable_adc,
 	enable_routing => enable_routing,
 	enable_amy => enable_amy,
@@ -419,6 +426,8 @@ PORT MAP
 	WRITE_ENABLE => CONFIG_WRITE_ENABLE,
 	WRITE_DATA => WRITE_DATA,
 	DATA_OUT => CONFIG_DO,
+
+	SIO_FIFO_ALLOW => SIO_FIFO_ALLOW,
 
 	FLASH_REGS_DO => FLASH_REGS_DO,
 	SIO_EXT_DO => SIO_EXT_DO,
@@ -454,7 +463,7 @@ PORT MAP
 	CHANNEL_EN => CHANNEL_EN
 );
 
-config_flash_on : if enable_flash=1 generate
+config_flash_on : if enable_flash=1 or enable_settings_store=1 generate
 	config_flash1 : entity work.config_flash
 	GENERIC MAP
 	(
@@ -486,7 +495,7 @@ config_flash_on : if enable_flash=1 generate
 	);
 end generate config_flash_on;
 
-config_flash_off : if enable_flash=0 generate
+config_flash_off : if enable_flash=0 and enable_settings_store=0 generate
 	FLASH_REGS_DO <= (others=>'1');
 	CPU_FLASH_REQUEST <= '0';
 	CPU_FLASH_ADDR <= (others=>'0');
@@ -496,7 +505,7 @@ config_flash_off : if enable_flash=0 generate
 end generate config_flash_off;
 
 -- the settings without the flash registers
-config_settings_on : if enable_flash=0 and enable_settings=1 generate
+config_settings_on : if enable_flash=0 and enable_settings=1 and enable_settings_store=0 generate
 	config_flash1 : entity work.config_flash
 	GENERIC MAP
 	(
@@ -528,7 +537,7 @@ config_settings_on : if enable_flash=0 and enable_settings=1 generate
 	);
 end generate config_settings_on;
 
-config_settings_off : if enable_flash=0 and enable_settings=0 generate
+config_settings_off : if enable_flash=0 and enable_settings=0 and enable_settings_store=0 generate
 	CONFIG_FLASH_REQUEST <= '0';
 	CONFIG_LOAD_ADDR <= "0";
 end generate config_settings_off;
@@ -693,6 +702,7 @@ sid_on : if enable_sid=1 generate
 	(
 		wave_base => sid_wave_base,
 		wave_logic => sid_wave_logic,
+		mono => sid_mono,
 		paddles => 0
 	)
 	PORT MAP
