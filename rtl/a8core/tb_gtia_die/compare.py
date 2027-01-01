@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # Makes random scenarios, runs tb_gtia_die on them and counts where the core and the die differ.
 # usage: compare.py <folder with the tb_gtia_die library> [scenario] [-v] [-early=n] [-delay=ns]
-# -early: the die gets AN n colour clocks earlier than the core, and its picture is compared n colour clocks later.
-#         1 is the default, see README.md
+# -early: 1, the default, is AN as in a real machine. 0 is AN one colour clock later, see README.md
 import multiprocessing, os, random, subprocess, sys
 
 work = sys.argv[1]
@@ -174,7 +173,7 @@ def report(name, seeds=range(3)):
     shown = []
     for seed in seeds:
         s, out = run(name, seed)
-        die = {int(l[1])+2*early: l[3] for l in out if l[0] == 'S'}
+        die = {int(l[1])+2: l[3] for l in out if l[0] == 'S'} # the core's picture is one colour clock later
         for l in out:
             if l[0] == 'R':
                 reads += 1

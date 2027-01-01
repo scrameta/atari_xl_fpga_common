@@ -9,8 +9,6 @@ LINE = 114
 FIRST_LINE = 3  # the lines before have the setup writes, and bits that have no reset
 FIELDS = ['bus', 'rdy', 'nmi', 'vcount', 'penh', 'penv', 'nmist', 'nmist_low', 'an']
 REGISTERS = ['vcount', 'penh', 'penv', 'nmist']
-# antic.vhdl's AN is this many colour clocks later than the reference's (a constant of the pipeline, not an error)
-AN_LATER = 1
 VHDL = ['components/delay_line.vhdl', 'components/complete_address_decoder.vhdl', 'components/generic_ram_infer.vhdl',
         'components/latch_delay_line.vhdl', 'a8core/wide_delay_line.vhdl', 'a8core/simple_counter.vhdl',
         'a8core/antic_counter.vhdl', 'a8core/antic_dma_clock.vhdl', 'a8core/antic.vhdl']
@@ -86,9 +84,8 @@ def load(path, reads):
     return rows
 
 
-def compare(ref, dut, an_later=None):
+def compare(ref, dut):
     """{field: [(cycle, half, reference, antic.vhdl)]}"""
-    an_later = AN_LATER if an_later is None else an_later
     assert len(ref) == len(dut), (len(ref), len(dut))
     diff = {f: [] for f in FIELDS}
     first = (FIRST_LINE - 1) * LINE
@@ -102,8 +99,8 @@ def compare(ref, dut, an_later=None):
                 diff[f].append((i, 0, r[f], d[f]))
     a, b = ref[0]['an_all'], dut[0]['an_all']
     for i in range(2 * first, len(a)):
-        if 0 <= i + an_later < len(b) and a[i] != b[i + an_later] and not set('XU') & set(b[i + an_later]):
-            diff['an'].append((i // 2, i % 2, a[i], b[i + an_later]))
+        if a[i] != b[i] and not set('XU') & set(b[i]):
+            diff['an'].append((i // 2, i % 2, a[i], b[i]))
     return diff
 
 
@@ -140,7 +137,7 @@ def report(diff, limit, blocks=()):
 FAULTS = [
     ('mode 2 is a line too short', r'(when X"2" =>.*?instruction_final_row_next <= )X"7"', r'\1X"6"', 'modes_normal', 'bus'),
     ('WSYNC ends a cycle late', r'when X"D2" =>', 'when X"D0" =>', 'wsync', 'rdy'),
-    ('odd HSCROL is ignored', r"hscrol_reg\(0\)='1' and", "hscrol_reg(0)='U' and", 'hscrol_01', 'an'),
+    ('odd HSCROL is ignored', r"hscrol_odd_delayed='1' and", "hscrol_reg(0)='U' and", 'hscrol_01', 'an'),
     ('DLI never comes', r'dli_enabled_next <= instruction_reg\(7\)', "dli_enabled_next <= '0'", 'dli', 'nmi'),
     ('VCOUNT counts two cycles early', r'when X"DE" =>', 'when X"DA" =>', 'ntsc', 'vcount'),
 ]

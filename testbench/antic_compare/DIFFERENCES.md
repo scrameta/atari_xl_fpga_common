@@ -12,7 +12,6 @@ WSYNC, CHBASE, the light pen and both vertical syncs. The others change DMACTL, 
 |---|---|---|---|
 | 1 | DMA is decided a cycle late. No early HALT | A board with a real HALT pin. Writes in the cycle before a DMA | `probe_*_to_off`, `probe_*_no_dlist`, `mid_pmg`, `mid_pmbase`, `mid_dlistl`, `mid_chactl_*`, `mid_dlist_off` |
 | 2 | DMA that runs into the next line | Tricks that break the DMA clock with HSCROL or DMACTL | `probe_*_hscrol_*`, `mid_hscrol_*`, `mid_dmactl_*`, `width_0_bands` |
-| 3 | AN is a colour clock later | See below | taken out in all |
 
 **1. The early HALT.** Measured: the reference pulls HALT low about 35 ns after PHI2 falls in the cycle *before* each DMA and refresh cycle. `antic.vhdl`
 raises `dma_fetch_out` at the start of the DMA cycle. Software sees the same cycle: a write to DMACTL, DLISTL, PMBASE or CHACTL (upside down) in the cycle
@@ -21,15 +20,12 @@ just before a DMA is too late for the reference, but still changes that DMA in `
 **2.** Measured: when the DMA clock isn't stopped and meets another DMA, the address in the reference is the OR of both, and the display list then reads rubbish.
 `antic.vhdl` also goes wrong, in its own way. Most of the differences in these scenes come after the first one.
 
-**3. AN.** AN of `antic.vhdl` is one colour clock later than the reference, relative to the bus. `gtia.vhdl` takes its horizontal position from AN, so
-players and playfield can't shift against each other. What could shift is where a 6502 write takes effect on the screen. The scope
-measurements in `doc/gtia-prior-timing` were of a real 600XL, and include a colour write followed by a player's edge: 840 ns there, and 846 ns in the simulated core.
-One colour clock is 282 ns. So the core as a whole is right, and GTIA makes up for it. AN has to change together with GTIA.
-
 ## Changed in antic.vhdl
 
 | Difference | What it is now | Scenario |
 |---|---|---|
+| AN was one colour clock later against the bus | It isn't. `gtia.vhdl` now delays AN by one, which an ANTIC that was late had hidden | all |
+| A write to HSCROL worked on the odd colour clock at once | 3 colour clocks later | `probe_f_hscrol_down` |
 | DMACTL bit 5 off also stopped the playfield | It is for the display list only | `dlist_off_mode_*` |
 | Width 0 didn't stop the font DMA | No playfield DMA at all, also with HSCROL | `width_0`, `probe_2_to_off` |
 | A DMA clock that ran on into the next line turned off player and display list DMA there, and took cycle 0 | It can't, and it never has cycle 0 | `width_0_bands`, `probe_f_to_narrow` |

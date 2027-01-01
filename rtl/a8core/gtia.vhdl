@@ -484,6 +484,7 @@ ARCHITECTURE vhdl OF gtia IS
 	signal an_prev2_next : std_logic_vector(2 downto 0);
 	signal an_prev2_reg : std_logic_vector(2 downto 0);	
 	signal an_prev_next : std_logic_vector(2 downto 0);
+	signal an_reg : std_logic_vector(2 downto 0);
 	signal an_prev_reg : std_logic_vector(2 downto 0);
 	
 	signal active_bk_modify_next : std_logic_vector(7 downto 0);
@@ -906,8 +907,13 @@ begin
 		generic map(width=>5)
 		port map (addr_in=>addr, addr_decoded=>addr_decoded);
 
+	-- real AN is one colour clock earlier than the playfield needs it against the register writes
+	an_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>3)
+		port map(clk=>clk,sync_reset=>'0',data_in=>AN,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>an_reg);
+
 	-- decode antic input
-	process (AN, COLOUR_CLOCK, an_prev_reg, an_prev2_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, prior6_hold, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
+	process (an_reg, COLOUR_CLOCK, an_prev_reg, an_prev2_reg, hblank_reg, vsync_reg, highres_reg, odd_scanline_reg, prior_delayed_reg, prior_delayed2_reg, prior6_hold, active_p0_live, active_p1_live, active_p2_live, active_p3_live, active_m0_live, active_m1_live, active_m2_live, active_m3_live, active_pf3_collision_live, active_bk_modify_reg, active_bk_modify_next, active_bk_valid_reg, active_hr_reg, visible_live, hpos_reg)
 	begin	
 		hblank_next <= hblank_reg;
 		reset_counter <= '0';
@@ -948,7 +954,7 @@ begin
 			visible_live <= '1';
 			vsync_next <= '0';
 			hblank_next <= '0';
-			an_prev_next <= an;
+			an_prev_next <= an_reg;
 			an_prev2_next <= an_prev_reg;
 			
 			active_pm0_live <= active_p0_live or (active_m0_live and not(prior_delayed_reg(4)));
@@ -971,15 +977,15 @@ begin
 			-- 1XV
 			
 			if (highres_reg = '1' and prior_delayed_reg(7 downto 6)="00") then
-				if (an(2) = '1') then
-					active_hr_next <= AN(1 downto 0);				
+				if (an_reg(2) = '1') then
+					active_hr_next <= an_reg(1 downto 0);				
 				end if;
 				
-				active_bk_live <= not(an(2)) and not(an(1)) and not(an(0));
+				active_bk_live <= not(an_reg(2)) and not(an_reg(1)) and not(an_reg(0));
 				active_pf0_live <= '0';
 				active_pf1_live <= '0';
-				active_pf2_live <= an(2);
-				active_pf2_collision_live <= an(2) and (an(1) or an(0));
+				active_pf2_live <= an_reg(2);
+				active_pf2_collision_live <= an_reg(2) and (an_reg(1) or an_reg(0));
 				active_pf3_collision_live <= '0';				
 			else								
 				-- gtia modes										
@@ -994,12 +1000,12 @@ begin
 							active_pf2_collision_live <= an_prev_reg(2) and      an_prev_reg(1) and not(an_prev_reg(0));
 							active_pf3_collision_live <= an_prev_reg(2) and      an_prev_reg(1) and an_prev_reg(0);
 						else
-							active_bk_live <= not(an(2)) and not(an(1)) and not(an(0));
-							active_pf0_live <= an(2) and not(an(1)) and not(an(0));
-							active_pf1_live <= an(2) and not(an(1)) and an(0);
-							active_pf2_live <= an(2) and      an(1) and not(an(0));
-							active_pf2_collision_live <= an(2) and      an(1) and not(an(0));
-							active_pf3_collision_live <= an(2) and      an(1) and an(0);
+							active_bk_live <= not(an_reg(2)) and not(an_reg(1)) and not(an_reg(0));
+							active_pf0_live <= an_reg(2) and not(an_reg(1)) and not(an_reg(0));
+							active_pf1_live <= an_reg(2) and not(an_reg(1)) and an_reg(0);
+							active_pf2_live <= an_reg(2) and      an_reg(1) and not(an_reg(0));
+							active_pf2_collision_live <= an_reg(2) and      an_reg(1) and not(an_reg(0));
+							active_pf3_collision_live <= an_reg(2) and      an_reg(1) and an_reg(0);
 						end if;
 					when "01" =>
 						-- 1 colour/16 luminance
@@ -1013,7 +1019,7 @@ begin
 						active_bk_live <= '1';
 						
 						if (hpos_reg(0) = '1') then
-							active_bk_modify_next(3 downto 0) <= an_prev_reg(1 downto 0)&an(1 downto 0);
+							active_bk_modify_next(3 downto 0) <= an_prev_reg(1 downto 0)&an_reg(1 downto 0);
 						else
 							active_bk_modify_next(3 downto 0) <= active_bk_modify_reg(3 downto 0);
 						end if;
@@ -1030,7 +1036,7 @@ begin
 							active_pf2_collision_live <= '0';
 							active_pf3_collision_live <= '0';
 														
-							case an_prev_reg(1 downto 0)&an(1 downto 0) is
+							case an_prev_reg(1 downto 0)&an_reg(1 downto 0) is
 								when "0000" =>
 									active_pm0_live <= '1';
 								when "0001" =>
@@ -1040,18 +1046,18 @@ begin
 								when "0011" =>								
 									active_pm3_live <= '1';
 								when "0100"|"1100" =>
-									active_pf0_live <= an(2);
-									active_bk_live <= not(an(2));
+									active_pf0_live <= an_reg(2);
+									active_bk_live <= not(an_reg(2));
 								when "0101"|"1101" =>
-									active_pf1_live <= an(2);
-									active_bk_live <= not(an(2));
+									active_pf1_live <= an_reg(2);
+									active_bk_live <= not(an_reg(2));
 								when "0110"|"1110" =>
-									active_pf2_live <= an(2);
-									active_pf2_collision_live <= an(2);
-									active_bk_live <= not(an(2));
+									active_pf2_live <= an_reg(2);
+									active_pf2_collision_live <= an_reg(2);
+									active_bk_live <= not(an_reg(2));
 								when "0111"|"1111" =>								
-									active_pf3_collision_live <= an(2);
-									active_bk_live <= not(an(2));
+									active_pf3_collision_live <= an_reg(2);
+									active_bk_live <= not(an_reg(2));
 								when others =>
 									active_bk_live <= '1';
 							end case;
@@ -1101,7 +1107,7 @@ begin
 						active_pf2_collision_live <= '0';
 						active_pf3_collision_live <= '0';	
 						if (hpos_reg(0) = '1') then
-							active_bk_modify_next(7 downto 4) <= an_prev_reg(1 downto 0)&an(1 downto 0);
+							active_bk_modify_next(7 downto 4) <= an_prev_reg(1 downto 0)&an_reg(1 downto 0);
 						else
 							active_bk_modify_next(7 downto 4) <= active_bk_modify_reg(7 downto 4);
 						end if;
@@ -1143,7 +1149,7 @@ begin
 					odd_scanline_next <= not(odd_scanline_reg);
 				end if;
 			end if;
-			if (an(2 downto 1) = "01" or an = "001") then
+			if (an_reg(2 downto 1) = "01" or an_reg = "001") then
 				visible_live <= '0';
 			end if;			
 	
