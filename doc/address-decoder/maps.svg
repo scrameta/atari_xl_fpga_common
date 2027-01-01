@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 652" width="900" height="652" role="img" font-family="Helvetica, Arial, sans-serif">
+<title>Three address spaces</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f6fbf"/></marker></defs>
+<rect width="900" height="652" fill="#ffffff"/>
+<text x="24" y="28" font-size="15" fill="#1f2328" font-weight="600">Three address spaces</text>
+<text x="24" y="56" font-size="13" fill="#1f2328" font-weight="600">The Atari's 64K</text>
+<text x="24" y="72" font-size="11.5" fill="#59636e">6502 and ANTIC, atari_map</text>
+<rect x="88" y="84" width="166" height="46" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="96" font-size="11" fill="#59636e" text-anchor="end">$0000</text>
+<text x="171.0" y="111.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM</text>
+<rect x="88" y="130" width="166" height="46" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="142" font-size="11" fill="#59636e" text-anchor="end">$4000</text>
+<text x="171.0" y="150.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM or a RAM bank</text>
+<text x="171.0" y="165.0" font-size="11" fill="#59636e" text-anchor="middle">self test at $5000</text>
+<rect x="88" y="176" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="188" font-size="11" fill="#59636e" text-anchor="end">$8000</text>
+<text x="171.0" y="200.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM or cartridge</text>
+<rect x="88" y="216" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="228" font-size="11" fill="#59636e" text-anchor="end">$A000</text>
+<text x="171.0" y="240.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM, BASIC, cartridge</text>
+<rect x="88" y="256" width="166" height="36" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="268" font-size="11" fill="#59636e" text-anchor="end">$C000</text>
+<text x="171.0" y="278.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">OS or RAM</text>
+<rect x="88" y="292" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="304" font-size="11" fill="#59636e" text-anchor="end">$D000</text>
+<text x="171.0" y="309.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">GTIA</text>
+<rect x="88" y="318" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="330" font-size="11" fill="#59636e" text-anchor="end">$D100</text>
+<text x="171.0" y="335.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">PBI</text>
+<rect x="88" y="344" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="356" font-size="11" fill="#59636e" text-anchor="end">$D200</text>
+<text x="171.0" y="361.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">PokeyMAX</text>
+<rect x="88" y="370" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="382" font-size="11" fill="#59636e" text-anchor="end">$D300</text>
+<text x="171.0" y="387.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">PIA</text>
+<rect x="88" y="396" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="408" font-size="11" fill="#59636e" text-anchor="end">$D400</text>
+<text x="171.0" y="413.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">ANTIC</text>
+<rect x="88" y="422" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="434" font-size="11" fill="#59636e" text-anchor="end">$D500</text>
+<text x="171.0" y="439.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">cartridge control</text>
+<rect x="88" y="448" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="460" font-size="11" fill="#59636e" text-anchor="end">$D600</text>
+<text x="171.0" y="465.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">VBXE, covox, PBI</text>
+<rect x="88" y="474" width="166" height="26" fill="#ffffff" stroke="#8a8f98"/>
+<text x="82" y="486" font-size="11" fill="#59636e" text-anchor="end">$D700</text>
+<text x="171.0" y="491.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">VBXE, freezer, PBI</text>
+<rect x="88" y="500" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="512" font-size="11" fill="#59636e" text-anchor="end">$D800</text>
+<text x="171.0" y="524.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">OS or PBI ROM</text>
+<rect x="88" y="540" width="166" height="46" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="82" y="552" font-size="11" fill="#59636e" text-anchor="end">$E000</text>
+<text x="171.0" y="567.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">OS or RAM</text>
+<text x="316" y="56" font-size="13" fill="#1f2328" font-weight="600">The firmware's windows</text>
+<text x="316" y="72" font-size="11.5" fill="#59636e">byte addresses, and as the ZPU has them</text>
+<rect x="380" y="84" width="150" height="200" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="374" y="96" font-size="11" fill="#59636e" text-anchor="end">00000000</text>
+<text x="455.0" y="181.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">SDRAM</text>
+<text x="455.0" y="196.0" font-size="11" fill="#59636e" text-anchor="middle">8MB, ZPU 800000</text>
+<rect x="380" y="284" width="150" height="54" fill="#f3f4f6" stroke="#8a8f98"/>
+<text x="374" y="296" font-size="11" fill="#59636e" text-anchor="end">10000000</text>
+<text x="455.0" y="308.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">SRAM1</text>
+<text x="455.0" y="323.0" font-size="11" fill="#59636e" text-anchor="middle">not connected, VBXE has it</text>
+<rect x="380" y="338" width="150" height="80" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="374" y="350" font-size="11" fill="#59636e" text-anchor="end">12000000</text>
+<text x="455.0" y="375.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM</text>
+<text x="455.0" y="390.0" font-size="11" fill="#59636e" text-anchor="middle">2MB, ZPU 200000</text>
+<rect x="380" y="418" width="150" height="80" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="374" y="430" font-size="11" fill="#59636e" text-anchor="end">14000000</text>
+<text x="455.0" y="455.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">ROM</text>
+<text x="455.0" y="470.0" font-size="11" fill="#59636e" text-anchor="middle">4MB, ZPU 400000</text>
+<rect x="380" y="498" width="150" height="80" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="374" y="510" font-size="11" fill="#59636e" text-anchor="end">7E000000</text>
+<text x="455.0" y="535.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">the Atari</text>
+<text x="455.0" y="550.0" font-size="11" fill="#59636e" text-anchor="middle">ZPU 010000</text>
+<text x="632" y="56" font-size="13" fill="#1f2328" font-weight="600">SDRAM</text>
+<text x="632" y="72" font-size="11.5" fill="#59636e">8MB, sdram_layout(0)</text>
+<rect x="696" y="84" width="166" height="48" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="96" font-size="11" fill="#59636e" text-anchor="end">000000</text>
+<text x="779.0" y="112.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">base 64K</text>
+<rect x="696" y="132" width="166" height="90" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="144" font-size="11" fill="#59636e" text-anchor="end">010000</text>
+<text x="779.0" y="174.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">RAM banks</text>
+<text x="779.0" y="189.0" font-size="11" fill="#59636e" text-anchor="middle">4MB</text>
+<rect x="696" y="222" width="166" height="44" fill="#f3f4f6" stroke="#8a8f98"/>
+<text x="690" y="234" font-size="11" fill="#59636e" text-anchor="end">410000</text>
+<text x="779.0" y="241.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">free</text>
+<text x="779.0" y="256.0" font-size="11" fill="#59636e" text-anchor="middle">for the firmware</text>
+<rect x="696" y="266" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="278" font-size="11" fill="#59636e" text-anchor="end">480000</text>
+<text x="779.0" y="283.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">freezer RAM</text>
+<text x="779.0" y="298.0" font-size="11" fill="#59636e" text-anchor="middle">128K</text>
+<rect x="696" y="306" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="318" font-size="11" fill="#59636e" text-anchor="end">4A0000</text>
+<text x="779.0" y="323.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">freezer ROM</text>
+<text x="779.0" y="338.0" font-size="11" fill="#59636e" text-anchor="middle">64K</text>
+<rect x="696" y="346" width="166" height="60" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="358" font-size="11" fill="#59636e" text-anchor="end">500000</text>
+<text x="779.0" y="373.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">emulated cartridge</text>
+<text x="779.0" y="388.0" font-size="11" fill="#59636e" text-anchor="middle">2MB</text>
+<rect x="696" y="406" width="166" height="36" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="418" font-size="11" fill="#59636e" text-anchor="end">700000</text>
+<text x="779.0" y="421.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">BASIC</text>
+<text x="779.0" y="436.0" font-size="11" fill="#59636e" text-anchor="middle">8K</text>
+<rect x="696" y="442" width="166" height="36" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="454" font-size="11" fill="#59636e" text-anchor="end">704000</text>
+<text x="779.0" y="457.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">OS</text>
+<text x="779.0" y="472.0" font-size="11" fill="#59636e" text-anchor="middle">16K</text>
+<rect x="696" y="478" width="166" height="40" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="690" y="490" font-size="11" fill="#59636e" text-anchor="end">780000</text>
+<text x="779.0" y="495.0" font-size="12" fill="#1f2328" font-weight="600" text-anchor="middle">sample RAM</text>
+<text x="779.0" y="510.0" font-size="11" fill="#59636e" text-anchor="middle">64K</text>
+<path d="M380 538H300V107H254" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M530 84L640 82" fill="none" stroke="#8a8f98" stroke-width="1.25" stroke-dasharray="5 4"/>
+<path d="M530 284L640 530" fill="none" stroke="#8a8f98" stroke-width="1.25" stroke-dasharray="5 4"/>
+<text x="24" y="604" font-size="11.5" fill="#59636e">Each byte of the Atari has 16 bits in its window: 7-0 as the 6502 sees it, 15-8 what was last written to the chip there.</text>
+<text x="24" y="620" font-size="11.5" fill="#59636e">RAM below internal_ram is at RAM_ADDR, not in SDRAM. On the 800 $C000-$CFFF is RAM, if it has 52K. The gaps in SDRAM are not drawn.</text>
+<text x="24" y="636" font-size="11.5" fill="#59636e">Heights are not to scale. Boards with 1MB or 512K of SDRAM have their own columns in sdram_layout.</text>
+</svg>

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 454" width="920" height="454" role="img" font-family="Helvetica, Arial, sans-serif">
+<title>The 6502 on the real bus, with PBI_REGIONS=1</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f6fbf"/></marker></defs>
+<rect width="920" height="454" fill="#ffffff"/>
+<text x="24" y="28" font-size="15" fill="#1f2328" font-weight="600">The 6502 on the real bus, with PBI_REGIONS=1</text>
+<path d="M216 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M256 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M296 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M336 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M376 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M416 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M456 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M496 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M536 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M576 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M616 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M656 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M696 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M736 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M776 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M816 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M856 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M896 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<text x="236.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">0</text>
+<text x="276.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">1</text>
+<text x="316.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">2</text>
+<text x="356.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">3</text>
+<text x="396.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">4</text>
+<text x="436.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">5</text>
+<text x="476.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">6</text>
+<text x="516.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">7</text>
+<text x="556.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">8</text>
+<text x="596.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">9</text>
+<text x="636.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">10</text>
+<text x="676.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">11</text>
+<text x="716.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">12</text>
+<text x="756.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">13</text>
+<text x="796.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">14</text>
+<text x="836.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">15</text>
+<text x="876.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">16</text>
+<text x="24" y="56" font-size="11.5" fill="#59636e">core clock</text>
+<text x="24" y="91" font-size="12" fill="#1f2328">CPU_FETCH</text>
+<path d="M216 76H256H296H336H376H416H456H496H536H576H616H656H696H736H776H816H856H896" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="125" font-size="12" fill="#1f2328">address</text>
+<path d="M220 110H532L536 120.0L532 130H220L216 120.0Z" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="376.0" y="125" font-size="11" fill="#1f2328" text-anchor="middle">$D180</text>
+<path d="M540 110H892L896 120.0L892 130H540L536 120.0Z" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="716.0" y="125" font-size="11" fill="#1f2328" text-anchor="middle">$D190</text>
+<text x="24" y="159" font-size="12" fill="#1f2328">PBI_WINDOW</text>
+<path d="M216 164H256H296V144H336V164H376H416H456H496H536H576H616V144H656V164H696H736H776H816H856H896" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="193" font-size="12" fill="#1f2328">PBI_CPU_WAIT</text>
+<path d="M216 178H256H296V198H336H376H416H456H496H536V178H576H616V198H656H696H736H776H816H856H896" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="227" font-size="12" fill="#1f2328">PBI_REQUEST</text>
+<path d="M216 232H256H296V212H336V232H376H416H456H496H536H576H616V212H656V232H696H736H776H816H856H896" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="261" font-size="12" fill="#1f2328">PBI_REQUEST_COMPLETE</text>
+<path d="M216 266H256H296H336H376H416H456H496V246H536V266H576H616H656H696H736H776H816H856H896" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="295" font-size="12" fill="#1f2328">PBI_RELEASE</text>
+<path d="M216 300H256H296H336H376H416H456H496H536H576H616H656H696H736H776H816V280H856V300H896" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="329" font-size="12" fill="#1f2328">MEMORY_READY_CPU</text>
+<path d="M216 334H256H296H336H376H416H456H496V314H536V334H576H616H656H696H736H776H816H856V314H896" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="366" font-size="12" fill="#59636e">0 to 7: a device answers at $D180. The bus cycle starts when PBI_WINDOW allows it, and ends with complete.</text>
+<text x="24" y="384" font-size="12" fill="#59636e">8 to 15: nothing answers at $D190, so the bus cycle ends with release.</text>
+<text x="24" y="402" font-size="12" fill="#59636e">16: the same access again, now in the core. There is no chip at $D1xx, so it reads the last data on the bus.</text>
+<text x="24" y="420" font-size="12" fill="#59636e">The bus cycle is drawn much shorter than it is. Until it starts, the memory is free for the others.</text>
+</svg>

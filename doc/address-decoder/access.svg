@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 454" width="640" height="454" role="img" font-family="Helvetica, Arial, sans-serif">
+<title>One access at a time: 6502, ANTIC and 6502 again</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f6fbf"/></marker></defs>
+<rect width="640" height="454" fill="#ffffff"/>
+<text x="24" y="28" font-size="15" fill="#1f2328" font-weight="600">One access at a time: 6502, ANTIC and 6502 again</text>
+<path d="M216 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M256 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M296 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M336 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M376 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M416 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M456 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M496 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M536 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M576 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<path d="M616 60V342" stroke="#e4e7eb" stroke-width="1"/>
+<text x="236.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">0</text>
+<text x="276.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">1</text>
+<text x="316.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">2</text>
+<text x="356.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">3</text>
+<text x="396.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">4</text>
+<text x="436.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">5</text>
+<text x="476.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">6</text>
+<text x="516.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">7</text>
+<text x="556.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">8</text>
+<text x="596.0" y="56" font-size="11" fill="#59636e" text-anchor="middle">9</text>
+<text x="24" y="56" font-size="11.5" fill="#59636e">core clock</text>
+<text x="24" y="91" font-size="12" fill="#1f2328">CPU_FETCH</text>
+<path d="M216 76H256H296H336H376H416H456H496H536H576V96H616" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="125" font-size="12" fill="#1f2328">ANTIC_FETCH</text>
+<path d="M216 130H256V110H296H336H376H416H456H496H536V130H576H616" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="159" font-size="12" fill="#1f2328">chosen access</text>
+<path d="M220 144H372L376 154.0L372 164H220L216 154.0Z" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="296.0" y="159" font-size="11" fill="#1f2328" text-anchor="middle">6502 $4000</text>
+<path d="M380 144H532L536 154.0L532 164H380L376 154.0Z" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="456.0" y="159" font-size="11" fill="#1f2328" text-anchor="middle">ANTIC $2000</text>
+<path d="M540 144H572L576 154.0L572 164H540L536 154.0Z" fill="#eef4fb" stroke="#8a8f98"/>
+<text x="556.0" y="159" font-size="11" fill="#1f2328" text-anchor="middle">GTIA</text>
+<path d="M576 154.0H616" stroke="#8a8f98"/>
+<text x="24" y="193" font-size="12" fill="#1f2328">SDRAM_REQUEST</text>
+<path d="M216 178H256V198H296H336H376V178H416V198H456H496H536H576H616" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="227" font-size="12" fill="#1f2328">SDRAM_REQUEST_COMPLETE</text>
+<path d="M216 232H256H296H336V212H376V232H416H456H496V212H536V232H576H616" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="261" font-size="12" fill="#1f2328">GTIA_WR_ENABLE</text>
+<path d="M216 266H256H296H336H376H416H456H496H536V246H576V266H616" fill="none" stroke="#2f6fbf" stroke-width="1.75"/>
+<text x="24" y="295" font-size="12" fill="#1f2328">MEMORY_READY_CPU</text>
+<path d="M216 300H256H296H336V280H376V300H416H456H496H536V280H576V300H616" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="329" font-size="12" fill="#1f2328">MEMORY_READY_ANTIC</text>
+<path d="M216 334H256H296H336H376H416H456H496V314H536V334H576H616" fill="none" stroke="#1f2328" stroke-width="1.75"/>
+<text x="24" y="366" font-size="12" fill="#59636e">0 to 3: the 6502 reads SDRAM at $4000. ANTIC asks in clock 1, and has to wait.</text>
+<text x="24" y="384" font-size="12" fill="#59636e">4 to 7: ANTIC goes before the next access of the 6502, which is also waiting</text>
+<text x="24" y="402" font-size="12" fill="#59636e">since clock 4.</text>
+<text x="24" y="420" font-size="12" fill="#59636e">8: that is a write to GTIA, $D01A. A chip is complete in the same clock.</text>
+</svg>

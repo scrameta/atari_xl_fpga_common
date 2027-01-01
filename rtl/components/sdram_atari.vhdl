@@ -12,13 +12,16 @@ use work.sdram_pkg.all;
 -- All the SDRAM that atari800core_simple_sdram wants, for boards with one 32MB chip: 13 row bits, 9 column bits, 16 bit.
 -- * the core's memory, 8MB in bank 0, through a cache
 -- * with sample_port=1, PokeyMAX's sample RAM, 64KB in bank 1, on a port of its own
+-- * with firmware_port=1, the same 8MB for the firmware, on a port of its own. Without the cache, but the cache knows what it writes
 --
--- multiport=0 is sdram_statemachine instead: no cache, and no port for the samples, so the core needs sample_ram_port=0
+-- multiport=0 is sdram_statemachine instead: no cache and only the core's port, so the core needs sample_ram_port=0 and
+-- firmware_sdram_port=0
 ENTITY sdram_atari IS
 GENERIC
 (
 	multiport : natural := 1;
 	sample_port : natural range 0 to 1 := 1; -- 0 for a core without samples: less logic
+	firmware_port : natural range 0 to 1 := 0; -- 1 with the core's firmware_sdram_port=1
 	cache_bits : natural := 12;              -- 2**n bytes, see sdram_cache
 	cache_registered : natural := 1          -- see sdram_cache
 );
@@ -49,6 +52,15 @@ PORT
 	SAMPLE_RAM_READY : OUT STD_LOGIC;
 	SAMPLE_RAM_READ_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
 
+	-- its firmware, as sdram_firmware_port
+	FIRMWARE_SDRAM_REQUEST : IN STD_LOGIC := '0';
+	FIRMWARE_SDRAM_WRITE_ENABLE : IN STD_LOGIC := '0';
+	FIRMWARE_SDRAM_ADDR : IN STD_LOGIC_VECTOR(22 downto 0) := (others=>'0');
+	FIRMWARE_SDRAM_WRITE_DATA : IN STD_LOGIC_VECTOR(31 downto 0) := (others=>'0');
+	FIRMWARE_SDRAM_WIDTH : IN STD_LOGIC_VECTOR(2 downto 0) := "001";
+	FIRMWARE_SDRAM_READY : OUT STD_LOGIC;
+	FIRMWARE_SDRAM_READ_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
+
 	reset_client_n : OUT STD_LOGIC;          -- the SDRAM is initialised
 
 	SDRAM_ADDR : OUT STD_LOGIC_VECTOR(12 downto 0);
@@ -66,8 +78,12 @@ PORT
 END sdram_atari;
 
 ARCHITECTURE vhdl OF sdram_atari IS
-	signal req : sdram_request_array(0 to sample_port);
-	signal rsp : sdram_response_array(0 to sample_port);
+	-- the cache, the samples, the firmware: the first ones go first
+	constant ports : natural := 1+sample_port+firmware_port;
+	signal req : sdram_request_array(0 to ports-1);
+	signal rsp : sdram_response_array(0 to ports-1);
+	signal forget : std_logic;
+	signal forget_addr : std_logic_vector(22 downto 0);
 BEGIN
 	multiport_on : if multiport/=0 generate
 		cache : entity work.sdram_cache
@@ -91,6 +107,8 @@ BEGIN
 			LONGWORD_ACCESS => LONGWORD_ACCESS,
 			COMPLETE => COMPLETE,
 			DATA_OUT => DATA_OUT,
+			FORGET => forget,
+			FORGET_ADDR => forget_addr,
 			REQ => req(0),
 			RSP => rsp(0)
 		);
@@ -122,10 +140,41 @@ BEGIN
 			SAMPLE_RAM_READ_DATA <= (others=>'0');
 		end generate;
 
+		firmware_on : if firmware_port/=0 generate
+			firmware : entity work.sdram_firmware_port
+			GENERIC MAP
+			(
+				base => "00"
+			)
+			PORT MAP
+			(
+				CLK => CLK_SYSTEM,
+				RESET_N => RESET_N,
+				REQUEST => FIRMWARE_SDRAM_REQUEST,
+				WRITE_ENABLE => FIRMWARE_SDRAM_WRITE_ENABLE,
+				ADDR => FIRMWARE_SDRAM_ADDR,
+				WRITE_DATA => FIRMWARE_SDRAM_WRITE_DATA,
+				WIDTH => FIRMWARE_SDRAM_WIDTH,
+				READY => FIRMWARE_SDRAM_READY,
+				READ_DATA => FIRMWARE_SDRAM_READ_DATA,
+				FORGET => forget,
+				FORGET_ADDR => forget_addr,
+				REQ => req(ports-1),
+				RSP => rsp(ports-1)
+			);
+		end generate;
+
+		firmware_off : if firmware_port=0 generate
+			forget <= '0';
+			forget_addr <= (others=>'0');
+			FIRMWARE_SDRAM_READY <= '0';
+			FIRMWARE_SDRAM_READ_DATA <= (others=>'0');
+		end generate;
+
 		controller : entity work.sdram_multiport
 		GENERIC MAP
 		(
-			ports => 1+sample_port,
+			ports => ports,
 			row_width => 13,
 			column_width => 9,
 			fast_command => 0            -- 1 needs sdram_multiport.sdc
@@ -194,5 +243,7 @@ BEGIN
 		SDRAM_ADDR(12) <= '0';
 		SAMPLE_RAM_READY <= '0';
 		SAMPLE_RAM_READ_DATA <= (others=>'0');
+		FIRMWARE_SDRAM_READY <= '0';
+		FIRMWARE_SDRAM_READ_DATA <= (others=>'0');
 	end generate;
 END vhdl;

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" width="860" height="430" role="img" font-family="Helvetica, Arial, sans-serif">
+<title>The late request only drives the last multiplexer</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f6fbf"/></marker></defs>
+<rect width="860" height="430" fill="#ffffff"/>
+<text x="24" y="28" font-size="15" fill="#1f2328" font-weight="600">The late request only drives the last multiplexer</text>
+<text x="24" y="60" font-size="11.5" fill="#59636e">known early</text>
+<text x="390" y="60" font-size="11.5" fill="#59636e">decoded before the choice</text>
+<text x="640" y="60" font-size="11.5" fill="#59636e">the choice</text>
+<rect x="24" y="76" width="150" height="40" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="99.0" y="100.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">ANTIC address</text>
+<rect x="390" y="70" width="180" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="480.0" y="92.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">atari_map</text>
+<text x="480.0" y="108.0" font-size="11.5" fill="#59636e" text-anchor="middle">for ANTIC only</text>
+<path d="M174 96H390" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<rect x="24" y="150" width="150" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="99.0" y="172.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">DMA</text>
+<rect x="24" y="200" width="150" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="99.0" y="222.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">Sample RAM</text>
+<rect x="24" y="250" width="150" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="99.0" y="272.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">6502</text>
+<path d="M230 140L260 156V280L230 296Z" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
+<path d="M174 168H230" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M174 218H230" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M174 268H230" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<text x="245" y="316" font-size="11.5" fill="#59636e" text-anchor="middle">DMA first, then the sample</text>
+<text x="245" y="332" font-size="11.5" fill="#59636e" text-anchor="middle">RAM and 6502 in turns</text>
+<rect x="390" y="192" width="180" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="480.0" y="214.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">atari_map</text>
+<text x="480.0" y="230.0" font-size="11.5" fill="#59636e" text-anchor="middle">for the 6502 and DMA</text>
+<path d="M260 218H390" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M660 76L690 92V310L660 326Z" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
+<path d="M570 96H660" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M570 218H660" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M690 200H836" fill="none" stroke="#2f6fbf" stroke-width="2" marker-end="url(#b)"/>
+<text x="700" y="190" font-size="11.5" fill="#2f6fbf">chosen access</text>
+<rect x="710" y="280" width="120" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="770.0" y="302.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">access_reg</text>
+<text x="770.0" y="318.0" font-size="11.5" fill="#59636e" text-anchor="middle">held while busy</text>
+<path d="M770 200V280" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M710 306H660" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M675 370V322" fill="none" stroke="#2f6fbf" stroke-width="2" marker-end="url(#b)"/>
+<text x="675" y="388" font-size="11.5" fill="#2f6fbf" text-anchor="middle">ANTIC_FETCH (late), and busy</text>
+<text x="24" y="414" font-size="11.5" fill="#59636e">The sample RAM has a known place and needs no map. An access can start, and even be complete, in the clock in which it is chosen.</text>
+</svg>

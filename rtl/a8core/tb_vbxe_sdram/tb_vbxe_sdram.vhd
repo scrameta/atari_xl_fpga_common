@@ -54,11 +54,11 @@ architecture sim of tb_vbxe_system is
 	signal mem_request, mem_complete, mem_write, mem_read : std_logic := '0';
 	signal mem_addr : std_logic_vector(22 downto 0);
 	signal mem_do : std_logic_vector(31 downto 0) := (others=>'0');
-	signal width_8, width_16, width_32, refresh : std_logic;
+	signal refresh : std_logic;
 	signal rom_request, rom_complete : std_logic := '0';
 	signal rom_addr : std_logic_vector(21 downto 0);
 	signal rom_do : std_logic_vector(7 downto 0) := (others=>'0');
-	signal write_data : std_logic_vector(31 downto 0);
+	signal write_data : std_logic_vector(31 downto 0) := (others=>'0'); -- without DMA all accesses are bytes
 
 	signal vram_request, vram_complete, vram_write : std_logic := '0';
 	signal vram_addr, overlay_next, xdl_next, map_next, memac_addr, blitter_addr : std_logic_vector(18 downto 0);
@@ -82,15 +82,14 @@ begin
 		VIDEO_VS=>vs, VIDEO_HS=>hs, VIDEO_R=>r, VIDEO_G=>g, VIDEO_B=>b, VIDEO_BLANK=>blank,
 		SIO_AUDIO=>x"00", CA1_IN=>'1', CB1_IN=>'1', CA2_IN=>'1', CB2_IN=>'1', PORTA_IN=>x"FF", PORTB_IN=>x"FF",
 		KEYBOARD_RESPONSE=>"11", POT_IN=>x"00", ANTIC_REFRESH=>refresh,
-		PBI_WRITE_DATA=>write_data, PBI_ROM_DO=>x"FF", PBI_TAKEOVER=>'0', PBI_REQUEST_COMPLETE=>'1', PBI_DISABLE=>'1',
-		PBI_WIDTH_8bit_ACCESS=>width_8, PBI_WIDTH_16bit_ACCESS=>width_16, PBI_WIDTH_32bit_ACCESS=>width_32,
+		PBI_WRITE_DATA=>write_data(7 downto 0), PBI_ROM_DO=>x"FF", PBI_TAKEOVER=>'0', PBI_REQUEST_COMPLETE=>'1', PBI_DISABLE=>'1',
 		CART_RD5=>'0', PBI_MPD_N=>'1', SIO_RXD=>'1',
 		CONSOL_OPTION=>'0', CONSOL_SELECT=>'0', CONSOL_START=>'0', GTIA_TRIG=>"1111", ANTIC_LIGHTPEN=>'1',
 		SDRAM_REQUEST=>sdram_request, SDRAM_REQUEST_COMPLETE=>sdram_complete, SDRAM_WRITE_ENABLE=>sdram_write, SDRAM_ADDR=>sdram_addr, SDRAM_DO=>mem_do,
 		RAM_ADDR=>ram_addr, RAM_DO=>mem_do(15 downto 0), RAM_REQUEST=>ram_request, RAM_REQUEST_COMPLETE=>ram_complete, RAM_WRITE_ENABLE=>ram_write,
 		ROM_ADDR=>rom_addr, ROM_DO=>rom_do, ROM_REQUEST=>rom_request, ROM_REQUEST_COMPLETE=>rom_complete,
 		DMA_FETCH=>'0', DMA_READ_ENABLE=>'0', DMA_32BIT_WRITE_ENABLE=>'0', DMA_16BIT_WRITE_ENABLE=>'0', DMA_8BIT_WRITE_ENABLE=>'0',
-		DMA_ADDR=>x"000000", DMA_WRITE_DATA=>x"00000000",
+		DMA_ADDR=>(others=>'0'), DMA_WRITE_DATA=>x"00000000",
 		VBXE_SWITCH=>'1',
 		vbxe_vram_addr=>vram_addr, vbxe_vram_data=>vram_data, vbxe_vram_data_in=>vram_q, vbxe_vram_request=>vram_request,
 		vbxe_vram_wr_en=>vram_write, vbxe_vram_request_complete=>vram_complete,
@@ -245,7 +244,7 @@ begin
 		cache : entity work.sdram_cache
 		port map (CLK=>clk, RESET_N=>sdram_reset_n, DATA_IN=>write_data, ADDRESS_IN=>mem_addr,
 			READ_EN=>mem_read, WRITE_EN=>mem_write, REQUEST=>mem_request,
-			BYTE_ACCESS=>width_8, WORD_ACCESS=>width_16, LONGWORD_ACCESS=>width_32,
+			BYTE_ACCESS=>'1', WORD_ACCESS=>'0', LONGWORD_ACCESS=>'0',
 			COMPLETE=>mem_complete, DATA_OUT=>mem_do, REQ=>cache_req, RSP=>cache_rsp);
 
 		vbxe : entity work.vbxe_sdram

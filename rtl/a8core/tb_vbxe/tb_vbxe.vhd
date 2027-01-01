@@ -10,6 +10,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use work.firmware_address_pkg.all;
 
 entity tb_vbxe_system is
 	generic (enable_vbxe : integer; palette : integer; cycle_length : integer; split : integer := 0; turbo : integer := 1; menu : boolean := false);
@@ -68,7 +69,7 @@ architecture sim of tb_vbxe_system is
 	signal rom_request, rom_complete : std_logic := '0';
 	signal rom_addr : std_logic_vector(21 downto 0);
 	signal rom_do : std_logic_vector(7 downto 0) := (others=>'0');
-	signal write_data : std_logic_vector(31 downto 0);
+	signal write_data : std_logic_vector(7 downto 0);
 	signal vram_request, vram_complete, vram_write : std_logic := '0';
 	signal vram_addr : std_logic_vector(18 downto 0);
 	signal vram_data, vram_q : std_logic_vector(7 downto 0) := (others=>'0');
@@ -79,8 +80,8 @@ architecture sim of tb_vbxe_system is
 	signal blitter_addr : std_logic_vector(18 downto 0);
 	signal blitter_data, blitter_q : std_logic_vector(7 downto 0) := (others=>'0');
 	signal dma_fetch, dma_read, dma_ready, dma_done_reg : std_logic := '0';
-	signal dma_addr24 : std_logic_vector(23 downto 0);
-	signal dma_data32, snoop_data : std_logic_vector(31 downto 0);
+	signal dma_window : firmware_address_t;
+	signal dma_data32, dma_read_data : std_logic_vector(31 downto 0);
 begin
 	core : entity work.atari800core
 	generic map (cycle_length=>cycle_length, palette=>palette, stereo=>0, enable_vbxe=>enable_vbxe, vbxe_split_memory=>split)
@@ -96,7 +97,7 @@ begin
 		RAM_ADDR=>ram_addr, RAM_DO=>ram_do, RAM_REQUEST=>ram_request, RAM_REQUEST_COMPLETE=>ram_complete, RAM_WRITE_ENABLE=>ram_write,
 		ROM_ADDR=>rom_addr, ROM_DO=>rom_do, ROM_REQUEST=>rom_request, ROM_REQUEST_COMPLETE=>rom_complete,
 		DMA_FETCH=>dma_fetch, DMA_READ_ENABLE=>dma_read, DMA_32BIT_WRITE_ENABLE=>'0', DMA_16BIT_WRITE_ENABLE=>'0', DMA_8BIT_WRITE_ENABLE=>'1',
-		DMA_ADDR=>dma_addr24, DMA_WRITE_DATA=>dma_data32, MEMORY_READY_DMA=>dma_ready, PBI_SNOOP_DATA=>snoop_data,
+		DMA_ADDR=>dma_window, DMA_WRITE_DATA=>dma_data32, MEMORY_READY_DMA=>dma_ready, DMA_MEMORY_DATA=>dma_read_data,
 		VBXE_SWITCH=>vbxe_switch,
 		vbxe_vram_addr=>vram_addr, vbxe_vram_data=>vram_data, vbxe_vram_data_in=>vram_q, vbxe_vram_request=>vram_request,
 		vbxe_vram_wr_en=>vram_write, vbxe_vram_request_complete=>vram_complete,
@@ -110,7 +111,7 @@ begin
 
 	dma_fetch <= dma_start and not(dma_done_reg);
 	dma_read <= not(dma_write);
-	dma_addr24 <= x"00" & dma_addr;
+	dma_window <= zpu_address(x"01" & dma_addr);
 	dma_data32 <= x"000000" & dma_data;
 	dma_done <= dma_done_reg;
 	process(clk)
@@ -120,7 +121,7 @@ begin
 				dma_done_reg <= '0';
 			elsif dma_fetch='1' and dma_ready='1' then
 				dma_done_reg <= '1';
-				dma_q <= snoop_data(7 downto 0);
+				dma_q <= dma_read_data(7 downto 0);
 			end if;
 		end if;
 	end process;
@@ -153,14 +154,14 @@ begin
 			if sdram_request='1' then
 				a := to_integer(unsigned(sdram_addr(15 downto 0)));
 				sdram_do(7 downto 0) <= ram(a);
-				if sdram_write='1' then ram(a) := write_data(7 downto 0); end if;
-				if sdram_write='1' and a/8=16#C0# then results((a mod 8)*8+7 downto (a mod 8)*8) <= write_data(7 downto 0); end if;
+				if sdram_write='1' then ram(a) := write_data; end if;
+				if sdram_write='1' and a/8=16#C0# then results((a mod 8)*8+7 downto (a mod 8)*8) <= write_data; end if;
 			end if;
 			if ram_request='1' then
 				a := to_integer(unsigned(ram_addr(15 downto 0)));
 				ram_do(7 downto 0) <= ram(a);
-				if ram_write='1' then ram(a) := write_data(7 downto 0); end if;
-				if ram_write='1' and a/8=16#C0# then results((a mod 8)*8+7 downto (a mod 8)*8) <= write_data(7 downto 0); end if;
+				if ram_write='1' then ram(a) := write_data; end if;
+				if ram_write='1' and a/8=16#C0# then results((a mod 8)*8+7 downto (a mod 8)*8) <= write_data; end if;
 			end if;
 			if rom_request='1' then
 				a := to_integer(unsigned(rom_addr(13 downto 0)))-16#2000#; -- $E000

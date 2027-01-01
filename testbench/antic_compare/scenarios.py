@@ -174,6 +174,12 @@ SCENARIOS['light_pen_lines'] = Scenario([0x70, 0x70, *JVB], lines=30, lp=[
 SCENARIOS['width_0'] = Scenario([0x70, *lms(2), 0x15, 0xe, 0x1a, 6, 0xf, *JVB], DLIST | PLAYERS | MISSILES, lines=100)
 SCENARIOS['width_0_bands'] = Scenario([0x70] + [x for i in range(6) for x in (*lms(2), 0x17, 0xe, 0x1a, 0xf)] + JVB, hscrol=5,
                                       writes=[((l, 60), DMACTL, 0x2c if l // 12 % 2 else 0x2e) for l in range(20, 220, 12)])
+# Turmoil's picture. It writes width 0 in the middle of a scrolled line (in cycle 77), and then nothing stops the DMA clock. 159 lines later
+# the playfield comes back. Its DMA runs on into the next line, and has the cycles of the two address bytes there
+for c in 77, 60, 90, 100:
+    SCENARIOS[f'width_0_turmoil_{c}'] = Scenario([*lms(0x1c, 0x10)] * 43, 0, lines=225, writes=[
+        ((34, 0), DLISTL, 0), ((34, 42), HSCROL, 4), ((34, 42), DMACTL, 0x22), ((42, c), DMACTL, 0),
+        ((201, 4), DLISTL, 0), ((201, 16), DMACTL, 0x22), ((216, 77), DMACTL, 0)])
 # The display list is turned off in a mode line, and the mode stays through the vertical blank into the next picture
 for n, m, off in ('2', 2, 0x02), ('e', 14, 0x01), ('0', 0x8f, 0x00), ('jvb', 0x41, 0x02):
     SCENARIOS[f'dlist_off_mode_{n}'] = Scenario([0x70, 0x70, *lms(2), *([m] * 20 if m != 0x41 else JVB)], lines=340, nmien=0xc0,

@@ -7,15 +7,8 @@
 ---------------------------------------------------------------------------
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
-use ieee.numeric_std.all;
-use IEEE.STD_LOGIC_MISC.all;
-
 
 ENTITY mmu IS
-GENERIC
-(
-	system : integer := 0 -- 0=Atari XL,1=Atari 800, 10=Atari5200 (space left for more systems)
-);
 PORT 
 ( 
 	ADDR : IN STD_LOGIC_VECTOR(15 DOWNTO 11);

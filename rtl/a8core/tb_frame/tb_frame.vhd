@@ -12,7 +12,7 @@ architecture sim of tb_frame is
 	signal sdram_request, sdram_write, ram_request, ram_write, mem_complete, rom_request, rom_complete : std_logic := '0';
 	signal sdram_addr : std_logic_vector(22 downto 0); signal ram_addr : std_logic_vector(18 downto 0); signal rom_addr : std_logic_vector(21 downto 0);
 	signal mem_do : std_logic_vector(31 downto 0) := (others=>'0'); signal rom_do, colour : std_logic_vector(7 downto 0) := (others=>'0');
-	signal write_data : std_logic_vector(31 downto 0);
+	signal write_data : std_logic_vector(7 downto 0);
 	signal vs, hs, blank, sof, odd, pal : std_logic;
 begin
 	clk <= not clk after 5 ns; reset_n <= '1' after 200 ns; pal <= '1' when pal_g=1 else '0';
@@ -28,7 +28,7 @@ begin
 		RAM_ADDR=>ram_addr, RAM_DO=>mem_do(15 downto 0), RAM_REQUEST=>ram_request, RAM_REQUEST_COMPLETE=>mem_complete, RAM_WRITE_ENABLE=>ram_write,
 		ROM_ADDR=>rom_addr, ROM_DO=>rom_do, ROM_REQUEST=>rom_request, ROM_REQUEST_COMPLETE=>rom_complete, PBI_WRITE_DATA=>write_data,
 		DMA_FETCH=>'0', DMA_READ_ENABLE=>'0', DMA_32BIT_WRITE_ENABLE=>'0', DMA_16BIT_WRITE_ENABLE=>'0', DMA_8BIT_WRITE_ENABLE=>'0',
-		DMA_ADDR=>x"000000", DMA_WRITE_DATA=>x"00000000", RAM_SELECT=>"000", CART_EMULATION_SELECT=>"000000", PAL=>pal, ROM_IN_RAM=>'0', THROTTLE_COUNT_6502=>"000001", HALT=>'0',
+		DMA_ADDR=>(others=>'0'), DMA_WRITE_DATA=>x"00000000", RAM_SELECT=>"000", CART_EMULATION_SELECT=>"000000", PAL=>pal, ROM_IN_RAM=>'0', THROTTLE_COUNT_6502=>"000001", HALT=>'0',
 		TURBO_VBLANK_ONLY=>'0', freezer_enable=>'0', freezer_activate=>'0', ATARI800MODE=>'0');
 	process(clk)
 		variable ram : mem_t(0 to 65535) := (others=>x"00"); variable i : integer;
@@ -41,8 +41,8 @@ begin
 				if ram_request='1' then i := to_integer(unsigned(ram_addr(15 downto 0))); else i := to_integer(unsigned(sdram_addr(15 downto 0))); end if;
 				mem_do(7 downto 0) <= ram(i);
 				if (ram_request and ram_write)='1' or (sdram_request and sdram_write)='1' then
-					ram(i) := write_data(7 downto 0);
-					if i>=16#600# and i<16#610# then report "result " & to_hstring(to_unsigned(i,16)) & " " & to_hstring(write_data(7 downto 0)) & " line " & integer'image(k) & " cycle " & integer'image(n/cl); end if;
+					ram(i) := write_data;
+					if i>=16#600# and i<16#610# then report "result " & to_hstring(to_unsigned(i,16)) & " " & to_hstring(write_data) & " line " & integer'image(k) & " cycle " & integer'image(n/cl); end if;
 				end if;
 			end if;
 			if reset_n='1' then
