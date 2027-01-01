@@ -184,3 +184,6 @@ SCENARIOS['vsync_hires'] = Scenario(lms(2) + [2] * 40 + JVB, lines=330, writes=[
     ((l, l * 7 % 114), DMACTL, [0x20, 0x22, 0x21, 0x23][l % 4]) for l in range(245, 312)])
 SCENARIOS['vsync_hires_ntsc'] = Scenario(lms(2) + [2] * 40 + JVB, lines=280, pal=False, writes=[
     ((l, l * 7 % 114), DMACTL, [0x20, 0x22, 0x21, 0x23][l % 4]) for l in range(245, 262)])
+# The same with an interlaced field: the playfield is on until the middle of line 251, so that the sync begins there
+SCENARIOS['interlace_ntsc'] = Scenario(lms(2) + [2] * 40 + JVB, lines=280, pal=False, writes=[
+    ((251, 52), DMACTL, 0x20)])
