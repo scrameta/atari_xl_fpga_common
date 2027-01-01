@@ -155,6 +155,7 @@ ARCHITECTURE vhdl OF pokey IS
 	( 
 		CLK : IN STD_LOGIC;
 		RESET_N : IN STD_LOGIC;
+		ENABLE_179 : IN STD_LOGIC;
 
 		NOISE_SELECT : IN STD_LOGIC_VECTOR(2 downto 0);
 			
@@ -275,6 +276,7 @@ ARCHITECTURE vhdl OF pokey IS
 	
 	signal stimer_write : std_logic;
 	signal stimer_write_delayed : std_logic;
+	signal stimer_audio_reset : std_logic;
 	
 	signal audf0_pulse_noise : std_logic;
 	signal audf1_pulse_noise : std_logic;
@@ -295,11 +297,6 @@ ARCHITECTURE vhdl OF pokey IS
 	signal chan2_output_reg : std_logic;
 	signal chan3_output_reg : std_logic;
 
-	-- high-pass latch clocks: timer 3/4 pulses delayed (AHRM 5.3 "High-pass filter")
-	constant HIGHPASS_CLOCK_DELAY : natural := 1;
-	signal highpass0_clock : std_logic;
-	signal highpass1_clock : std_logic;
-	
 	signal highpass0_next : std_logic;
 	signal highpass1_next : std_logic;	
 	signal highpass0_reg : std_logic;
@@ -1002,17 +999,22 @@ BEGIN
 		generic map (count=>3)
 		port map (clk=>clk, sync_reset=>'0',data_in=>stimer_write, enable=>enable_179, reset_n=>reset_n, data_out=>stimer_write_delayed);
 		
-	--stimer_write_delayed <= stimer_write;
+
+	-- STIMER sets the channel outputs before it reloads the timers: two cycles before, less
+	-- the cycle that the noise filters take (die: rstAudPhase, and reload12/34)
+	stimer_audio_delay : latch_delay_line
+		generic map (count=>1)
+		port map (clk=>clk, sync_reset=>'0',data_in=>stimer_write, enable=>enable_179, reset_n=>reset_n, data_out=>stimer_audio_reset);
 	
 	-- Instantiate audio noise filters
 	pokey_noise_filter0 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc0_reg(7 downto 5),pulse_in=>audf0_pulse,pulse_out=>audf0_pulse_noise,noise_4=>noise_4,noise_5=>noise_5,noise_large=>noise_large, sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc0_reg(7 downto 5),pulse_in=>audf0_pulse,pulse_out=>audf0_pulse_noise,noise_4=>noise_4,noise_5=>noise_5,noise_large=>noise_large, sync_reset=>stimer_audio_reset);
 	pokey_noise_filter1 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc1_reg(7 downto 5),pulse_in=>audf1_pulse,pulse_out=>audf1_pulse_noise,noise_4=>noise_4_reg(0),noise_5=>noise_5_reg(0),noise_large=>noise_large_reg(0), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc1_reg(7 downto 5),pulse_in=>audf1_pulse,pulse_out=>audf1_pulse_noise,noise_4=>noise_4_reg(0),noise_5=>noise_5_reg(0),noise_large=>noise_large_reg(0), sync_reset=>stimer_audio_reset);
 	pokey_noise_filter2 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc2_reg(7 downto 5),pulse_in=>audf2_pulse,pulse_out=>audf2_pulse_noise,noise_4=>noise_4_reg(1),noise_5=>noise_5_reg(1),noise_large=>noise_large_reg(1), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc2_reg(7 downto 5),pulse_in=>audf2_pulse,pulse_out=>audf2_pulse_noise,noise_4=>noise_4_reg(1),noise_5=>noise_5_reg(1),noise_large=>noise_large_reg(1), sync_reset=>stimer_audio_reset);
 	pokey_noise_filter3 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc3_reg(7 downto 5),pulse_in=>audf3_pulse,pulse_out=>audf3_pulse_noise,noise_4=>noise_4_reg(2),noise_5=>noise_5_reg(2),noise_large=>noise_large_reg(2), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc3_reg(7 downto 5),pulse_in=>audf3_pulse,pulse_out=>audf3_pulse_noise,noise_4=>noise_4_reg(2),noise_5=>noise_5_reg(2),noise_large=>noise_large_reg(2), sync_reset=>stimer_audio_reset);
 	
 	-- Audio output stage
 	-- (toggling now handled in the noise filter - the subtlety on when to toggle and when to sample is important)
@@ -1022,13 +1024,21 @@ BEGIN
 	chan3_output_next <= audf3_pulse_noise;
 	
 	-- High pass filters
-	process(audctl_delayed_reg,highpass0_clock,highpass1_clock,chan0_output_reg, chan1_output_reg, chan2_output_reg, chan3_output_reg, highpass0_reg, highpass1_reg)
+	-- The latch takes the channel output at the high channel's timer pulse. The output of
+	-- the low channel changes one cycle after its own pulse, so a pulse of the low channel
+	-- in the same cycle or the one before is not seen yet: with both timers in step the
+	-- latch holds the level from before the toggle, and the filter gives a high output
+	-- (die: sheet 4, the Cell 2 with Ld = timer 3/4). With high-pass off, ch1/2 and ch3/4
+	-- outputs have the same timing (synchronised ch1+ch3 cancel); the die has no clocked
+	-- stage between the ch1/2 output node and the DAC.
+	-- AHRM 5.3 "High-pass filter" describes half-cycle pulses here; the schematic has none.
+	process(audctl_delayed_reg,audf2_pulse,audf3_pulse,chan0_output_reg, chan1_output_reg, chan2_output_reg, chan3_output_reg, highpass0_reg, highpass1_reg)
 	begin
 		highpass0_next <= highpass0_reg;
 		highpass1_next <= highpass1_reg;
 		
 		if (audctl_delayed_reg(2) = '1') then
-			if (highpass0_clock = '1') then
+			if (audf2_pulse = '1') then
 				highpass0_next <= chan0_output_reg;
 			end if;
 		else
@@ -1036,7 +1046,7 @@ BEGIN
 		end if;
 		
 		if (audctl_delayed_reg(1) = '1') then
-			if (highpass1_clock = '1') then
+			if (audf3_pulse = '1') then
 				highpass1_next <= chan1_output_reg;
 			end if;
 		else
@@ -1045,19 +1055,6 @@ BEGIN
 		
 	end process;
 
-	-- The high-pass latch is clocked from the high channel's timer through a longer
-	-- path than the low channel's own output: AHRM gives ~1.5 cycles from the high
-	-- channel's clock to the XOR, so channels 1 and 3 synchronised with ch3 two
-	-- cycles ahead give a half-cycle pulse. With high-pass off, ch1/2 and ch3/4
-	-- outputs have the same timing (synchronised ch1+ch3 cancel); the die has no
-	-- clocked stage between the ch1/2 output node and the DAC.
-	highpass0_clock_delay : delay_line
-		generic map (count=>HIGHPASS_CLOCK_DELAY)
-		port map (clk=>clk, sync_reset=>'0', data_in=>audf2_pulse, enable=>enable_179, reset_n=>reset_n, data_out=>highpass0_clock);
-	highpass1_clock_delay : delay_line
-		generic map (count=>HIGHPASS_CLOCK_DELAY)
-		port map (clk=>clk, sync_reset=>'0', data_in=>audf3_pulse, enable=>enable_179, reset_n=>reset_n, data_out=>highpass1_clock);
-	
 	-- Instantiate key pokey clocks
 	-- ~1.79MHz - from 25MHz/14
 	-- ~64KHz - from 1.79MHz/28
