@@ -345,7 +345,18 @@ BEGIN
 	WAVE_DATA_NEEDED <= or_reduce(needed) and not(busy_reg);
 
 	process(rom_voice_reg, rom_osc_reg, rom_select_reg, needed, osc_head, osc_after, osc_before,
-		WAVESELECT_A, WAVESELECT_B, WAVESELECT_C, WAVE_DATA_START)
+		WAVESELECT_A, WAVESELECT_B, WAVESELECT_C, CONTROL_A, CONTROL_B, CONTROL_C, WAVE_DATA_START)
+		-- pulse and triangle: the top bit only inverts the triangle, so ring mod goes in there. With sawtooth
+		-- there is no inversion. ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/Triangle-Waveform
+		function ring(wave_osc, before, waveselect, control : std_logic_vector) return std_logic_vector is
+			variable res : std_logic_vector(11 downto 0);
+		begin
+			res := wave_osc;
+			if (control(2)='1' and waveselect(1)='0') then
+				res(11) := wave_osc(11) xnor before(11);
+			end if;
+			return res;
+		end function;
 	begin
 		rom_voice_next <= rom_voice_reg;
 		rom_osc_next <= rom_osc_reg;
@@ -354,15 +365,15 @@ BEGIN
 		if (WAVE_DATA_START='1') then
 			if (needed(2)='1' and not(wave_logic=2 and (rom_voice_reg="10" or (rom_voice_reg="01" and needed(0)='1')) and needed(1 downto 0)/="00")) then
 				rom_voice_next <= "10";
-				rom_osc_next <= osc_before;
+				rom_osc_next <= ring(osc_before, osc_after, WAVESELECT_C, CONTROL_C);
 				rom_select_next <= WAVESELECT_C(2 downto 0);
 			elsif (needed(1)='1' and not(wave_logic=2 and rom_voice_reg="01" and needed(0)='1')) then
 				rom_voice_next <= "01";
-				rom_osc_next <= osc_after;
+				rom_osc_next <= ring(osc_after, osc_head, WAVESELECT_B, CONTROL_B);
 				rom_select_next <= WAVESELECT_B(2 downto 0);
 			else
 				rom_voice_next <= "00";
-				rom_osc_next <= osc_head;
+				rom_osc_next <= ring(osc_head, osc_before, WAVESELECT_A, CONTROL_A);
 				rom_select_next <= WAVESELECT_A(2 downto 0);
 			end if;
 		end if;

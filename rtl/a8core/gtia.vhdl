@@ -613,6 +613,30 @@ ARCHITECTURE vhdl OF gtia IS
 	signal gtia_highres : std_logic;
 	signal gtia_prior_vbxe : std_logic_vector(9 downto 0);
 
+	signal grafp0_snap_next : std_logic_vector(7 downto 0);
+	signal grafp0_snap_reg : std_logic_vector(7 downto 0);
+	signal grafp1_snap_next : std_logic_vector(7 downto 0);
+	signal grafp1_snap_reg : std_logic_vector(7 downto 0);
+	signal grafp2_snap_next : std_logic_vector(7 downto 0);
+	signal grafp2_snap_reg : std_logic_vector(7 downto 0);
+	signal grafp3_snap_next : std_logic_vector(7 downto 0);
+	signal grafp3_snap_reg : std_logic_vector(7 downto 0);
+	signal grafm_snap_next : std_logic_vector(7 downto 0);
+	signal grafm_snap_reg : std_logic_vector(7 downto 0);
+	signal grafp0_delayed_reg : std_logic_vector(7 downto 0);
+	signal grafp1_delayed_reg : std_logic_vector(7 downto 0);
+	signal grafp2_delayed_reg : std_logic_vector(7 downto 0);
+	signal grafp3_delayed_reg : std_logic_vector(7 downto 0);
+	signal grafm_delayed_reg : std_logic_vector(7 downto 0);
+
+	signal hitclr_raw_next : std_logic;
+	signal hitclr_raw_reg : std_logic;
+	signal hitclr_snap_next : std_logic;
+	signal hitclr_snap_reg : std_logic;
+
+	signal pf3_modify : std_logic_vector(7 downto 0);
+	signal pf3_valid : std_logic_vector(7 downto 0);
+
 	signal xcolor : std_logic;
 	signal gtia_reg_xcolor : std_logic;
 
@@ -725,6 +749,13 @@ begin
 			sizep2_snap_reg <= (others=>'0');
 			sizep3_snap_reg <= (others=>'0');
 			 sizem_snap_reg <= (others=>'0');
+			grafp0_snap_reg <= (others=>'0');
+			grafp1_snap_reg <= (others=>'0');
+			grafp2_snap_reg <= (others=>'0');
+			grafp3_snap_reg <= (others=>'0');
+			grafm_snap_reg <= (others=>'0');
+			hitclr_raw_reg <= '0';
+			hitclr_snap_reg <= '0';
 			colpm0_snap_reg <= (others=>'0');
 			colpm1_snap_reg <= (others=>'0');
 			colpm2_snap_reg <= (others=>'0');
@@ -845,6 +876,13 @@ begin
 			sizep2_snap_reg <= sizep2_snap_next;
 			sizep3_snap_reg <= sizep3_snap_next;
 			 sizem_snap_reg <=  sizem_snap_next;
+			grafp0_snap_reg <= grafp0_snap_next;
+			grafp1_snap_reg <= grafp1_snap_next;
+			grafp2_snap_reg <= grafp2_snap_next;
+			grafp3_snap_reg <= grafp3_snap_next;
+			grafm_snap_reg <= grafm_snap_next;
+			hitclr_raw_reg <= hitclr_raw_next;
+			hitclr_snap_reg <= hitclr_snap_next;
 			colpm0_snap_reg <= colpm0_snap_next;
 			colpm1_snap_reg <= colpm1_snap_next;
 			colpm2_snap_reg <= colpm2_snap_next;
@@ -1105,7 +1143,7 @@ begin
 					odd_scanline_next <= not(odd_scanline_reg);
 				end if;
 			end if;
-			if (an(2 downto 1) = "01") then
+			if (an(2 downto 1) = "01" or an = "001") then
 				visible_live <= '0';
 			end if;			
 	
@@ -1306,18 +1344,18 @@ begin
 	-- pmg display - same for all pmgs
 	-- TODO: priority
 	player0 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp0_delayed_reg,size=>sizep0_delayed_reg(1 downto 0),bitmap=>grafp0_reg, output=>active_p0_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp0_delayed_reg,size=>sizep0_delayed_reg(1 downto 0),bitmap=>grafp0_delayed_reg, output=>active_p0_live);	
 	player1 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp1_delayed_reg,size=>sizep1_delayed_reg(1 downto 0),bitmap=>grafp1_reg, output=>active_p1_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp1_delayed_reg,size=>sizep1_delayed_reg(1 downto 0),bitmap=>grafp1_delayed_reg, output=>active_p1_live);	
 	player2 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp2_delayed_reg,size=>sizep2_delayed_reg(1 downto 0),bitmap=>grafp2_reg, output=>active_p2_live);	
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp2_delayed_reg,size=>sizep2_delayed_reg(1 downto 0),bitmap=>grafp2_delayed_reg, output=>active_p2_live);	
 	player3 : gtia_player
-		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp3_delayed_reg,size=>sizep3_delayed_reg(1 downto 0),bitmap=>grafp3_reg, output=>active_p3_live);				
+		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposp3_delayed_reg,size=>sizep3_delayed_reg(1 downto 0),bitmap=>grafp3_delayed_reg, output=>active_p3_live);				
 
-	grafm_reg10_extended <= grafm_reg(1 downto 0)&"000000";
-	grafm_reg32_extended <= grafm_reg(3 downto 2)&"000000";
-	grafm_reg54_extended <= grafm_reg(5 downto 4)&"000000";
-	grafm_reg76_extended <= grafm_reg(7 downto 6)&"000000";
+	grafm_reg10_extended <= grafm_delayed_reg(1 downto 0)&"000000";
+	grafm_reg32_extended <= grafm_delayed_reg(3 downto 2)&"000000";
+	grafm_reg54_extended <= grafm_delayed_reg(5 downto 4)&"000000";
+	grafm_reg76_extended <= grafm_delayed_reg(7 downto 6)&"000000";
 	missile0 : gtia_player
 		port map(clk=>clk,reset_n=>reset_n,colour_enable=>COLOUR_CLOCK,live_position=>hpos_reg,player_position=>hposm0_delayed_reg,size=>sizem_delayed_reg(1 downto 0),bitmap=>grafm_reg10_extended, output=>active_m0_live);
 	missile1 : gtia_player
@@ -1415,6 +1453,17 @@ begin
 	xcolor <= vbxe_xcolor or gtia_xcolor;
 	gtia_reg_xcolor <= gtia_xcolor or gractl_reg(4);
 
+	-- fifth player in modes 9 and 11: it gets the pixel like the background does, unless there is a player too
+	process(set_p0_adj,set_p1_adj,set_p2_adj,set_p3_adj,active_bk_modify_next,active_bk_valid_next)
+	begin
+		pf3_modify <= active_bk_modify_next;
+		pf3_valid <= active_bk_valid_next;
+		if (set_p0_adj or set_p1_adj or set_p2_adj or set_p3_adj) = '1' then
+			pf3_modify <= (others=>'0');
+			pf3_valid <= (others=>'1');
+		end if;
+	end process;
+
 	-- VBXE colour
 	process(set_p0,set_p1,set_p2,set_p3,set_pf0,set_pf1,set_pf2,set_pf3,set_bk,
 			colbk_adj,colpf0_adj,colpf1_adj,colpf2_adj,colpf3_adj,colpm0_adj,colpm1_adj,colpm2_adj,colpm3_adj,
@@ -1422,7 +1471,7 @@ begin
 			highres_adj,gtia_active_hr,gtia_prior_adj,gtia_highres,colour_saved_reg,ov_palette_reg,pf_palette_reg,
 			colour_clock_highres,colour_clock_vbxe,vbxe_pf_palette,vbxe_ov_palette,vbxe_ov_pixel,vbxe_ov_pixel_active,
 			vbxe_xcolor,gtia_xcolor,xcolor,gtia_pf0,gtia_pf1,gtia_pf2,gtia_prior_reg,
-			palette_reg,invisible_live_adj,invisible_clip_adj,active_bk_modify_next,active_bk_valid_next,gtia_reg_xcolor)
+			palette_reg,invisible_live_adj,invisible_clip_adj,active_bk_modify_next,active_bk_valid_next,pf3_modify,pf3_valid,gtia_reg_xcolor)
 		variable colour : std_logic_vector(7 downto 0);
 	begin
 
@@ -1441,7 +1490,7 @@ begin
 				(gtia_pf0(7 downto 1)&(xcolor and gtia_pf0(0)) and repeat(8,set_pf0)) or
 				(gtia_pf1(7 downto 1)&(xcolor and gtia_pf1(0)) and repeat(8,set_pf1)) or
 				(gtia_pf2(7 downto 1)&(xcolor and gtia_pf2(0)) and repeat(8,set_pf2)) or
-				((colpf3_adj(7 downto 1)&(xcolor and colpf3_adj(0)) or active_bk_modify_next) and repeat(8,set_pf3)) or
+				((colpf3_adj(7 downto 1)&(xcolor and colpf3_adj(0)) or pf3_modify) and pf3_valid and repeat(8,set_pf3)) or
 				(colpm0_adj(7 downto 1)&(xcolor and colpm0_adj(0)) and repeat(8,set_p0)) or
 				(colpm1_adj(7 downto 1)&(xcolor and colpm1_adj(0)) and repeat(8,set_p1)) or
 				(colpm2_adj(7 downto 1)&(xcolor and colpm2_adj(0)) and repeat(8,set_p2)) or
@@ -1491,7 +1540,7 @@ begin
 	process(set_p0_gtia,set_p1_gtia,set_p2_gtia,set_p3_gtia,set_pf0_gtia,set_pf1_gtia,set_pf2_gtia,set_pf3_gtia,set_bk_gtia,
 			colbk_adj,colpf0_adj,colpf1_adj,colpf2_adj,colpf3_adj,colpm0_adj,colpm1_adj,colpm2_adj,colpm3_adj,
 			highres_adj,active_hr_adj,gtia_colour_reg,colour_clock,colour_clock_highres,gtia_reg_xcolor,
-			invisible_live_adj,invisible_clip_adj,active_bk_modify_next,active_bk_valid_next)
+			invisible_live_adj,invisible_clip_adj,active_bk_modify_next,active_bk_valid_next,pf3_modify,pf3_valid)
 	begin
 
 		gtia_colour_next <= gtia_colour_reg;
@@ -1502,7 +1551,7 @@ begin
 				(colpf0_adj(7 downto 1)&(gtia_reg_xcolor and colpf0_adj(0)) and repeat(8,set_pf0_gtia)) or
 				(colpf1_adj(7 downto 1)&(gtia_reg_xcolor and colpf1_adj(0)) and repeat(8,set_pf1_gtia)) or
 				(colpf2_adj(7 downto 1)&(gtia_reg_xcolor and colpf2_adj(0)) and repeat(8,set_pf2_gtia)) or
-				((colpf3_adj(7 downto 1)&(gtia_reg_xcolor and colpf3_adj(0)) or active_bk_modify_next) and repeat(8,set_pf3_gtia)) or
+				((colpf3_adj(7 downto 1)&(gtia_reg_xcolor and colpf3_adj(0)) or pf3_modify) and pf3_valid and repeat(8,set_pf3_gtia)) or
 				(colpm0_adj(7 downto 1)&(gtia_reg_xcolor and colpm0_adj(0)) and repeat(8,set_p0_gtia)) or
 				(colpm1_adj(7 downto 1)&(gtia_reg_xcolor and colpm1_adj(0)) and repeat(8,set_p1_gtia)) or
 				(colpm2_adj(7 downto 1)&(gtia_reg_xcolor and colpm2_adj(0)) and repeat(8,set_p2_gtia)) or
@@ -1522,6 +1571,9 @@ begin
 		end if;
 
 	end process;
+
+	-- HITCLR holds the collisions clear until PHI2 rises in the cycle after the write
+	hitclr_write <= hitclr_raw_reg or hitclr_snap_reg;
 
 	-- collision detection
 	process (colour_clock, m0pf_reg,m1pf_reg,m2pf_reg,m3pf_reg,m0pl_reg,m1pl_reg,m2pl_reg,m3pl_reg,p0pf_reg,p1pf_reg,p2pf_reg,p3pf_reg,p0pl_reg,p1pl_reg,p2pl_reg,p3pl_reg,hitclr_write,active_pf0_live,active_pf1_live,active_pf2_collision_live,active_pf3_collision_live,active_p0_live,active_p1_live,active_p2_live,active_p3_live,active_m0_live,active_m1_live,active_m2_live,active_m3_live, visible_live)
@@ -1589,7 +1641,7 @@ begin
 	end process;
 
 	-- Writes to registers
-	process(cpu_data_in,wr_en,addr_decoded,hposp0_raw_reg,hposp1_raw_reg,hposp2_raw_reg,hposp3_raw_reg,hposm0_raw_reg,hposm1_raw_reg,hposm2_raw_reg,hposm3_raw_reg,sizep0_raw_reg,sizep1_raw_reg,sizep2_raw_reg,sizep3_raw_reg,sizem_raw_reg,grafp0_reg,grafp1_reg,grafp2_reg,grafp3_reg, grafm_reg, colpm0_raw_reg, colpm1_raw_reg, colpm2_raw_reg, colpm3_raw_reg, colpf0_raw_reg, colpf1_raw_reg,colpf2_raw_reg, colpf3_raw_reg, colbk_raw_reg, prior_raw_reg, vdelay_reg, gractl_reg, consol_output_reg, grafm_dma_load, grafm_dma_next, grafp0_dma_load, grafp0_dma_next, grafp1_dma_load, grafp1_dma_next, grafp2_dma_load, grafp2_dma_next, grafp3_dma_load, grafp3_dma_next)
+	process(cpu_data_in,wr_en,addr_decoded,enable_179,hitclr_raw_reg,hposp0_raw_reg,hposp1_raw_reg,hposp2_raw_reg,hposp3_raw_reg,hposm0_raw_reg,hposm1_raw_reg,hposm2_raw_reg,hposm3_raw_reg,sizep0_raw_reg,sizep1_raw_reg,sizep2_raw_reg,sizep3_raw_reg,sizem_raw_reg,grafp0_reg,grafp1_reg,grafp2_reg,grafp3_reg, grafm_reg, colpm0_raw_reg, colpm1_raw_reg, colpm2_raw_reg, colpm3_raw_reg, colpf0_raw_reg, colpf1_raw_reg,colpf2_raw_reg, colpf3_raw_reg, colbk_raw_reg, prior_raw_reg, vdelay_reg, gractl_reg, consol_output_reg, grafm_dma_load, grafm_dma_next, grafp0_dma_load, grafp0_dma_next, grafp1_dma_load, grafp1_dma_next, grafp2_dma_load, grafp2_dma_next, grafp3_dma_load, grafp3_dma_next)
 	begin
 		hposp0_raw_next <= hposp0_raw_reg;
 		hposp1_raw_next <= hposp1_raw_reg;
@@ -1635,7 +1687,7 @@ begin
 		
 		consol_output_next <= consol_output_reg;	
 		
-		hitclr_write <= '0';
+		hitclr_raw_next <= hitclr_raw_reg and not(enable_179);
 		
 		if (grafm_dma_load = '1') then
 			grafm_next <= grafm_dma_next;
@@ -1780,7 +1832,7 @@ begin
 			
 			if(addr_decoded(30) = '1') then
 				-- clear the collision regs
-				hitclr_write <= '1';
+				hitclr_raw_next <= '1';
 			end if;
 
 			if(addr_decoded(31) = '1') then
@@ -1791,7 +1843,7 @@ begin
 	end process;
 	
 	-- delays...
-	process(enable_179,
+	process(enable_179,COLOUR_CLOCK,
 		hposp0_snap_reg,
 		hposp1_snap_reg,
 		hposp2_snap_reg,
@@ -1805,6 +1857,12 @@ begin
 		sizep2_snap_reg,
 		sizep3_snap_reg,
 		 sizem_snap_reg,
+		grafp0_snap_reg,
+		grafp1_snap_reg,
+		grafp2_snap_reg,
+		grafp3_snap_reg,
+		grafm_snap_reg,
+		hitclr_snap_reg,
 		colpm0_snap_reg,
 		colpm1_snap_reg,
 		colpm2_snap_reg,
@@ -1828,6 +1886,12 @@ begin
 		sizep2_raw_reg,
 		sizep3_raw_reg,
 		sizem_raw_reg,
+		grafp0_reg,
+		grafp1_reg,
+		grafp2_reg,
+		grafp3_reg,
+		grafm_reg,
+		hitclr_raw_reg,
 		colpm0_raw_reg,
 		colpm1_raw_reg,
 		colpm2_raw_reg,
@@ -1853,6 +1917,12 @@ begin
 		sizep2_snap_next <= sizep2_snap_reg;
 		sizep3_snap_next <= sizep3_snap_reg;
 		sizem_snap_next <= sizem_snap_reg;
+		grafp0_snap_next <= grafp0_snap_reg;
+		grafp1_snap_next <= grafp1_snap_reg;
+		grafp2_snap_next <= grafp2_snap_reg;
+		grafp3_snap_next <= grafp3_snap_reg;
+		grafm_snap_next <= grafm_snap_reg;
+		hitclr_snap_next <= hitclr_snap_reg and not(COLOUR_CLOCK);
 		colpm0_snap_next <= colpm0_snap_reg;
 		colpm1_snap_next <= colpm1_snap_reg;
 		colpm2_snap_next <= colpm2_snap_reg;
@@ -1878,6 +1948,12 @@ begin
 			sizep2_snap_next <= sizep2_raw_reg;
 			sizep3_snap_next <= sizep3_raw_reg;
 			sizem_snap_next <= sizem_raw_reg;
+			grafp0_snap_next <= grafp0_reg;
+			grafp1_snap_next <= grafp1_reg;
+			grafp2_snap_next <= grafp2_reg;
+			grafp3_snap_next <= grafp3_reg;
+			grafm_snap_next <= grafm_reg;
+			hitclr_snap_next <= hitclr_raw_reg;
 			colpm0_snap_next <= colpm0_raw_reg;
 			colpm1_snap_next <= colpm1_raw_reg;
 			colpm2_snap_next <= colpm2_raw_reg;
@@ -1985,6 +2061,22 @@ begin
 		generic map (COUNT=>2, WIDTH=>8)
 		port map(clk=>clk,sync_reset=>'0',data_in=>sizem_snap_reg(7 downto 0),enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>sizem_delayed_reg(7 downto 0));				
 		
+	grafp0_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>8)
+		port map(clk=>clk,sync_reset=>'0',data_in=>grafp0_snap_reg,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>grafp0_delayed_reg);
+	grafp1_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>8)
+		port map(clk=>clk,sync_reset=>'0',data_in=>grafp1_snap_reg,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>grafp1_delayed_reg);
+	grafp2_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>8)
+		port map(clk=>clk,sync_reset=>'0',data_in=>grafp2_snap_reg,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>grafp2_delayed_reg);
+	grafp3_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>8)
+		port map(clk=>clk,sync_reset=>'0',data_in=>grafp3_snap_reg,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>grafp3_delayed_reg);
+	grafm_delay : wide_delay_line
+		generic map (COUNT=>1, WIDTH=>8)
+		port map(clk=>clk,sync_reset=>'0',data_in=>grafm_snap_reg,enable=>COLOUR_CLOCK,reset_n=>reset_n,data_out=>grafm_delayed_reg);
+
 	-- joystick
 	process(trig_reg, trig, gractl_reg)
 	begin	

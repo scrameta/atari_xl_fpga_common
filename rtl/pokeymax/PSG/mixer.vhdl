@@ -37,7 +37,7 @@ BEGIN
 	begin
 		if (reset_n = '0') then
 			bit_reg <= '0';
-			tone_reg <= '0';
+			tone_reg <= '1'; -- as on the die
 		elsif (clk'event and clk='1') then
 			bit_reg <= bit_next;
 			tone_reg <= tone_next;

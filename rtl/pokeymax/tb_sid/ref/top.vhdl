@@ -637,7 +637,7 @@ decode_addr1 : entity work.complete_address_decoder
 		RESET_N => reset_n,
 		ENABLE => enable,
 
-		CHANGING => osc_a_changing,
+		CHANGING => osc_a_changing or (enable and control_a_reg(2) and not(waveselect_a_reg(1))), -- ring mod: also with osc c
 
 		DELAYSAWTOOTH => not(sidtype),
 		RINGMOD => control_a_reg(2),
@@ -662,7 +662,7 @@ decode_addr1 : entity work.complete_address_decoder
 		RESET_N => reset_n,
 		ENABLE => enable,
 
-		CHANGING => osc_b_changing,
+		CHANGING => osc_b_changing or (enable and control_b_reg(2) and not(waveselect_b_reg(1))), -- ring mod: also with osc a
 
 		DELAYSAWTOOTH => not(sidtype),
 		RINGMOD => control_b_reg(2),
@@ -687,7 +687,7 @@ decode_addr1 : entity work.complete_address_decoder
 		RESET_N => reset_n,
 		ENABLE => enable,
 
-		CHANGING => osc_c_changing,
+		CHANGING => osc_c_changing or (enable and control_c_reg(2) and not(waveselect_c_reg(1))), -- ring mod: also with osc b
 
 		DELAYSAWTOOTH => not(sidtype),
 		RINGMOD => control_c_reg(2),
@@ -791,6 +791,11 @@ decode_addr1 : entity work.complete_address_decoder
 	vol_abc : entity work.SID_amplitudeModulator
 	PORT MAP
 	( 
+		CLK => clk,
+		RESET_N => reset_n,
+
+		SIDTYPE => sidtype,
+
 		WAVE_A => wave_a_reg,
 		ENVELOPE_A => envelope_a_reg,
 		WAVE_B => wave_b_reg,
@@ -941,16 +946,25 @@ decode_addr1 : entity work.complete_address_decoder
 			rom_high_word <= statevariable_fcutoff_reg(0);
 		when "001" =>
 			rom_osc <= osc_a_reg(11 downto 1);
+			if (control_a_reg(2)='1' and waveselect_a_reg(1)='0') then -- ring mod of pulse and triangle
+				rom_osc(10) <= osc_a_reg(11) xnor osc_c_reg(11);
+			end if;
 			rom_wave_3bit <= waveselect_a_reg(2 downto 0);
 			rom_addr <= rom_wave_addr;
 			rom_high_word <= osc_a_reg(0);
 		when "010" =>
 			rom_osc <= osc_b_reg(11 downto 1);
+			if (control_b_reg(2)='1' and waveselect_b_reg(1)='0') then -- ring mod of pulse and triangle
+				rom_osc(10) <= osc_b_reg(11) xnor osc_a_reg(11);
+			end if;
 			rom_wave_3bit <= waveselect_b_reg(2 downto 0);
 			rom_addr <= rom_wave_addr;
 			rom_high_word <= osc_b_reg(0);
 		when "011" =>
 			rom_osc <= osc_c_reg(11 downto 1);
+			if (control_c_reg(2)='1' and waveselect_c_reg(1)='0') then -- ring mod of pulse and triangle
+				rom_osc(10) <= osc_c_reg(11) xnor osc_b_reg(11);
+			end if;
 			rom_wave_3bit <= waveselect_c_reg(2 downto 0);
 			rom_addr <= rom_wave_addr;
 			rom_high_word <= osc_c_reg(0);
@@ -987,6 +1001,7 @@ decode_addr1 : entity work.complete_address_decoder
 		CLK => clk,
 		RESET_N => reset_n,		
 
+		SIDTYPE => sidtype,
 		DIRECT => channel_directsum,
 
 		FILTER_LP => filter_lp,

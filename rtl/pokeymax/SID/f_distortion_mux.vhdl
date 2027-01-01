@@ -94,41 +94,42 @@ begin
 		F <= (others=>'0');
 		FILTER_STATE <= (others=>'0');
 
+		-- the result is ready 2 clocks after the state and F go in
 		case state_reg is
 		when "00"=>
 			F <= f_raw12;
 			FILTER_STATE <= state1;
 			if (sidtype34 = '0') then
-				F_DISTORTED4_NEXT <= F_RAW34;
+				F_DISTORTED3_NEXT <= F_RAW34;
 			else
-				F_DISTORTED4_NEXT <= F_DISTORTED;
+				F_DISTORTED3_NEXT <= F_DISTORTED;
 			end if;
 			state_next <= "01";
 		when "01" =>
 			F <= f_raw12;
 			FILTER_STATE <= state2;
-			if (sidtype12 = '0') then
-				F_DISTORTED1_NEXT <= F_RAW12;
+			if (sidtype34 = '0') then
+				F_DISTORTED4_NEXT <= F_RAW34;
 			else
-				F_DISTORTED1_NEXT <= F_DISTORTED;
+				F_DISTORTED4_NEXT <= F_DISTORTED;
 			end if;
 			state_next <= "10";
 		when "10" =>
 			F <= f_raw34;
 			FILTER_STATE <= state3;
 			if (sidtype12 = '0') then
-				F_DISTORTED2_NEXT <= F_RAW12;
+				F_DISTORTED1_NEXT <= F_RAW12;
 			else
-				F_DISTORTED2_NEXT <= F_DISTORTED;
+				F_DISTORTED1_NEXT <= F_DISTORTED;
 			end if;
 			state_next <= "11";
 		when "11" =>
 			F <= f_raw34;
 			FILTER_STATE <= state4;
-			if (sidtype34 = '0') then
-				F_DISTORTED3_NEXT <= F_RAW34;
+			if (sidtype12 = '0') then
+				F_DISTORTED2_NEXT <= F_RAW12;
 			else
-				F_DISTORTED3_NEXT <= F_DISTORTED;
+				F_DISTORTED2_NEXT <= F_DISTORTED;
 			end if;
 			state_next <= "00";
 		when others=>

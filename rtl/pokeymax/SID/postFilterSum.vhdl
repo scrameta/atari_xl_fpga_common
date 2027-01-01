@@ -14,6 +14,8 @@ PORT
 ( 
 	CLK : IN STD_LOGIC;
 	RESET_N : IN STD_LOGIC;
+
+	SIDTYPE : IN STD_LOGIC;    -- 1=6581
 	
 	DIRECT : IN SIGNED(15 downto 0);
 	FILTER_LP : IN SIGNED(17 downto 0);
@@ -66,7 +68,7 @@ BEGIN
 	end process;
 	
 	-- next state: sum
-	process(direct,filter_lp,filter_bp,filter_hp,filter_sel,acc_reg,phase_reg)
+	process(direct,filter_lp,filter_bp,filter_hp,filter_sel,sidtype,acc_reg,phase_reg)
 		variable addend : signed(17 downto 0);
 		variable use_addend : std_logic;
 	begin
@@ -92,6 +94,13 @@ BEGIN
 		if (phase_reg(2)='1') then -- the sum is taken now
 			phase_next <= (others=>'0');
 			acc_next <= (others=>'0');
+			-- The 6581's low pass loses 1.4 to 2.9dB, more at low resonance, as its amplifiers are inverters
+			-- with little gain: here always 2.5dB. Start from -1/4 of it. not x is -x-1, near enough.
+			-- Band pass and high pass come out at the right level (filter.vhdl halves the high pass).
+			-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/6581-Opamps
+			if (sidtype='1' and filter_sel(0)='1') then
+				acc_next <= not(shift_right(filter_lp,2));
+			end if;
 		elsif (use_addend='1') then
 			acc_next <= acc_reg + addend;
 		end if;

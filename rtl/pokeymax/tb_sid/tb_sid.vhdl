@@ -6,7 +6,7 @@
 -- This applies for source and binary form and derived works.
 --
 -- Lockstep test of SID_top: library work against library sidref, which has the SID from before
--- the voices shared their logic (tb_sid/ref). Same random register writes to both, and
+-- the voices shared their logic (tb_sid/ref, with later fixes to the sound made in both). Same random register writes to both, and
 -- the waves and envelopes must be the same just before each ENABLE.
 ---------------------------------------------------------------------------
 library ieee;

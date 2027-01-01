@@ -177,7 +177,8 @@ BEGIN
 		not(WAVESELECT_IN(3)) and
 		((WAVESELECT_IN(0) and WAVESELECT_IN(1)) or (WAVESELECT_IN(2) and (WAVESELECT_IN(0) or WAVESELECT_IN(1))));
 	no_wave <= not(or_reduce(WAVESELECT_IN));
-	changed <= '1' when osc_old /= OSC_IN else '0';
+	-- with ring mod the triangle also changes with the voice before, so read each time
+	changed <= '1' when osc_old /= OSC_IN or (RINGMOD='1' and WAVESELECT_IN(1)='0') else '0';
 	-- rises with the oscillator, falls a cycle later
 	pulse_head <= osc_over_pw or osc_old_reg(2)(12) or TEST;
 
@@ -203,18 +204,20 @@ BEGIN
 			osc_xored(i) := osc_sawtooth(i) xor triangle_xor;
 		end loop;
 
-		w := (others=>'0');
+		-- noise with other waves: they share the output wires and a 0 wins. Without noise there is just one here.
+		-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/Wave-Selector
+		w := (others=>'1');
 		if (WAVESELECT_IN(3)='1') then
-			w(11 downto 4) := lfsr_head;
+			w := lfsr_head & "0000";
 		end if;
-		if (WAVESELECT_IN(2)='1' and pulse_head='1') then
-			w := (others=>'1');
+		if (WAVESELECT_IN(2)='1' and pulse_head='0') then
+			w := (others=>'0');
 		end if;
 		if (WAVESELECT_IN(1)='1') then
-			w := w or (osc_sawtooth(11) & osc_xored);
+			w := w and (osc_sawtooth(11) & osc_xored);
 		end if;
 		if (WAVESELECT_IN(0)='1') then
-			w := w or (osc_xored & '0');
+			w := w and (osc_xored & '0');
 		end if;
 
 		if (no_wave='1') then

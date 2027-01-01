@@ -138,7 +138,9 @@ BEGIN
 			end if;
 		when state_decay =>
 			n.adrmux := "01";
-			if (e.envelope <= unsigned(std_logic_vector'(SUSTAIN&SUSTAIN))) then
+			-- only when equal: with sustain raised above it, the envelope goes on down to 0
+			-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/Sustain-Comparator
+			if (e.envelope = unsigned(std_logic_vector'(SUSTAIN&SUSTAIN))) then
 				hold_counter := '1';
 			end if;
 			if (gatedel='0') then
@@ -245,7 +247,9 @@ BEGIN
 		if (gate_changed='1') then
 			if (gatedel='1') then
 				n.count_state := count_state_up;
-			else
+			elsif (e.count_state=count_state_up) then
+				-- a counter stopped at 0 stays stopped: only gate on starts it again, else it wraps to 255
+				-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/Counter-Logic
 				n.count_state := count_state_down;
 			end if;
 		end if;
