@@ -7,7 +7,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LINE = 114
 FIRST_LINE = 3  # the lines before have the setup writes, and bits that have no reset
-FIELDS = ['bus', 'rdy', 'nmi', 'vcount', 'penh', 'penv', 'nmist', 'nmist_low', 'an']
+FIELDS = ['bus', 'next', 'halt', 'rdy', 'nmi', 'vcount', 'penh', 'penv', 'nmist', 'nmist_low', 'an']
 REGISTERS = ['vcount', 'penh', 'penv', 'nmist']
 VHDL = ['components/delay_line.vhdl', 'components/complete_address_decoder.vhdl', 'components/generic_ram_infer.vhdl',
         'components/latch_delay_line.vhdl', 'a8core/wide_delay_line.vhdl', 'a8core/simple_counter.vhdl',
@@ -68,9 +68,9 @@ def simulate(name, s, work, ref, dut, cycle_length=16):
 def load(path, reads):
     rows = []
     for l in open(path):
-        cycle, _, _, own, addr, rdy, nmi, an0, an1, data = l.split()
+        cycle, _, _, own, addr, rdy, nmi, an0, an1, halt, *early, data = l.split()
         # the refresh address is not compared: antic.vhdl always gives 0, as the core makes its own
-        rows.append(dict(bus=own + (addr.lower() if own == 'D' else ''), rdy=rdy, nmi=nmi, an=(an0, an1)))
+        rows.append(dict(bus=own + (addr.lower() if own == 'D' else ''), next=early[0].lower() if early else None, halt=halt, rdy=rdy, nmi=nmi, an=(an0, an1)))
         if data != '--':
             reg = {0: REGISTERS[int(cycle) // 5 % 4], 1: 'vcount', 2: 'nmist'}[reads]
             if reg == 'nmist':
@@ -78,6 +78,10 @@ def load(path, reads):
                 rows[-1]['nmist'], rows[-1]['nmist_low'] = bits[:3], bits[3:]
             else:
                 rows[-1][reg] = data.lower()
+    rows[-1].pop('next')
+    for r, after in zip(rows, rows[1:]):
+        if r['next'] is None:  # the reference doesn't tell it. It is the address that it has in the next cycle
+            r['next'] = after['bus'][1:] if after['bus'][0] == 'D' else '-'
     an = [a for r in rows for a in r['an']]
     for i, r in enumerate(rows):
         r['an_all'] = an
@@ -93,7 +97,7 @@ def compare(ref, dut):
         if i < first:
             continue
         for f in FIELDS[:-1]:
-            if f == 'bus' and 'x' in d[f]:  # the character name comes from a place in the line buffer that was never written
+            if f in ('bus', 'next') and 'x' in d.get(f, ''):  # the character name comes from a place in the line buffer that was never written
                 continue
             if f in r and f in d and r[f] != d[f]:  # a read that only one of them allows is in the bus differences
                 diff[f].append((i, 0, r[f], d[f]))
@@ -139,7 +143,9 @@ FAULTS = [
     ('WSYNC ends a cycle late', r'when X"D2" =>', 'when X"D0" =>', 'wsync', 'rdy'),
     ('odd HSCROL is ignored', r"hscrol_odd_delayed='1' and", "hscrol_reg(0)='U' and", 'hscrol_01', 'an'),
     ('DLI never comes', r'dli_enabled_next <= instruction_reg\(7\)', "dli_enabled_next <= '0'", 'dli', 'nmi'),
+    ('the next address comes a cycle late', r'next_dma_address <= dma_early_address_reg', 'next_dma_address <= dma_address_reg', 'dli', 'next'),
     ('VCOUNT counts two cycles early', r'when X"DE" =>', 'when X"DA" =>', 'ntsc', 'vcount'),
+    ('HALT comes a cycle late', r"'0'&refresh_early_reg&halt_dma_reg", "'0'&refresh_fetch_reg&dma_fetch_reg", 'dli', 'halt'),
 ]
 
 

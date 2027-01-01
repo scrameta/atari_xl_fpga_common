@@ -86,6 +86,7 @@ module ref_tb;
 	reg own_antic = 1'b0, own_refresh = 1'b0, reading = 1'b0;
 	reg [15:0] seen_addr = '0;
 	reg [2:0] an0 = '0, an1 = '0;
+	reg halt0 = 1'b1, halt1 = 1'b1;
 	reg [1:0] which;
 
 	always @(posedge clk_double) begin
@@ -97,8 +98,9 @@ module ref_tb;
 		if (phi2_falls) begin // the signals as the 6502 sees them at the end of the cycle
 			t <= 0;
 			if (cycle >= 0) begin
-				$fwrite(f_trace, "%0d %0d %0d %s %h %b %b %b %b ", cycle, dut.vCntr, dut.hCntr,
-					own_refresh ? "R" : own_antic ? "D" : "C", seen_addr, rdy, nmi_n, an0, an1);
+				$fwrite(f_trace, "%0d %0d %0d %s %h %b %b %b %b %s ", cycle, dut.vCntr, dut.hCntr,
+					own_refresh ? "R" : own_antic ? "D" : "C", seen_addr, rdy, nmi_n, an0, an1,
+					halt0 == halt1 ? (halt0 ? "1" : "0") : "?");
 				if (reading) $fwrite(f_trace, "%h\n", d); else $fwrite(f_trace, "--\n");
 				cycle = cycle + 1;
 			end
@@ -150,6 +152,8 @@ module ref_tb;
 		end
 		if (t == 24) an0 = an;
 		if (t == 72) an1 = an;
+		if (t == 12) halt0 = halt_n;
+		if (t == 88) halt1 = halt_n;
 		if (t == 60) begin
 			seen_addr = a;
 			if (cpu_write) begin

@@ -24,6 +24,7 @@ PORT
 	medium_dma : in std_logic;
 	fast_dma : in std_logic;
 	
+	dma_clock_out_early : out std_logic;
 	dma_clock_out_0 : out std_logic;
 	dma_clock_out_1 : out std_logic;
 	dma_clock_out_2 : out std_logic;
@@ -65,6 +66,7 @@ BEGIN
 	end process;
 	
 	-- output
+	dma_clock_out_early <= (playfield_start or dma_shiftreg_reg(7)) and not(vblank) and enable_dma; -- a cycle before the first one
 	dma_clock_out_0 <= dma_shiftreg_reg(6) and enable_dma;
 	dma_clock_out_1 <= dma_shiftreg_reg(5) and enable_dma;
 	dma_clock_out_2 <= dma_shiftreg_reg(4) and enable_dma;
