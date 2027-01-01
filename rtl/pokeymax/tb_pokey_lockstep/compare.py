@@ -32,6 +32,13 @@ class Stim:
         s.start.append(s.n)
         s.wr(15, skctl)
 
+    def warmup(s):
+        """power-up state does not count: run the timers, two pot scans and a byte through SEROUT first"""
+        s.episode(skctl=0x27, audctl=0x28); s.start.clear()
+        for a in (4, 0, 2): s.wr(a, 4)
+        s.wr(9, 0); s.wr(13, 0xFF)
+        for i in range(2): s.wr(11, 0); s.run(300)
+
 def audio(s, ep):
     R = s.r
     for e in range(ep):
@@ -155,15 +162,30 @@ def split(line):
         return x
     return f(a[0], a[2], a[3], a[4], 1), f(b[0], b[1], b[2], b[3], 0), o, a[1]
 
+def align(T):
+    """The core may put out its audio a constant cycle later than the chip, which nobody can hear:
+    compare it at whichever delay, 0 or 1, fits best. Differences of a single cycle count as equal."""
+    A = [[a[k] for a, b, o, n in T] for k in AUD]; B = [[b[k] for a, b, o, n in T] for k in AUD]
+    def bad(lag):
+        out = []
+        for x, y in zip(A, B):
+            d = [p != q for p, q in zip(x, y[lag:] + y[-1:] * lag)]
+            out.append([d[i] and (d[i - 1] or d[i + 1]) if 0 < i < len(d) - 1 else False for i in range(len(d))])
+        return out
+    D, lag = min(((bad(l), l) for l in (0, 1)), key=lambda t: sum(map(sum, t[0])))
+    for k, x, y, d in zip(AUD, A, B, D):
+        for i, t in enumerate(T): t[1][k] = (y[i + lag] if i + lag < len(y) and y[i + lag] != x[i] else '?') if d[i] else x[i]
+    return T, lag
+
 def main():
     w, g = sys.argv[1], sys.argv[2]; seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     fn, ep = GROUPS[g]; ep = int(sys.argv[4]) if len(sys.argv) > 4 else ep
-    s = Stim(seed); fn(s, ep); base = f"{w}/{g}.{seed}"
+    s = Stim(seed); s.warmup(); fn(s, ep); base = f"{w}/{g}.{seed}"
     open(base + '.stim', 'w').write('\n'.join(s.l) + '\n')
     subprocess.run(['ghdl', '--elab-run', '--std=08', '-fsynopsys', '-frelaxed', f'--workdir={w}', 'tb_pokey_lockstep', f'-gstim={base}.stim',
                     f'-gtrace={base}.trace', '--ieee-asserts=disable'], check=True, stdout=subprocess.DEVNULL)
-    T = [split(l) for l in open(base + '.trace')]
-    first = collections.defaultdict(list); total = collections.Counter(); cmpd = collections.Counter()
+    T, lag = align([split(l) for l in open(base + '.trace')])
+    first = collections.defaultdict(list); total = collections.Counter(); run = collections.Counter(); longest = collections.Counter(); cmpd = collections.Counter()
     st = s.start + [len(T)]
     for e in range(len(s.start)):
         seen = set()
@@ -172,11 +194,12 @@ def main():
             for k in a:
                 if k == 'scan': continue
                 cmpd[k] += 1
-                if a[k] != b[k]:
-                    total[k] += 1
+                if a[k] == b[k]: run[k] = 0
+                else:
+                    total[k] += 1; run[k] += 1; longest[k] = max(longest[k], run[k])
                     if k not in seen: seen.add(k); first[k].append((e, i, a[k], b[k]))
-    print(f"{g} seed {seed}: {len(T)} cycles, {len(s.start)} episodes")
+    print(f"{g} seed {seed}: {len(T)} cycles, {len(s.start)} episodes, core audio {lag} cycle(s) later")
     for k in sorted(first):
-        print(f"  {k}: differs in {total[k]} of {cmpd[k]}, in {len(first[k])} episodes; first (episode, cycle, chip, core): {first[k][:4]}")
+        print(f"  {k}: differs in {total[k]} of {cmpd[k]}, at most {longest[k]} in a row, in {len(first[k])} episodes; first (episode, cycle, chip, core): {first[k][:4]}")
     if not first: print("  no difference")
 if __name__ == '__main__': main()

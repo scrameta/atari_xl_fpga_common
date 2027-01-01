@@ -467,6 +467,8 @@ ARCHITECTURE vhdl OF pokey IS
 	
 	signal pot_reset_next : std_logic; -- '1' = no scan in progress
 	signal pot_reset_reg : std_logic;
+	signal pot_start_next : std_logic_vector(1 downto 0);
+	signal pot_start_reg : std_logic_vector(1 downto 0); -- first cycles of a scan
 
 	signal potgo_pending_next : std_logic;
 	signal potgo_pending_reg : std_logic;
@@ -567,6 +569,7 @@ BEGIN
 			pot_counter_reg <= (others=>'0');
 			
 			pot_reset_reg <= '1';
+			pot_start_reg <= (others=>'0');
 			potgo_pending_reg <= '0';
 			pot_stop_reg <= '0';
 			pot_counter_prev_reg <= (others=>'0');
@@ -660,6 +663,7 @@ BEGIN
 			pot_counter_reg <= pot_counter_next;
 			
 			pot_reset_reg <= pot_reset_next;
+			pot_start_reg <= pot_start_next;
 			potgo_pending_reg <= potgo_pending_next;
 			pot_stop_reg <= pot_stop_next;
 			pot_counter_prev_reg <= pot_counter_prev_next;
@@ -1545,7 +1549,7 @@ end generate;
 	-- * A live POTn read on the cycle it changes returns old AND new (the
 	--   "transitional" values in AHRM 5.9 "Reading live counters").
 	-- * Dump transistors are on only in slow mode with no scan in progress.
-	process(potgo_write, potgo_pending_reg, pot_reset_reg, pot_stop_reg, pot_counter_reg, pot_in, enable_15_pot, enable_179, skctl_reg, pot0_reg, pot1_reg, pot2_reg, pot3_reg, pot4_reg, pot5_reg, pot6_reg, pot7_reg, pot_counter_prev_reg, pot_updated_reg)
+	process(potgo_write, potgo_pending_reg, pot_reset_reg, pot_start_reg, pot_stop_reg, pot_counter_reg, pot_in, enable_15_pot, enable_179, skctl_reg, pot0_reg, pot1_reg, pot2_reg, pot3_reg, pot4_reg, pot5_reg, pot6_reg, pot7_reg, pot_counter_prev_reg, pot_updated_reg)
 		variable count : std_logic_vector(7 downto 0);
 		variable latch : std_logic_vector(7 downto 0);
 	begin
@@ -1559,6 +1563,7 @@ end generate;
 		pot7_next <= pot7_reg;
 
 		pot_reset_next <= pot_reset_reg;
+		pot_start_next <= pot_start_reg;
 		pot_stop_next <= pot_stop_reg;
 		potgo_pending_next <= potgo_pending_reg or potgo_write;
 		pot_counter_next <= pot_counter_reg;
@@ -1571,14 +1576,20 @@ end generate;
 		if (enable_179 = '1') then
 			pot_counter_prev_next <= pot_counter_reg;
 			pot_updated_next <= (others=>'0');
+			pot_start_next <= pot_start_reg(0) & '0';
 
 			if (potgo_pending_reg = '1') then
-				-- counter cleared in the cycle after the POTGO write
+				-- counter cleared in the cycle after the POTGO write. Unless a scan was in
+				-- progress the latches only follow it two cycles later, so an input that is
+				-- already high then keeps its old value.
+				pot_start_next <= pot_start_reg(0) & pot_reset_reg;
+				if (pot_reset_reg = '0') then
+					latch := not(pot_in);
+				end if;
 				potgo_pending_next <= potgo_write;
 				count := (others=>'0');
 				pot_reset_next <= '0';
 				pot_stop_next <= '0';
-				latch := not(pot_in);
 			elsif (pot_reset_reg = '0') then
 				if (pot_stop_reg = '1') then
 					pot_reset_next <= '1'; -- scan over: ALLPOT forced to $00
@@ -1589,7 +1600,9 @@ end generate;
 					if (pot_counter_reg = X"E4") then -- 228, seen one cycle late
 						pot_stop_next <= '1';
 					end if;
-					latch := not(pot_in);
+					if (pot_start_reg = "00") then
+						latch := not(pot_in);
+					end if;
 				end if;
 			end if;
 
