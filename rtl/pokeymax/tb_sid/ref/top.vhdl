@@ -996,6 +996,7 @@ decode_addr1 : entity work.complete_address_decoder
 		CLK => clk,
 		RESET_N => reset_n,		
 
+		SIDTYPE => sidtype,
 		DIRECT => channel_directsum,
 
 		FILTER_LP => filter_lp,
