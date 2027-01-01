@@ -3,7 +3,7 @@
 What `run.py` shows. Cycle 0 of a line is the missile DMA, and a colour clock is half a cycle. "Measured" is from the two simulations, and
 "cause" is from reading `antic.vhdl`. Nothing was synthesised.
 
-85 of the 115 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
+87 of the 116 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
 WSYNC, CHBASE, the light pen, both vertical syncs, CHACTL, PMBASE, DLISTL and HALT. The others change DMACTL or HSCROL inside the line.
 
 ## Still different
@@ -32,7 +32,7 @@ WSYNC, CHBASE, the light pen, both vertical syncs, CHACTL, PMBASE, DLISTL and HA
 | CHBASE worked a cycle late | | `probe_2_chbase`, `mid_chbase_*` |
 | NMIST bits 4-0 read 0 | They read 1. Mark's real machine gives a steady 31 for `PRINT PEEK(54287)` | any |
 | NMIRES in cycle 8 didn't clear NMIST | It does | `mid_nmires` |
-| NTSC vertical sync was in lines 255-257 | 251-253. Both syncs begin 3 cycles after VCOUNT changes | `ntsc`, `vsync_hires*` |
+| NTSC vertical sync was in lines 255-257 | 251-253. Both syncs begin 3 cycles after VCOUNT changes | `ntsc`, `vsync_hires*`, `interlace_ntsc` |
 | The light pen position followed the input while it was low, and PENH was 12 lower | Taken once, when it goes low | `light_pen*` |
 | AN0 in the horizontal blank changed 1.5 cycles early at a mode change | | nearly all |
 | DMA was decided when it began. There was no early HALT, and a write in the cycle before still changed it | Decided a cycle earlier, and HALT goes out then. See below | `halt` in all, `probe_*_to_off`, `mid_pmg`, `mid_pmbase`, `mid_dlistl`, `mid_chactl_*` |
