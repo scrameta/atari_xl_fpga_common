@@ -72,7 +72,7 @@ begin
 	process(clk,reset_n)
 	begin
 		if (reset_n = '0') then
-			bincnt_reg <= (others=>'0');
+			bincnt_reg <= (others=>'1');
 			break_pressed_reg <= '0';
 			shift_pressed_reg <= '0';
 			control_pressed_reg <= '0';
@@ -192,7 +192,7 @@ begin
 		-- die: kbScanDis presets the state latches and resets the counter).
 		if (scan_enable = '0') then
 			state_next <= state_wait_key;
-			bincnt_next <= (others=>'0');
+			bincnt_next <= (others=>'1'); -- so key code 0 is the first one checked
 			key_held_next <= '0';
 		end if;
 
