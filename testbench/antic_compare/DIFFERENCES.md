@@ -3,17 +3,17 @@
 What `run.py` shows. Cycle 0 of a line is the missile DMA, and a colour clock is half a cycle. "Measured" is from the two simulations, and
 "cause" is from reading `antic.vhdl`. Nothing was synthesised.
 
-87 of the 116 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
+89 of the 120 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
 WSYNC, CHBASE, the light pen, both vertical syncs, CHACTL, PMBASE, DLISTL and HALT. The others change DMACTL or HSCROL inside the line.
 
 ## Still different
 
 | | Difference | Who sees it | Scenario |
 |---|---|---|---|
-| 2 | DMA that runs into the next line | Tricks that break the DMA clock with HSCROL or DMACTL | `probe_*_hscrol_*`, `mid_hscrol_*`, `mid_dmactl_*`, `width_0_bands` |
+| 2 | The DMA clock after a write that breaks it | Tricks with HSCROL or DMACTL inside a line | `probe_*_hscrol_*`, `mid_hscrol_*`, `mid_dmactl_*`, `width_0_bands` |
 
-**2.** Measured: when the DMA clock isn't stopped and meets another DMA, the address in the reference is the OR of both, and the display list then reads rubbish.
-`antic.vhdl` also goes wrong, in its own way. Most of the differences in these scenes come after the first one.
+**2.** Measured: such a write can leave a DMA clock that never stops, or more than one. `antic.vhdl` doesn't always have the same ones running afterwards.
+Most of the differences in these scenes come after the first one. Two DMAs that meet are as in the reference now, see below.
 
 ## Changed in antic.vhdl
 
@@ -37,7 +37,12 @@ WSYNC, CHBASE, the light pen, both vertical syncs, CHACTL, PMBASE, DLISTL and HA
 | AN0 in the horizontal blank changed 1.5 cycles early at a mode change | | nearly all |
 | DMA was decided when it began. There was no early HALT, and a write in the cycle before still changed it | Decided a cycle earlier, and HALT goes out then. See below | `halt` in all, `probe_*_to_off`, `mid_pmg`, `mid_pmbase`, `mid_dlistl`, `mid_chactl_*` |
 
+| Two DMAs in one cycle: one address was lost, and its data | The address is the OR of both, and each gets the byte | `width_0_turmoil_77` |
+| The line buffer's counter started with the playfield's DMA, and ran on without an end | It is held at the start in cycles 0 to 7 of every line, and has 63 values for the 48 bytes | `width_0_turmoil_77` |
+
 Width 0 is how Turmoil and Spider City keep the playfield off (commit 51d86a9). `width_0` and `width_0_bands` have that, with player DMA.
+Turmoil writes it in cycle 77 of a line with HSCROL, so its DMA clock runs until the playfield is back, 159 lines later, and into the line after. There it meets
+the two address bytes of the display list. `width_0_turmoil_77` has this.
 
 ## The early HALT
 
