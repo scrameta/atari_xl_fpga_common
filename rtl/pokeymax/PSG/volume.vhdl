@@ -8,6 +8,7 @@
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use IEEE.STD_LOGIC_MISC.all;
 
 ENTITY PSG_volume IS
 PORT 
@@ -53,7 +54,8 @@ BEGIN
 
 		channelext := (others=>channel);
 		if (fixed(4)='0') then --fixed
-			vol_new := fixed(3 downto 0)&fixed(0) and channelext;
+			-- volume n is level 2n+1 of the envelope's 32, so all steps are about 3dB. 0 is off
+			vol_new := (fixed(3 downto 0)&or_reduce(fixed(3 downto 0))) and channelext;
 		else
 			vol_new := envelope and channelext;
 		end if;

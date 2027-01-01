@@ -39,8 +39,12 @@ PORT
 END PSG_volume_profile;
 
 ARCHITECTURE vhdl OF PSG_volume_profile IS
-	signal acc_reg: unsigned(17 downto 0);
-	signal acc_next: unsigned(17 downto 0);
+	signal acc_reg: unsigned(18 downto 0); -- 6 channels in mono
+	signal acc_next: unsigned(18 downto 0);
+	signal acc_sat: unsigned(15 downto 0);
+
+	signal changed_reg: std_logic; -- a change that no update has started for yet
+	signal changed_next: std_logic;
 	
 	signal vol_1_reg: unsigned(15 downto 0);
 	signal vol_1_next: unsigned(15 downto 0);
@@ -117,18 +121,20 @@ BEGIN
 			channelsel_reg <= "100000";
 			acc_reg <= (others=>'0');
 			state_reg <= state_idle;
+			changed_reg <= '0';
 		elsif (clk'event and clk='1') then
 			vol_1_reg <= vol_1_next;
 			vol_2_reg <= vol_2_next;
 			channelsel_reg <= channelsel_next;
 			acc_reg <= acc_next;
 			state_reg <= state_next;
+			changed_reg <= changed_next;
 		end if;
 	end process;
 	
 	-- next state
 	-- channel in->compute->result->store->add
-	process(state_reg, acc_reg, channelsel_reg, ready, volume,channel_mask_1,channel_mask_2, mask, channel_1_changed,channel_2_changed)
+	process(state_reg, acc_reg, channelsel_reg, ready, volume,channel_mask_1,channel_mask_2, mask, channel_1_changed,channel_2_changed,changed_reg)
 		variable start : std_logic;
 		variable inc : std_logic;
 		variable active : std_logic;
@@ -138,6 +144,7 @@ BEGIN
 		acc_next <= acc_reg;
 		channelsel_next <= channelsel_reg;
 		outputdev_mux <= '0';
+		changed_next <= changed_reg or channel_1_changed or channel_2_changed;
 
 		start := '0';
 		inc := '0';
@@ -149,7 +156,8 @@ BEGIN
 
 		case state_reg is
 			when state_idle =>
-				if ((channel_1_changed or channel_2_changed)='1') then
+				if ((changed_reg or channel_1_changed or channel_2_changed)='1') then
+					changed_next <= '0';
 					state_next <= state_update1_request;
 					start := '1';
 				end if;
@@ -222,7 +230,9 @@ BEGIN
 
 	end process;	
 
-	process(outputdev_mux,vol_1_reg,vol_2_reg,store,acc_reg,channel_mask_1,channel_mask_2)
+	acc_sat <= (others=>'1') when acc_reg(18)='1' else acc_reg(17 downto 2);
+
+	process(outputdev_mux,vol_1_reg,vol_2_reg,store,acc_sat,channel_mask_1,channel_mask_2)
 	begin
 		mask <= (others=>'0');
 		vol_1_next <= vol_1_reg;
@@ -231,12 +241,12 @@ BEGIN
 		if (outputdev_mux='1') then
 			mask <= channel_mask_1;
 			if (store='1') then
-				vol_1_next <= acc_reg(17 downto 2);
+				vol_1_next <= acc_sat;
 			end if;
 		else
 			mask <= channel_mask_2;
 			if (store='1') then
-				vol_2_next <= acc_reg(17 downto 2);
+				vol_2_next <= acc_sat;
 			end if;
 		end if;
 	end process;
