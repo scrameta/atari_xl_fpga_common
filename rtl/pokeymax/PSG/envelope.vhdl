@@ -8,6 +8,7 @@
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use IEEE.STD_LOGIC_MISC.all;
 
 ENTITY PSG_envelope IS
 PORT 
@@ -33,6 +34,7 @@ ARCHITECTURE vhdl OF PSG_envelope IS
 	signal count_next: unsigned(5 downto 0);
 
 	signal envelope_tick: std_logic;
+	signal restart_reg: std_logic;
 BEGIN
 	-- register
 	process(clk, reset_n)
@@ -40,9 +42,11 @@ BEGIN
 		if (reset_n = '0') then
 			count_reg <= (others=>'0');
 			envelope_reg <= (others=>'0');
+			restart_reg <= '1';
 		elsif (clk'event and clk='1') then
 			count_reg <= count_next;
 			envelope_reg <= envelope_next;
+			restart_reg <= count_reset; -- SHAPE has the new shape one clock after COUNT_RESET
 		end if;
 	end process;
 
@@ -65,7 +69,7 @@ BEGIN
 	);	
 	
 	-- next state
-	process(count_reg,shape,envelope_reg,envelope_tick,count_reset)
+	process(count_reg,shape,envelope_reg,envelope_tick,restart_reg,count_reset)
 		variable continue : std_logic;
 		variable attack : std_logic;
 		variable alternate : std_logic;
@@ -84,7 +88,8 @@ BEGIN
 		if (count_reset='1') then
 			count_next <= (others=>'0');
 		else
-			if (envelope_tick='1') then
+			-- a write to the shape shows the first step at once, as on the AY-3-8910's die, not after a period
+			if ((envelope_tick or restart_reg)='1') then
 				count_next <= count_reg+1;
 				if ((hold and count_reg(5))='1') then
 					envelope_next <= (others=>alternate xor attack);
@@ -105,6 +110,7 @@ BEGIN
 	end process;
 		
 	-- output
-	envelope <= envelope_reg(4 downto 1)&(envelope_reg(0) and STEP32); 
+	-- 16 step: the same levels as the fixed volumes, see volume.vhdl
+	envelope <= envelope_reg(4 downto 1)&((envelope_reg(0) and STEP32) or (or_reduce(envelope_reg(4 downto 1)) and not(STEP32)));
 		
 END vhdl;
