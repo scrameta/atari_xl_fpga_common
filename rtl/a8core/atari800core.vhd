@@ -43,6 +43,7 @@ ENTITY atari800core IS
 		pokeymax_settings_store : integer := 0; -- 1:pokeycfg can store the settings, see pokeymax_settings_store
 		save_logic : integer := 0; -- 1:small register files in MLABs and a table in one more block RAM, for a nearly full Cyclone V
 		internal_ram : integer := 0; 
+		ram_address_width : integer := 19; -- of RAM_ADDR: 19=512K, up to 21=2MB. internal_ram says how much of it holds RAM banks
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
 		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
@@ -206,7 +207,7 @@ ENTITY atari800core IS
 		SAMPLE_RAM_READY : IN STD_LOGIC := '0'; -- one clock, with the read data
 		SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS=>'0');
 
-		RAM_ADDR : OUT STD_LOGIC_VECTOR(18 DOWNTO 0);
+		RAM_ADDR : OUT STD_LOGIC_VECTOR(ram_address_width-1 DOWNTO 0);
 		RAM_DO : IN STD_LOGIC_VECTOR(15 DOWNTO 0);
 		RAM_REQUEST : OUT STD_LOGIC;
 		RAM_REQUEST_COMPLETE : IN STD_LOGIC;
@@ -781,7 +782,7 @@ PORT MAP(CLK => CLK,
 		 PORTB_OUT => PORTB_OUT_INT);
 
 mmu1 : entity work.address_decoder
-GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, covox => covox)
+GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width, covox => covox)
 PORT MAP(CLK => CLK,
 		 CPU_FETCH => CPU_FETCH,
 		 CPU_WRITE_N => R_W_N,

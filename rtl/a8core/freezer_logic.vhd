@@ -283,7 +283,7 @@ begin
 	elsif (output.dout_enable) then
 		access_type <= access_type_data;
 		d_out <= output.dout;
-		request_complete <= request;
+		request_complete <= '1'; -- at once. Not from request, as that is late
 	elsif (output.rom_access) then
 		access_type <= access_type_rom;
 	elsif (output.ram_access) then
