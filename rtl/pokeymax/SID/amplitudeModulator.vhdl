@@ -48,7 +48,9 @@ ARCHITECTURE vhdl OF SID_amplitudeModulator IS
 	-- with the full scale kept. What is left is 1/3 (envelope) and 1/4 (wave) of it.
 	-- The first of the envelope is really 1, but then a voice that has ended isn't silent.
 	-- The 8580's are even. To leave this out: wave_next <= unsigned(wave), envelope_next <= unsigned(envelope)
-	-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/6581-DACs, the 2.2 is from reSIDfp's Dac.cpp
+	-- The 2.2 is from reSIDfp's Dac.cpp, to fit the output. The decap has the missing resistor but makes it 2.02,
+	-- nearly even. To measure a real one: investigation/envdac/README.md
+	-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/6581-DACs
 	type wave_dac_type is array(0 to 15) of integer range -64 to 63;
 	constant wave_dac : wave_dac_type := (17,34,33,49,16,32,32,48,-48,-32,-32,-16,-49,-33,-34,-17);
 	type envelope_dac_type is array(0 to 15) of integer range -4 to 3;
