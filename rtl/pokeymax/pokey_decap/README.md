@@ -19,7 +19,7 @@ reverse engineered from the die. The PDF is not in this repository.
 | `pokey_decap_pkg.vhdl` | Gate and pass transistor primitives |
 | `extract/` | The scripts that made the sheets from the PDF's vector data |
 
-Test: `../tb_pokey_decap/run.sh`. To make the sheets again:
+Test: `../tb_pokey_decap/run.sh`. Comparison with `pokey.vhdl`: `../tb_pokey_lockstep`. To make the sheets again:
 `extract/regenerate.sh PokeyReSchem-13.pdf`. Do not edit them by hand.
 
 ## Reading the sheets
