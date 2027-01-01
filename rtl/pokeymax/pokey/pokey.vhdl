@@ -82,18 +82,6 @@ ARCHITECTURE vhdl OF pokey IS
 	);
 	END component;
 
-	component syncreset_enable_divider IS
-	generic(COUNT : natural := 1; RESETCOUNT : natural := 0);
-	PORT 
-	( 
-		CLK : IN STD_LOGIC;
-		syncreset : in std_logic;
-		reset_n : in std_logic;
-		ENABLE_IN : IN STD_LOGIC;
-		
-		ENABLE_OUT : OUT STD_LOGIC
-	);
-	END component;
 	
 	component pokey_poly_17_9 IS
 	PORT 
@@ -230,7 +218,22 @@ ARCHITECTURE vhdl OF pokey IS
 	end component;
 	
 	--signal enable_179 : std_logic;
-	signal enable_64 : std_logic;
+	signal enable_audio : std_logic;  -- 64KHz or 15KHz, for the timers
+	signal enable_15_pot : std_logic; -- one cycle before enable_15
+	signal div_64_next : std_logic_vector(4 downto 0);
+	signal div_64_reg : std_logic_vector(4 downto 0);
+	signal div_64_match : std_logic;
+	signal div_15_next : std_logic_vector(6 downto 0);
+	signal div_15_reg : std_logic_vector(6 downto 0);
+	signal div_15_match : std_logic;
+	signal tick_64_next : std_logic;
+	signal tick_64_reg : std_logic;
+	signal tick_15_next : std_logic;
+	signal tick_15_reg : std_logic;
+	signal tick_15_late_next : std_logic;
+	signal tick_15_late_reg : std_logic;
+	signal tick_audio_next : std_logic;
+	signal tick_audio_reg : std_logic;
 	signal enable_15 : std_logic;
 
 	signal audf0_delayed_reg : std_logic_vector(7 downto 0);
@@ -561,6 +564,13 @@ BEGIN
 			pot_counter_prev_reg <= (others=>'0');
 			pot_updated_reg <= (others=>'0');
 
+			div_64_reg <= (others=>'1');
+			div_15_reg <= (others=>'0');
+			tick_64_reg <= '0';
+			tick_15_reg <= '0';
+			tick_15_late_reg <= '0';
+			tick_audio_reg <= '0';
+
 			noise_4_reg <= (others=>'0');
 			noise_5_reg <= (others=>'0');
 			noise_large_reg <= (others=>'0');
@@ -647,6 +657,13 @@ BEGIN
 			pot_counter_prev_reg <= pot_counter_prev_next;
 			pot_updated_reg <= pot_updated_next;
 
+			div_64_reg <= div_64_next;
+			div_15_reg <= div_15_next;
+			tick_64_reg <= tick_64_next;
+			tick_15_reg <= tick_15_next;
+			tick_15_late_reg <= tick_15_late_next;
+			tick_audio_reg <= tick_audio_next;
+
 			noise_4_reg <= noise_4_next;
 			noise_5_reg <= noise_5_next;
 			noise_large_reg <= noise_large_next;
@@ -661,19 +678,12 @@ BEGIN
 		port map (addr_in=>addr, addr_decoded=>addr_decoded);
 	
 	-- clock selection
-	process(enable_64,enable_15,enable_179,audctl_delayed_reg,audf0_pulse,audf2_pulse)
+	process(enable_audio,enable_179,audctl_delayed_reg,audf0_pulse,audf2_pulse)
 	begin
-		audf0_enable <= enable_64;
-		audf1_enable <= enable_64;
-		audf2_enable <= enable_64;
-		audf3_enable <= enable_64;		
-		
-		if (audctl_delayed_reg(0) = '1') then
-			audf0_enable <= enable_15;
-			audf1_enable <= enable_15;
-			audf2_enable <= enable_15;
-			audf3_enable <= enable_15;
-		end if;
+		audf0_enable <= enable_audio;
+		audf1_enable <= enable_audio;
+		audf2_enable <= enable_audio;
+		audf3_enable <= enable_audio;
 
 		if (audctl_delayed_reg(6) = '1') then
 			audf0_enable <= enable_179;
@@ -1063,15 +1073,36 @@ BEGIN
 	--	generic map (COUNT=>14)
 	--	port map(clk=>clk,reset_n=>reset_n,enable_in=>'1',enable_out=>enable_179);		
 		
-	-- resetcount 6/33
-	enable_64_div : syncreset_enable_divider
-		generic map (COUNT=>28,RESETCOUNT=>7) -- 28-22
-		port map(clk=>clk,syncreset=>initmode,reset_n=>reset_n,enable_in=>enable_179,enable_out=>enable_64);
-		
-	enable_15_div : syncreset_enable_divider
-		generic map (COUNT=>114,RESETCOUNT=>34) -- 114-81
-		port map(clk=>clk,syncreset=>initmode,reset_n=>reset_n,enable_in=>enable_179,enable_out=>enable_15);
-		
+	-- The 64KHz and 15KHz dividers are shift registers on the die (sheet 3). Init feeds their
+	-- inputs, so it takes 5 and 7 cycles to clear them, and a shorter one leaves another
+	-- phase. 28 and 114 cycles: the decoded state is also fed back, which skips states.
+	div_64_match <= '1' when div_64_reg = "00010" else '0'; -- bit 0 is the first stage
+	div_15_match <= '1' when div_15_reg = "1001001" else '0';
+	process(enable_179, div_64_reg, div_15_reg, div_64_match, div_15_match, initmode, tick_64_reg, tick_15_reg, tick_15_late_reg, tick_audio_reg, audctl_delayed_reg)
+	begin
+		div_64_next <= div_64_reg;
+		div_15_next <= div_15_reg;
+		tick_64_next <= tick_64_reg;
+		tick_15_next <= tick_15_reg;
+		tick_15_late_next <= tick_15_late_reg;
+		tick_audio_next <= tick_audio_reg;
+		if (enable_179 = '1') then
+			div_64_next <= div_64_reg(3 downto 0)&((div_64_reg(2) xor div_64_reg(4)) or div_64_match or initmode);
+			div_15_next <= div_15_reg(5 downto 0)&(((div_15_reg(5) xnor div_15_reg(6)) or div_15_match) and not(initmode));
+			tick_64_next <= div_64_match;
+			tick_15_next <= div_15_match;
+			tick_15_late_next <= tick_15_reg;
+			-- AUDCTL bit 0 selects the tick for the timers one cycle before it reaches them
+			tick_audio_next <= tick_64_reg;
+			if (audctl_delayed_reg(0) = '1') then
+				tick_audio_next <= tick_15_reg;
+			end if;
+		end if;
+	end process;
+	enable_audio <= tick_audio_reg and enable_179;
+	enable_15 <= tick_15_late_reg and enable_179;
+	enable_15_pot <= tick_15_reg and enable_179;
+
 	-- Instantiate pokey noise circuits (lfsr)
 	initmode <= skctl_next(1) nor skctl_next(0);
 	poly_17_19_lfsr : pokey_poly_17_9
