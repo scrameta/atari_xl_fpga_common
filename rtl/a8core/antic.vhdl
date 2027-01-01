@@ -56,6 +56,7 @@ PORT
 
 	-- next cycle
 	next_cycle_type : out STD_LOGIC_VECTOR(2 downto 0); --000=cpu,001=dma,010=refresh. From the start of the cycle before. ANTIC's HALT pin is low when it isn't 000. WSYNC is in antic_ready
+	next_dma_address : out std_logic_vector(15 downto 0); -- address of the next cycle, when next_cycle_type is 001. From the start of the cycle before, as next_cycle_type
 
 	-- used to throttle in vblank mode
 	vblank_out : out std_logic;
@@ -1884,6 +1885,7 @@ BEGIN
 	vblank_out <= vblank_reg;
 
 	next_cycle_type <= '0'&refresh_early_reg&halt_dma_reg;
+	next_dma_address <= dma_early_address_reg;
 	
 END vhdl;
 
