@@ -47,7 +47,7 @@ In turbo this has not been checked for Antic.
 
 ![The Atari goes through one cache to port 0, and the others have their own ports](block-diagram.svg)
 
-The solid parts are written and simulated, but no core uses them yet. The controller's ports 1 to 3 exist and are tested with made-up traffic. What would connect to them is only a proposal.
+This is the EclaireXL v3 with VBXE. Without VBXE, and on tonnere where VBXE has its own SRAM, there are only the ports for the cache, the samples and the firmware. The 6502 reaches VBXE's memory (MEMAC) through port 0, beside the cache.
 
 **The controller** ([`sdram_multiport.vhdl`](../../rtl/components/sdram_multiport.vhdl)) has several ports and keeps one row open in each of the 4 banks. It still runs the SDRAM at exactly 2x the core clock, but decides everything on the core clock. Each core clock has room for two SDRAM commands:
 
@@ -72,7 +72,7 @@ Its parts are separate entities:
 - A hit answers in the next clock, like block RAM.
 - A miss fetches the wanted word first. The 6502 carries on while the rest of the line arrives behind it.
 - Writes go straight to SDRAM, and the 6502 does not wait for them unless the write before is still queued.
-- Antic, the ZPU and the 6502 all go through it, so they always see the same data.
+- Antic and the 6502 both go through it. The firmware has a port of its own, and the cache forgets what the firmware writes, so they all see the same data.
 
 **Refresh** still uses Antic's refresh cycles, when the 6502 is stopped anyway. If those are not enough it uses idle time or makes the other ports wait. It only makes the Atari wait when 12 are overdue.
 
@@ -84,7 +84,7 @@ Everything in this section is in the RTL. A core clock is 17.4 ns, and an Atari 
 
 ### The cache
 
-It is one cache for everything the address decoder sends to SDRAM: 6502 code and data, Antic's DMA and the ZPU. If it were only for the 6502, a write by the ZPU would leave old data in it.
+It is one cache for everything the address decoder sends to SDRAM: 6502 code and data, and Antic's DMA.
 
 | Property | Choice |
 | --- | --- |
@@ -98,7 +98,7 @@ It is one cache for everything the address decoder sends to SDRAM: 6502 code and
 
 - **During a fetch:** words of the new line can be used as they arrive, and hits elsewhere still answer. A second miss waits for the fetch to end.
 - **Writes:** the 6502 is told at once that a write is done. If that write is still waiting for the SDRAM, the next access waits behind it.
-- **Other ports:** the cache does not see what they write. VBXE and sample memory must never be read through it, so the 6502 has to reach them through ports 2 and 3.
+- **Other ports:** the cache does not see what they write, unless they say so on `FORGET`. Then it drops that address. The firmware's port [`sdram_firmware_port`](../../rtl/components/sdram_firmware_port.vhdl) does that: it writes, reads the same word back to know that the write is done, and then tells the cache. Only then the firmware's write is complete. VBXE and sample memory must never be read through it, so the 6502 has to reach them through ports 2 and 3.
 - **Registers and block RAM:** these never reach the cache, as the decoder answers them itself.
 - **Slower FPGAs:** with the generic `registered=1` the answer comes from registers, one core clock later. It cuts the path from the tags and data to the 6502. In simulation the 6502 then reaches 9.9x with 4KB of cache, and at 1x each bus cycle is still the same as with block RAM.
 
@@ -150,14 +150,15 @@ Each bank of the 32MB chip is 8MB, so today's whole memory map fits in one bank 
 
 | Port, highest priority first | Bank | Use |
 | --- | --- | --- |
-| 0: cache | 0 | 6502, Antic and ZPU, with today's 8MB map. Also MEMAC, their way into VBXE's memory |
+| 0: cache | 0 | 6502 and Antic, with today's 8MB map. Also MEMAC, their way into VBXE's memory |
 | 1: VBXE picture | 2 and 3 | Bursts of 16 bytes, read ahead of the beam |
 | 2: PokeyMAX samples | 1 | Its own bank, with room for up to 8MB instead of 64KB |
 | 3: VBXE blitter | 2 and 3 | Through a 4KB cache |
+| 4: firmware | 0 | The ZPU or STM32, in the same 8MB as port 0. Without a cache |
 
 VBXE gets two banks so a copy can often keep its source and destination rows open together.
 
-PokeyMAX's samples are connected on EclaireXL, through `sdram_byte_port` and the generic `sample_ram_port` of `atari800core`. This works on the board, playing and recording. Without VBXE they are on port 1. The 6502 still waits after it uses RAMDATA until that byte is written or read ahead, as before. With PokeyMAX playing 4 channels and running the copper, and no ANTIC or ZPU traffic, the slowest 6502 access in the simulation is complete in clock 11 of 32.
+PokeyMAX's samples are connected on EclaireXL, through `sdram_byte_port` and the generic `sample_ram_port` of `atari800core`. This works on the board, playing and recording. Without VBXE they are on port 1, and the firmware is on port 2. The 6502 still waits after it uses RAMDATA until that byte is written or read ahead, as before. With PokeyMAX playing 4 channels and running the copper, and no ANTIC or ZPU traffic, the slowest 6502 access in the simulation is complete in clock 11 of 32.
 
 ### VBXE
 

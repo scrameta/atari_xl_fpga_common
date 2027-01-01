@@ -49,7 +49,13 @@ architecture sim of tb_pokeymax_atari is
 	signal dma_read, dma_write32 : std_logic := '0';
 	signal dma_write_data : std_logic_vector(31 downto 0) := (others => '0');
 	signal ready_cpu, ready_antic, ready_dma : std_logic;
-	signal memory_data, write_data : std_logic_vector(31 downto 0);
+	signal memory_data, memory_cache_data, atari_wdata : byte;
+	signal dma_data, write_data : std_logic_vector(31 downto 0);
+	signal dma_window : std_logic_vector(30 downto 0);
+	signal a_dma_fetch, a_dma_write, a_dma_ready, a_request, a_write, a_complete : std_logic;
+	signal a_dma_addr : std_logic_vector(15 downto 0);
+	signal a_dma_wdata : byte;
+	signal a_addr : std_logic_vector(22 downto 0);
 	signal noise, noise_cpu : boolean := false;   -- antic and dma, 6502 to RAM
 
 	-- sdram
@@ -59,7 +65,7 @@ architecture sim of tb_pokeymax_atari is
 	signal sdram_request, sdram_write : std_logic;
 	signal sdram_complete : std_logic := '0';
 	signal sdram_do : std_logic_vector(31 downto 0) := (others => 'X');
-	signal width_8, width_32 : std_logic;
+	signal width_8, width_16, width_32 : std_logic;
 
 	signal mode_s : std_logic_vector(1 downto 0);
 	signal mode_now : natural := mode;
@@ -131,21 +137,34 @@ begin
 		CLK => clk, reset_n => reset_n,
 		CPU_ADDR => cpu_addr, CPU_FETCH => cpu_fetch, CPU_WRITE_N => cpu_write_n, CPU_WRITE_DATA => cpu_write_data,
 		ANTIC_ADDR => antic_addr, ANTIC_FETCH => antic_fetch,
-		DMA_ADDR => dma_addr, DMA_FETCH => dma_fetch, DMA_READ_ENABLE => dma_read, DMA_32BIT_WRITE_ENABLE => dma_write32,
-		DMA_16BIT_WRITE_ENABLE => '0', DMA_8BIT_WRITE_ENABLE => '0', DMA_WRITE_DATA => dma_write_data,
+		DMA_ADDR => a_dma_addr, DMA_FETCH => a_dma_fetch, DMA_WRITE_ENABLE => a_dma_write, DMA_WRITE_DATA => a_dma_wdata,
 		SAMPLE_RAM_REQUEST => sr_mmu_request, SAMPLE_RAM_URGENT => sr_urgent, SAMPLE_RAM_WRITE_ENABLE => sr_write,
 		SAMPLE_RAM_ADDR => sr_addr, SAMPLE_RAM_WRITE_DATA => sr_data, SAMPLE_RAM_READY => sr_mmu_ready,
 		ROM_DATA => x"00", GTIA_DATA => x"00", CACHE_GTIA_DATA => x"00", POKEY_DATA => pokey_do, CACHE_POKEY_DATA => cache_do,
-		ANTIC_DATA => x"00", CACHE_ANTIC_DATA => x"00", PIA_DATA => x"00", RAM_DATA => x"0000", PBI_DATA => x"00",
+		ANTIC_DATA => x"00", CACHE_ANTIC_DATA => x"00", PIA_DATA => x"00", RAM_DATA => x"00", PBI_DATA => x"00",
 		PBI_TAKEOVER => '0', RAM_REQUEST_COMPLETE => '1', ROM_REQUEST_COMPLETE => '1', PBI_REQUEST_COMPLETE => '1',
 		POKEY_REQUEST_COMPLETE => pokey_ack, COVOX_SWITCH => covox_s, PORTB => x"FF", rom_in_ram => '1', cart_select => "000000", ram_select => "000",
 		CART_RD5 => '0', PBI_MPD_N => '1',
-		MEMORY_DATA => memory_data, MEMORY_READY_ANTIC => ready_antic, MEMORY_READY_DMA => ready_dma, MEMORY_READY_CPU => ready_cpu,
+		MEMORY_DATA => memory_data, MEMORY_CACHE_DATA => memory_cache_data, MEMORY_READY_ANTIC => ready_antic, MEMORY_READY_DMA => a_dma_ready, MEMORY_READY_CPU => ready_cpu,
 		POKEY_REQUEST => pokey_request, POKEY_ADDR => pokey_addr, POKEY_WRITE_N => pokey_write_n,
-		WIDTH_8bit_ACCESS => width_8, WIDTH_32bit_ACCESS => width_32,
-		SDRAM_ADDR => sdram_addr, SDRAM_WRITE_EN => sdram_write, SDRAM_REQUEST => sdram_request,
-		SDRAM_REQUEST_COMPLETE => sdram_complete, SDRAM_DATA => sdram_do, WRITE_DATA => write_data,
+		SDRAM_ADDR => a_addr, SDRAM_WRITE_EN => a_write, SDRAM_REQUEST => a_request,
+		SDRAM_REQUEST_COMPLETE => a_complete, SDRAM_DATA => sdram_do(7 downto 0), WRITE_DATA => atari_wdata,
 		freezer_enable => '0', freezer_activate => '0');
+
+	dma_window <= work.firmware_address_pkg.zpu_address(dma_addr);
+	masters : entity work.memory_masters
+	port map (
+		CLK => clk, RESET_N => reset_n, DMA_FETCH => dma_fetch, DMA_ADDR => dma_window, DMA_READ_ENABLE => dma_read,
+		DMA_32BIT_WRITE_ENABLE => dma_write32, DMA_16BIT_WRITE_ENABLE => '0', DMA_8BIT_WRITE_ENABLE => '0', DMA_WRITE_DATA => dma_write_data,
+		MEMORY_READY_DMA => ready_dma, DMA_MEMORY_DATA => dma_data,
+		ATARI_WRITE_DATA => atari_wdata, ATARI_SDRAM_REQUEST => a_request, ATARI_SDRAM_WRITE_ENABLE => a_write, ATARI_SDRAM_ADDR => a_addr,
+		ATARI_SDRAM_COMPLETE => a_complete, ATARI_RAM_REQUEST => '0', ATARI_RAM_WRITE_ENABLE => '0', ATARI_RAM_ADDR => (others => '0'),
+		ATARI_ROM_REQUEST => '0', ATARI_ROM_WRITE_ENABLE => '0', ATARI_ROM_ADDR => (others => '0'),
+		ATARI_DMA_FETCH => a_dma_fetch, ATARI_DMA_ADDR => a_dma_addr, ATARI_DMA_WRITE_ENABLE => a_dma_write, ATARI_DMA_WRITE_DATA => a_dma_wdata,
+		ATARI_DMA_READY => a_dma_ready, ATARI_DATA => memory_data, ATARI_CACHE_DATA => memory_cache_data,
+		SDRAM_REQUEST => sdram_request, SDRAM_REQUEST_COMPLETE => sdram_complete, SDRAM_WRITE_ENABLE => sdram_write, SDRAM_ADDR => sdram_addr,
+		SDRAM_WRITE_DATA => write_data, SDRAM_WIDTH(0) => width_8, SDRAM_WIDTH(1) => width_16, SDRAM_WIDTH(2) => width_32, SDRAM_DATA => sdram_do,
+		RAM_REQUEST_COMPLETE => '1', RAM_DATA => x"0000", ROM_REQUEST_COMPLETE => '1', ROM_DATA => x"00");
 
 	dut : entity work.pokeymax_atari
 	generic map (cycle_length => cycle_length, pokeys => 2, enable_covox => 1, enable_psg => 1, enable_sample => 1,
@@ -153,7 +172,7 @@ begin
 		board => "TBENCH")
 	port map (
 		CLK => clk, RESET_N => reset_n, ENABLE_CYCLE => enable,
-		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => write_data(7 downto 0),
+		REQUEST => pokey_request, ADDR => pokey_addr, WRITE_N => pokey_write_n, DATA_IN => atari_wdata,
 		ACK => pokey_ack, DATA_OUT => pokey_do, CACHE_DATA_OUT => cache_do, IRQ_N => open,
 		PAL => '1', SETTINGS => settings_in, SETTINGS_WRITE => atari_write, SETTINGS_WRITE_DATA => atari_write_data, MODE => mode_s, SIO_FIFO_SWITCH => fifo_s,
 		SIO_RXD => sio_rxd, SIO_TXD => open, SIO_CLOCKIN_IN => '1', SIO_CLOCKIN_OUT => open, SIO_CLOCKIN_OE => open, SIO_CLOCKOUT => open,
@@ -272,7 +291,7 @@ begin
 				exit when ready_antic = '1';
 			end loop;
 			slow_antic := maximum(slow_antic, n);
-			assert memory_data(7 downto 0) = mem(a) report "ANTIC's data at " & integer'image(a) severity failure;
+			assert memory_data = mem(a) report "ANTIC's data at " & integer'image(a) severity failure;
 			antic_fetch <= '0';
 		end if;
 	end process;
@@ -296,7 +315,7 @@ begin
 			wait until rising_edge(clk);
 			dma_fetch <= '1'; dma_read <= '1';
 			wait until rising_edge(clk) and ready_dma = '1';
-			assert memory_data = d report "DMA's data" severity failure;
+			assert dma_data = d report "DMA's data" severity failure;
 			dma_fetch <= '0'; dma_read <= '0';
 		end if;
 	end process;
@@ -390,7 +409,7 @@ begin
 			end loop;
 			slow_cpu := maximum(slow_cpu, fetches + 1);
 			if fetches + 1 > cycle_length then late_cpu := late_cpu + 1; end if;
-			v := memory_data(7 downto 0);
+			v := memory_data;
 			if not write and ad >= 16#D280# and ad < 16#D288# then
 				assert v = ref_do_reg report "$" & to_hstring(to_unsigned(ad, 16)) & " reads " & to_hstring(v) & ", not " & to_hstring(ref_do_reg) severity failure;
 			end if;
@@ -466,7 +485,7 @@ begin
 		procedure mirror(ad : natural; d : natural; what : string) is
 		begin
 			cpu(ad, false);
-			assert unsigned(memory_data(15 downto 8)) = d report what & ": " & to_hstring(memory_data(15 downto 8)) severity failure;
+			assert unsigned(memory_cache_data) = d report what & ": " & to_hstring(memory_cache_data) severity failure;
 		end procedure;
 		procedure border(d : natural; what : string) is
 		begin
@@ -725,11 +744,11 @@ begin
 		sta(16#D20C#, 0);
 		-- the freezer's copy of POKEY's registers: the config window's writes aren't in it
 		wait until rising_edge(clk); cpu(16#D200#, false);
-		assert memory_data(15 downto 8) = x"55" report "POKEY 1's mirror" severity failure;
+		assert memory_cache_data = x"55" report "POKEY 1's mirror" severity failure;
 		cpu(16#D210#, false);
-		assert memory_data(15 downto 8) = x"66" report "POKEY 2's mirror" severity failure;
+		assert memory_cache_data = x"66" report "POKEY 2's mirror" severity failure;
 		cpu(16#D212#, false);
-		assert memory_data(15 downto 8) /= x"50" report "the mirror has a setting" severity failure;
+		assert memory_cache_data /= x"50" report "the mirror has a setting" severity failure;
 
 		-- covox, also at $D6xx. They read back signed
 		sta(16#D601#, 16#77#); check(16#D281#, 16#F7#); sta(16#D280#, 16#88#); check(16#D280#, 16#08#);
@@ -783,7 +802,7 @@ begin
 		sta(16#D290#, 0);
 		cpu_addr <= x"D282"; wait until rising_edge(clk) and enable = '1';
 		cpu_fetch <= '1'; wait until rising_edge(clk) and ready_cpu = '1'; cpu_fetch <= '0';
-		assert unsigned(memory_data(7 downto 0)) = (sum + 128) mod 256 report "the copper's sum" severity failure;
+		assert unsigned(memory_data) = (sum + 128) mod 256 report "the copper's sum" severity failure;
 		-- (the ideal engine has no copper: look at the SDRAM)
 		for i in 0 to 39 loop
 			assert mem(16#783100# + i) = x"F7" report "the copper's STORE " & integer'image(i) severity failure;

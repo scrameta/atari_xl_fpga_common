@@ -39,7 +39,7 @@ architecture sim of tb_pbi_regions is
 	signal rom_request, rom_complete : std_logic := '0';
 	signal rom_addr : std_logic_vector(21 downto 0);
 	signal rom_do : std_logic_vector(7 downto 0) := (others=>'0');
-	signal write_data : std_logic_vector(31 downto 0);
+	signal write_data : std_logic_vector(7 downto 0);
 	signal vs, hs, blank : std_logic;
 	signal r, g, b : std_logic_vector(7 downto 0);
 
@@ -47,7 +47,7 @@ architecture sim of tb_pbi_regions is
 	signal pbi_addr : std_logic_vector(15 downto 0);
 	signal portb : std_logic_vector(7 downto 0);
 	signal pbi_do : std_logic_vector(7 downto 0);
-	signal snoop : std_logic_vector(31 downto 0);
+	signal snoop : std_logic_vector(7 downto 0);
 	signal snoop_ready : std_logic;
 
 	-- the bus
@@ -99,7 +99,7 @@ begin
 		RAM_ADDR=>ram_addr, RAM_DO=>mem_do(15 downto 0), RAM_REQUEST=>ram_request, RAM_REQUEST_COMPLETE=>mem_complete, RAM_WRITE_ENABLE=>ram_write,
 		ROM_ADDR=>rom_addr, ROM_DO=>rom_do, ROM_REQUEST=>rom_request, ROM_REQUEST_COMPLETE=>rom_complete,
 		DMA_FETCH=>'0', DMA_READ_ENABLE=>'0', DMA_32BIT_WRITE_ENABLE=>'0', DMA_16BIT_WRITE_ENABLE=>'0', DMA_8BIT_WRITE_ENABLE=>'0',
-		DMA_ADDR=>x"000000", DMA_WRITE_DATA=>x"00000000",
+		DMA_ADDR=>(others=>'0'), DMA_WRITE_DATA=>x"00000000",
 		VBXE_SWITCH=>vbxe_s,
 		vbxe_vram_data_in=>x"00", vbxe_vram_request_complete=>'1',
 		vbxe_memac_data_in=>x"00", vbxe_memac_request_complete=>'1',
@@ -111,8 +111,8 @@ begin
 	adaptor : entity work.pbi6502
 	port map (
 		CLK=>clk, RESET_N=>reset_n, ENABLE_179_EARLY=>enable_179_early,
-		REQUEST=>pbi_request, ADDR_IN=>pbi_addr, DATA_IN=>write_data(7 downto 0), WRITE_IN=>pbi_write, PORTB=>portb, DISABLE=>'0', REGIONS=>regions_s,
-		ANTIC_REFRESH=>refresh, SNOOP_DATA_IN=>snoop(7 downto 0), SNOOP_DATA_READY=>snoop_ready,
+		REQUEST=>pbi_request, ADDR_IN=>pbi_addr, DATA_IN=>write_data, WRITE_IN=>pbi_write, PORTB=>portb, DISABLE=>'0', REGIONS=>regions_s,
+		ANTIC_REFRESH=>refresh, SNOOP_DATA_IN=>snoop, SNOOP_DATA_READY=>snoop_ready,
 		TAKEOVER=>takeover, RELEASE_CYCLE=>pbi_release, WINDOW=>window, BUS_8000=>bus_8000, BUS_A000=>bus_a000, BUS_D800=>bus_d800,
 		EXTERNAL_ACCESS=>open, DATA_OUT=>pbi_do, COMPLETE=>complete, MPD_N=>mpd_n_core, DEBUG=>open, DEBUG_READY=>open,
 		BUS_DATA_IN=>d_bus, BUS_PHI1=>open, BUS_PHI2=>phi2, BUS_ADDR_OUT=>a, BUS_ADDR_OE=>a_oe, BUS_DATA_OUT=>d_core, BUS_DATA_OE=>d_oe,
@@ -149,8 +149,8 @@ begin
 			if mem_request='1' then
 				i := to_integer(unsigned(mem_addr(15 downto 0)));
 				if mem_write='1' then
-					ram(i) := write_data(7 downto 0);
-					if i>=16#600# and i<16#620# then results(i-16#600#) <= write_data(7 downto 0); end if;
+					ram(i) := write_data;
+					if i>=16#600# and i<16#620# then results(i-16#600#) <= write_data; end if;
 				end if;
 				n := to_integer(lfsr(7 downto 0)) mod latency;
 				if n=0 then mem_complete <= '1'; mem_do(7 downto 0) <= ram(i); end if;
@@ -225,7 +225,7 @@ begin
 				if position>slowest then slowest <= position; end if;
 				if antic_addr(15 downto 13)="101" and cart_on='1' then
 					from_cart <= from_cart+1;
-					assert antic_data(7 downto 0)=cart_byte(cart_bank,antic_addr(12 downto 0)) report "failure: ANTIC reads " & to_hstring(antic_data(7 downto 0)) & " at " & to_hstring(antic_addr) severity failure;
+					assert antic_data=cart_byte(cart_bank,antic_addr(12 downto 0)) report "failure: ANTIC reads " & to_hstring(antic_data) & " at " & to_hstring(antic_addr) severity failure;
 				end if;
 			end if;
 			-- PIA and GTIA's player DMA need this once in each cycle

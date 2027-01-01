@@ -32,11 +32,9 @@ PACKAGE address_decoder_pkg IS
 	constant ram_800_52k : std_logic_vector(2 downto 0) := "100";
 	constant ram_800_4mb_axlon : std_logic_vector(2 downto 0) := "101"; -- with 48k of base RAM
 
-	-- Where an access goes, from one of the maps: atari_map, atari5200_map or firmware_map. One bit for each place and no
+	-- Where an access goes, from atari_map or atari5200_map. One bit for each place and no
 	-- encoding, so the choice between the masters is the only logic between a map and the devices.
 	type memory_map_t is record
-		atari : std_logic; -- in the 6502's 64K, so the emulated cartridge, the freezer and the PBI see it
-
 		freezer : std_logic; -- the freezer takes it, so none of the memories below
 
 		-- memory, at most one of these. A write to ROM has none
@@ -79,13 +77,11 @@ PACKAGE address_decoder_pkg IS
 
 		addr : std_logic_vector(15 downto 0);
 		place : memory_map_t;
-		write_data : std_logic_vector(31 downto 0);
+		write_data : std_logic_vector(7 downto 0);
 		write_enable : std_logic;
 		write_enable_freezer : std_logic; -- also for a write that goes to the PBI instead
-		width : std_logic_vector(2 downto 0); -- 32,16,8 bits
 	end record;
-	constant width_8 : std_logic_vector(2 downto 0) := "001";
-	constant access_none : access_t := (place=>memory_map_none, addr=>(others=>'0'), write_data=>(others=>'0'), width=>width_8, others=>'0');
+	constant access_none : access_t := (place=>memory_map_none, addr=>(others=>'0'), write_data=>(others=>'0'), others=>'0');
 
 	-- Where all but the RAM banks is in SDRAM. From 0 there is RAM: the base 64K, then the banks. Those in internal_ram are not used.
 	type sdram_layout_t is record

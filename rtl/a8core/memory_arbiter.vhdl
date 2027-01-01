@@ -5,7 +5,7 @@
 -- please contact me for explicit permission at scrameta (gmail).
 -- This applies for source and binary form and derived works.
 ---------------------------------------------------------------------------
--- Chooses who has the memory: ANTIC, then DMA (the firmware), then the 6502 and PokeyMAX's sample RAM in turns.
+-- Chooses who has the Atari: ANTIC, then DMA (the firmware, for the Atari's 64K), then the 6502 and PokeyMAX's sample RAM in turns.
 -- Only one access at a time, to any device. It is held until COMPLETE, so nobody can interrupt it.
 --
 -- ANTIC's request is late, so it only drives the last multiplexer: between ANTIC, the others, and the access held here.
@@ -29,8 +29,10 @@ PORT
 	ANTIC_ADDR : IN STD_LOGIC_VECTOR(15 downto 0);
 	ANTIC_READY : OUT STD_LOGIC;
 
-	DMA_REQUEST : IN STD_LOGIC; -- from dma_request
-	DMA_ACCESS : IN access_t;
+	DMA_REQUEST : IN STD_LOGIC; -- from firmware_port, until ready
+	DMA_ADDR : IN STD_LOGIC_VECTOR(15 downto 0);
+	DMA_WRITE_ENABLE : IN STD_LOGIC;
+	DMA_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	DMA_READY : OUT STD_LOGIC;
 
 	CPU_REQUEST : IN STD_LOGIC;
@@ -152,29 +154,31 @@ BEGIN
 	end process;
 
 	OTHER_ADDR <= other_access.addr;
-	OTHER_WRITE_ENABLE <= DMA_ACCESS.write_enable when DMA_REQUEST='1' else CPU_WRITE_ENABLE; -- the sample RAM doesn't use the map
+	OTHER_WRITE_ENABLE <= DMA_WRITE_ENABLE when DMA_REQUEST='1' else CPU_WRITE_ENABLE; -- the sample RAM doesn't use the map
 
-	process(DMA_REQUEST,DMA_ACCESS,OTHER_MAP,sample_turn,SAMPLE_ADDR,SAMPLE_WRITE_DATA,SAMPLE_WRITE_ENABLE,
+	process(DMA_REQUEST,DMA_ADDR,DMA_WRITE_ENABLE,DMA_WRITE_DATA,OTHER_MAP,sample_turn,SAMPLE_ADDR,SAMPLE_WRITE_DATA,SAMPLE_WRITE_ENABLE,
 		next_cpu,CPU_ADDR,CPU_WRITE_DATA,CPU_WRITE_ENABLE,CPU_TAKEOVER)
 	begin
 		other_access <= access_none;
 		if (DMA_REQUEST='1') then
-			other_access <= DMA_ACCESS;
-			if (DMA_ACCESS.place.atari='1') then
-				other_access.place <= OTHER_MAP;
-			end if;
+			other_access.by_dma <= '1';
+			other_access.addr <= DMA_ADDR;
+			other_access.place <= OTHER_MAP;
+			other_access.write_data <= DMA_WRITE_DATA;
+			other_access.write_enable <= DMA_WRITE_ENABLE;
+			other_access.write_enable_freezer <= DMA_WRITE_ENABLE;
 		elsif (sample_turn='1') then
 			other_access.by_sample <= '1';
 			other_access.addr <= SAMPLE_ADDR;
 			other_access.place.sdram <= '1';
 			other_access.place.high <= layout.sample(22 downto 16)&SAMPLE_ADDR(15 downto 12);
-			other_access.write_data(7 downto 0) <= SAMPLE_WRITE_DATA;
+			other_access.write_data <= SAMPLE_WRITE_DATA;
 			other_access.write_enable <= SAMPLE_WRITE_ENABLE;
 		else
 			other_access.by_cpu <= '1';
 			other_access.addr <= CPU_ADDR;
 			other_access.place <= OTHER_MAP;
-			other_access.write_data(7 downto 0) <= CPU_WRITE_DATA;
+			other_access.write_data <= CPU_WRITE_DATA;
 			other_access.write_enable <= CPU_WRITE_ENABLE and next_cpu and not(CPU_TAKEOVER);
 			other_access.write_enable_freezer <= CPU_WRITE_ENABLE and next_cpu;
 		end if;

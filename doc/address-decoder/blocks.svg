@@ -9,13 +9,9 @@
 <rect x="244" y="68" width="192" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
 <text x="340.0" y="90.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">6502</text>
 <rect x="464" y="68" width="192" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
-<text x="560.0" y="90.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">Firmware (DMA)</text>
+<text x="560.0" y="90.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">Other masters (DMA)</text>
 <rect x="684" y="68" width="192" height="36" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
 <text x="780.0" y="90.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">PokeyMAX sample RAM</text>
-<rect x="464" y="136" width="192" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
-<text x="560.0" y="158.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">dma_request</text>
-<text x="560.0" y="174.0" font-size="11.5" fill="#59636e" text-anchor="middle">registers, and firmware_map</text>
-<path d="M560 104V136" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <rect x="24" y="136" width="192" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
 <text x="120.0" y="158.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">pbi_cycles</text>
 <text x="120.0" y="174.0" font-size="11.5" fill="#59636e" text-anchor="middle">is it on the real bus?</text>
@@ -32,7 +28,7 @@
 <path d="M216 266H244" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M120 188V210H300V232" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M340 104V232" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
-<path d="M560 188V232" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M560 104V232" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M780 104V232" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <rect x="244" y="344" width="300" height="52" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
 <text x="394.0" y="366.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">atari_map for the 6502 and DMA</text>
@@ -48,7 +44,7 @@
 <path d="M216 370H244" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M700 300V440" fill="none" stroke="#2f6fbf" stroke-width="2" marker-end="url(#b)"/>
 <text x="712" y="350" font-size="11.5" fill="#2f6fbf">the chosen access: address, data,</text>
-<text x="712" y="366" font-size="11.5" fill="#2f6fbf">width, who, and where it goes</text>
+<text x="712" y="366" font-size="11.5" fill="#2f6fbf">who, and where it goes</text>
 <text x="712" y="382" font-size="11.5" fill="#2f6fbf">(access_t with its memory_map_t)</text>
 <path d="M120 440H774" fill="none" stroke="#2f6fbf" stroke-width="2"/>
 <path d="M120 440V472" fill="none" stroke="#2f6fbf" stroke-width="2" marker-end="url(#b)"/>
@@ -72,9 +68,14 @@
 <path d="M216 506H242" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M338 540V572" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M556 540V572" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
-<rect x="242" y="572" width="410" height="40" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
-<text x="447.0" y="596.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">RAM, ROM, SDRAM, and the chips</text>
+<path d="M460 530L434 572" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<rect x="242" y="572" width="192" height="40" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="338.0" y="588.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">memory_masters</text>
+<text x="338.0" y="604.0" font-size="11.5" fill="#59636e" text-anchor="middle">RAM, ROM, SDRAM</text>
+<rect x="460" y="572" width="192" height="40" rx="6" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="556.0" y="596.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">The chips</text>
 <path d="M652 592H678" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M338 612V628H720V612" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <path d="M777 540V572" fill="none" stroke="#8a8f98" stroke-width="1.25" marker-end="url(#a)"/>
 <rect x="678" y="572" width="198" height="40" rx="6" fill="#eef4fb" stroke="#8a8f98" stroke-width="1.25"/>
 <text x="777.0" y="596.0" font-size="13" fill="#1f2328" font-weight="600" text-anchor="middle">memory_data_select</text>

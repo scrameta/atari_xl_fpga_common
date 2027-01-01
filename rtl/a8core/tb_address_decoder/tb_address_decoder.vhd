@@ -1,7 +1,9 @@
 -- The address decoder against the one before the split, with the same random accesses and settings.
 -- Without DMA: the same requests in the same order, the same data, and ready in the same clock.
--- With DMA: the same requests and data. It may come in another order, as DMA is now one clock later.
--- Where the two differ on purpose is left out here: DMA to 040000-1FFFFF never ends, and settings don't change within an access.
+-- With DMA: the same requests and data. It may come in another order, as DMA now waits only for the memory that it wants, and is
+-- one clock later in the Atari's 64K and two in the memories.
+-- Where the two differ on purpose is left out here: DMA to 040000-1FFFFF never ended, an access to the Atari's 64K is now always a
+-- byte, and settings don't change within an access.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -171,11 +173,13 @@ begin
         if rnd(2)=0 then -- alone in the Atari's memory. With the others the result there depends on who is first
           b.antic := '0'; b.cpu := '0'; b.sample := '0';
           b.dma_addr := "000000"&bits(2)&address;
+          b.dma_width := "001"; b.dma_data(31 downto 8) := (others=>'0');
         end if;
       end if;
       if b.cpu='1' then cpu_last := b.cpu_addr; end if;
 
       check_hide <= not b.dma;
+      if b.dma_addr(23 downto 18)="000000" then dma_late := 1; else dma_late := 2; end if;
       settings <= s;
       bundle <= b;
       go <= '1';
@@ -205,7 +209,7 @@ begin
         or result_old.sample_data/=result_new.sample_data or result_old.dma_data/=result_new.dma_data or result_old.trig3/=result_new.trig3
         or result_old.freezer_state/=result_new.freezer_state
         or (b.dma='0' and (result_old.antic_clock/=result_new.antic_clock or result_old.cpu_clock/=result_new.cpu_clock or result_old.sample_clock/=result_new.sample_clock))
-        or (b.dma='1' and b.antic='0' and b.cpu='0' and b.sample='0' and result_new.dma_clock/=result_old.dma_clock+1) then
+        or (b.dma='1' and b.antic='0' and b.cpu='0' and b.sample='0' and result_new.dma_clock/=result_old.dma_clock+dma_late) then
         describe(n);
         report "old: antic " & to_hstring(result_old.antic_data) & integer'image(result_old.antic_clock) & " cpu " & to_hstring(result_old.cpu_data) & integer'image(result_old.cpu_clock)
           & " sample " & to_hstring(result_old.sample_data) & integer'image(result_old.sample_clock) & " dma " & to_hstring(result_old.dma_data) & integer'image(result_old.dma_clock);

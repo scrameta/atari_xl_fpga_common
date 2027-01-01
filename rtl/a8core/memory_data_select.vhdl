@@ -39,8 +39,8 @@ PORT
 	PIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	CART_CONTROL_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	ROM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
-	RAM_DATA : IN STD_LOGIC_VECTOR(15 downto 0);
-	SDRAM_DATA : IN STD_LOGIC_VECTOR(31 downto 0);
+	RAM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+	SDRAM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	MEMAC_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	PBI_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	FREEZER_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -54,7 +54,8 @@ PORT
 	PBI_COMPLETE : IN STD_LOGIC;
 	FREEZER_COMPLETE : IN STD_LOGIC;
 
-	DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
+	DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+	CACHE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0); -- what was last written to the chip there, for the firmware
 	COMPLETE : OUT STD_LOGIC
 );
 END memory_data_select;
@@ -74,8 +75,6 @@ ARCHITECTURE vhdl OF memory_data_select IS
 	signal map_complete : std_logic;
 	signal freezer_done : std_logic;
 
-	signal wide_ram : std_logic;
-	signal wide_sdram : std_logic;
 	signal cached : std_logic;
 BEGIN
 	process(CLK,RESET_N)
@@ -92,21 +91,16 @@ BEGIN
 	-- one hot, so the order doesn't matter
 	chip_data <= gate(PLACE.gtia, GTIA_DATA) or gate(PLACE.antic, ANTIC_DATA) or gate(PLACE.pokey, POKEY_DATA) or gate(PLACE.pia, PIA_DATA)
 		or gate(PLACE.vbxe, VBXE_DATA) or gate(PLACE.cart_control, CART_CONTROL_DATA) or gate(PLACE.last_bus, last_bus_reg);
-	memory_data <= gate(PLACE.ram, RAM_DATA(7 downto 0)) or gate(PLACE.rom, ROM_DATA) or gate(PLACE.sdram, SDRAM_DATA(7 downto 0));
+	memory_data <= gate(PLACE.ram, RAM_DATA) or gate(PLACE.rom, ROM_DATA) or gate(PLACE.sdram, SDRAM_DATA);
 	map_data <= MEMAC_DATA when MEMAC_TAKE='1' else chip_data or memory_data;
-	freezer_read <= FREEZER_DATA when FREEZER_ITSELF='1' else SDRAM_DATA(7 downto 0) when FREEZER_MEMORY='1' else all_ones;
+	freezer_read <= FREEZER_DATA when FREEZER_ITSELF='1' else SDRAM_DATA when FREEZER_MEMORY='1' else all_ones;
 
 	bus_data <= freezer_read when PLACE.freezer='1' else PBI_DATA when PBI_TAKE='1' else map_data;
-	DATA(7 downto 0) <= bus_data;
+	DATA <= bus_data;
 
-	-- More than 8 bits are for the firmware: all of the RAM and SDRAM, and from some chips what was last written
 	cached <= PLACE.gtia or PLACE.antic or PLACE.pokey or PLACE.vbxe;
-	wide_ram <= PLACE.ram and not(PLACE.atari);
-	wide_sdram <= PLACE.sdram and not(PLACE.atari);
-	DATA(15 downto 8) <= gate(PLACE.gtia, CACHE_GTIA_DATA) or gate(PLACE.antic, CACHE_ANTIC_DATA) or gate(PLACE.pokey, CACHE_POKEY_DATA)
-		or gate(PLACE.vbxe, CACHE_VBXE_DATA) or gate(wide_ram, RAM_DATA(15 downto 8)) or gate(wide_sdram, SDRAM_DATA(15 downto 8))
-		or gate(not(cached or wide_ram or wide_sdram), all_ones);
-	DATA(31 downto 16) <= SDRAM_DATA(31 downto 16) when wide_sdram='1' else x"FFFF";
+	CACHE_DATA <= gate(PLACE.gtia, CACHE_GTIA_DATA) or gate(PLACE.antic, CACHE_ANTIC_DATA) or gate(PLACE.pokey, CACHE_POKEY_DATA)
+		or gate(PLACE.vbxe, CACHE_VBXE_DATA) or gate(not(cached), all_ones);
 
 	map_complete <= MEMAC_COMPLETE when MEMAC_TAKE='1' else
 		PLACE.instant or (PLACE.ram and RAM_COMPLETE) or (PLACE.rom and ROM_COMPLETE) or (PLACE.sdram and SDRAM_COMPLETE) or (PLACE.pokey and POKEY_COMPLETE);

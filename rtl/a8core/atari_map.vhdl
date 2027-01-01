@@ -150,7 +150,6 @@ BEGIN
 	os_high <= layout.os(22 downto 14)&ADDR(13 downto 12) when ROM_IN_RAM='1' else "000000000"&ADDR(13 downto 12); -- or 000000 in ROM. $5000 is the self test, at 001000
 	ram_high <= BANK&ADDR(13 downto 12) when in_bank='1' else "0000000"&ADDR(15 downto 12);
 
-	MAP_OUT.atari <= '1';
 
 	MAP_OUT.freezer <= FREEZER_TAKE;
 

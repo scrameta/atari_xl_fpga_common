@@ -45,7 +45,7 @@ architecture sim of tb_sdram_speed is
 	function select_rp return time is begin if memory=1 then return 17 ns; end if; return 20 ns; end;
 	constant t_rp : time := select_rp;
 	signal clk_sdram, clk, dram_clk, reset_n, core_reset_n, ready : std_logic := '0';
-	signal sdram_request, sdram_complete, sdram_write, sdram_read, refresh, w8, w16, w32 : std_logic := '0';
+	signal sdram_request, sdram_complete, sdram_write, sdram_read, refresh : std_logic := '0';
 	signal sdram_addr : std_logic_vector(22 downto 0);
 	signal sdram_do, write_data : std_logic_vector(31 downto 0) := (others=>'0');
 	signal ram_request, ram_complete, ram_read_reg, ram_write : std_logic := '0';
@@ -60,7 +60,7 @@ architecture sim of tb_sdram_speed is
 	signal antic_write : std_logic;
 	signal throttle : std_logic_vector(5 downto 0);
 	signal cpu_do : std_logic_vector(7 downto 0);
-	signal memory_data : std_logic_vector(31 downto 0);
+	signal memory_data : std_logic_vector(7 downto 0);
 	signal c_addr, m_addr : std_logic_vector(row_width-1 downto 0);
 	signal c_ctl, m_ctl : std_logic_vector(8 downto 0) := (others=>'0');
 	signal dq : std_logic_vector(15 downto 0);
@@ -86,13 +86,13 @@ begin
 	cpu_reset <= not core_reset_n;
 	cpu6502 : entity work.cpu
 	port map (CLK=>clk, RESET=>cpu_reset, ENABLE=>core_reset_n, IRQ_n=>'1', NMI_n=>'1', MEMORY_READY=>cpu_ready, THROTTLE=>cpu_enable,
-		RDY=>antic_rdy, DI=>memory_data(7 downto 0), R_W_n=>cpu_write_n, CPU_FETCH=>cpu_fetch, A=>cpu_addr, DO=>cpu_do);
+		RDY=>antic_rdy, DI=>memory_data, R_W_n=>cpu_write_n, CPU_FETCH=>cpu_fetch, A=>cpu_addr, DO=>cpu_do);
 
 	-- for its refresh cycles, which stop the 6502, and with normal=1 the screen
 	antic1 : entity work.antic
 	generic map (cycle_length=>32)
 	port map (CLK=>clk, WR_EN=>antic_write, RESET_N=>core_reset_n, RNMI_N=>'1', MEMORY_READY_ANTIC=>antic_ready, MEMORY_READY_CPU=>cpu_ready,
-		ANTIC_ENABLE_179=>antic_enable, PAL=>'0', lightpen=>'1', ADDR=>bus_addr(3 downto 0), CPU_DATA_IN=>write_data(7 downto 0), MEMORY_DATA_IN=>memory_data(7 downto 0),
+		ANTIC_ENABLE_179=>antic_enable, PAL=>'0', lightpen=>'1', ADDR=>bus_addr(3 downto 0), CPU_DATA_IN=>write_data(7 downto 0), MEMORY_DATA_IN=>memory_data,
 		ANTIC_READY=>antic_rdy, dma_fetch_out=>antic_fetch, refresh_out=>refresh, dma_address_out=>antic_addr);
 
 	decoder : entity work.address_decoder
@@ -100,20 +100,19 @@ begin
 	port map (CLK=>clk, reset_n=>core_reset_n,
 		CPU_ADDR=>cpu_addr, CPU_FETCH=>cpu_fetch, CPU_WRITE_N=>cpu_write_n, CPU_WRITE_DATA=>cpu_do,
 		ANTIC_ADDR=>antic_addr, ANTIC_FETCH=>antic_fetch,
-		DMA_ADDR=>x"000000", DMA_FETCH=>'0', DMA_READ_ENABLE=>'0', DMA_32BIT_WRITE_ENABLE=>'0', DMA_16BIT_WRITE_ENABLE=>'0',
-		DMA_8BIT_WRITE_ENABLE=>'0', DMA_WRITE_DATA=>x"00000000",
+		DMA_ADDR=>x"0000", DMA_FETCH=>'0', DMA_WRITE_ENABLE=>'0', DMA_WRITE_DATA=>x"00",
 		ROM_DATA=>rom_do, GTIA_DATA=>x"00", CACHE_GTIA_DATA=>x"00", POKEY_DATA=>x"00", CACHE_POKEY_DATA=>x"00",
-		ANTIC_DATA=>x"00", CACHE_ANTIC_DATA=>x"00", PIA_DATA=>x"00", RAM_DATA=>ram_do, PBI_DATA=>x"00", PBI_TAKEOVER=>'0',
+		ANTIC_DATA=>x"00", CACHE_ANTIC_DATA=>x"00", PIA_DATA=>x"00", RAM_DATA=>ram_do(7 downto 0), PBI_DATA=>x"00", PBI_TAKEOVER=>'0',
 		RAM_REQUEST_COMPLETE=>ram_complete, ROM_REQUEST_COMPLETE=>rom_complete, PBI_REQUEST_COMPLETE=>'1', POKEY_REQUEST_COMPLETE=>'1',
 		PORTB=>x"FF", rom_in_ram=>'0', cart_select=>"000000", ram_select=>"000", CART_RD5=>'0', PBI_MPD_N=>'1',
 		MEMORY_DATA=>memory_data, MEMORY_READY_ANTIC=>antic_ready, MEMORY_READY_CPU=>cpu_ready,
 		ANTIC_WR_ENABLE=>antic_write, PBI_ADDR=>bus_addr, RAM_WR_ENABLE=>ram_write, ROM_ADDR=>rom_addr, RAM_ADDR=>ram_addr, RAM_REQUEST=>ram_request, ROM_REQUEST=>rom_request,
-		WIDTH_8bit_ACCESS=>w8, WIDTH_16bit_ACCESS=>w16, WIDTH_32bit_ACCESS=>w32,
-		SDRAM_ADDR=>sdram_addr, SDRAM_READ_EN=>sdram_read, SDRAM_WRITE_EN=>sdram_write, SDRAM_REQUEST=>sdram_request,
-		SDRAM_REQUEST_COMPLETE=>sdram_complete, SDRAM_DATA=>sdram_do, WRITE_DATA=>write_data,
+		SDRAM_ADDR=>sdram_addr, SDRAM_WRITE_EN=>sdram_write, SDRAM_REQUEST=>sdram_request,
+		SDRAM_REQUEST_COMPLETE=>sdram_complete, SDRAM_DATA=>sdram_do(7 downto 0), WRITE_DATA=>write_data(7 downto 0),
 		freezer_enable=>'0', freezer_activate=>'0');
 
 	-- as internalromram: reads one clock, writes at once
+	sdram_read <= not sdram_write;
 	ram_complete <= ram_write or ram_read_reg;
 	process(clk)
 		variable ram : mem_t(0 to 65535) := init;
@@ -149,7 +148,7 @@ begin
 	old : if memory=1 generate
 		dut : entity work.sdram_statemachine
 		port map (CLK_SYSTEM=>clk, CLK_SDRAM=>clk_sdram, RESET_N=>reset_n, DATA_IN=>write_data, ADDRESS_IN=>sdram_addr,
-			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>w8, WORD_ACCESS=>w16, LONGWORD_ACCESS=>w32,
+			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>'1', WORD_ACCESS=>'0', LONGWORD_ACCESS=>'0',
 			REFRESH=>refresh, COMPLETE=>sdram_complete, DATA_OUT=>sdram_do,
 			SDRAM_ADDR=>c_addr, SDRAM_DQ=>dq, SDRAM_BA0=>c_ctl(0), SDRAM_BA1=>c_ctl(1), SDRAM_CKE=>c_ctl(2), SDRAM_CS_N=>c_ctl(3),
 			SDRAM_RAS_N=>c_ctl(4), SDRAM_CAS_N=>c_ctl(5), SDRAM_WE_N=>c_ctl(6), SDRAM_ldqm=>c_ctl(7), SDRAM_udqm=>c_ctl(8), reset_client_n=>ready);
@@ -159,7 +158,7 @@ begin
 		cache : entity work.sdram_cache
 		generic map (size_bits=>size_bits, registered=>registered)
 		port map (CLK=>clk, RESET_N=>reset_n, DATA_IN=>write_data, ADDRESS_IN=>sdram_addr,
-			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>w8, WORD_ACCESS=>w16, LONGWORD_ACCESS=>w32,
+			READ_EN=>sdram_read, WRITE_EN=>sdram_write, REQUEST=>sdram_request, BYTE_ACCESS=>'1', WORD_ACCESS=>'0', LONGWORD_ACCESS=>'0',
 			COMPLETE=>sdram_complete, DATA_OUT=>sdram_do, REQ=>req(0), RSP=>rsp(0));
 		dut : entity work.sdram_multiport
 		generic map (ports=>used_ports, fast_command=>fast_command, t_powerup_us=>2)
@@ -257,7 +256,7 @@ begin
 					else write(l,string'(" 6502 ")); cpu_cycles := cpu_cycles+1; end if;
 					hwrite(l,bus_addr);
 					if antic_ready='0' and cpu_write_n='0' then write(l,string'(" write ")); hwrite(l,write_data(7 downto 0));
-					else write(l,string'(" ")); hwrite(l,memory_data(7 downto 0)); end if;
+					else write(l,string'(" ")); hwrite(l,memory_data); end if;
 					writeline(f,l);
 					if clocks>longest and cycle>10 then longest := clocks; end if;
 				end if;

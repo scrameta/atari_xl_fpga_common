@@ -40,7 +40,6 @@ BEGIN
 	process(ADDR,WRITE_ENABLE,ROM_IN_RAM,in_sdram)
 	begin
 		map_next <= memory_map_none;
-		map_next.atari <= '1';
 		map_next.high <= "0000000"&ADDR(15 downto 12);
 
 		case ADDR(15 downto 12) is

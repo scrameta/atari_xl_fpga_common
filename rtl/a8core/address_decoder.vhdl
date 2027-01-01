@@ -5,10 +5,11 @@
 -- please contact me for explicit permission at scrameta (gmail).
 -- This applies for source and binary form and derived works.
 ---------------------------------------------------------------------------
--- The address decoder: gives each access of the masters to a memory or a chip, one at a time.
+-- The Atari's address decoder: gives each access in its 64K to a memory or a chip, one at a time. For the memories it is one
+-- of their masters, see memory_masters.
 --
---   masters     ANTIC, DMA (the firmware, through dma_request), 6502, PokeyMAX's sample RAM
---   maps        where an address is: atari_map (on the real MMU, mmu.vhdl) or atari5200_map, and firmware_map for DMA.
+--   masters     ANTIC, DMA (the firmware, from firmware_port), 6502, PokeyMAX's sample RAM
+--   maps        where an address is: atari_map (on the real MMU, mmu.vhdl) or atari5200_map.
 --               ANTIC has its own copy, so both are ready before it is known who is next. ram_banks has the bank registers
 --   arbiter     memory_arbiter chooses the master, and holds the access with its place until it is complete
 --   devices     request and address to the one chosen, and memory_data_select gives back its data
@@ -26,7 +27,7 @@ GENERIC
 	system : integer := system_atari; -- or system_5200, see address_decoder_pkg
 	low_memory : integer := 0; -- 0=8MB of SDRAM, 1=1MB, 2=512KB, see sdram_layout in address_decoder_pkg
 	internal_ram : integer := 0; -- bytes of RAM at RAM_ADDR, a power of 2. RAM banks above it are in SDRAM. 0=all in SDRAM
-	ram_address_width : integer := 19 -- of RAM_ADDR. 21 for 2MB, which is all that the firmware's map has room for
+	ram_address_width : integer := 19 -- of RAM_ADDR. 21 for 2MB
 );
 PORT
 (
@@ -46,19 +47,17 @@ PORT
 	CPU_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	MEMORY_READY_CPU : OUT STD_LOGIC;
 
-	-- the firmware, with the addresses of firmware_map. A read without a width is 32 bits, or 8 if it isn't aligned
+	-- the firmware, in the Atari's 64K. Its request comes from a register, so it is decoded as late as the 6502's
 	DMA_FETCH : IN STD_LOGIC;
-	DMA_ADDR : IN STD_LOGIC_VECTOR(23 downto 0);
-	DMA_READ_ENABLE : IN STD_LOGIC;
-	DMA_32BIT_WRITE_ENABLE : IN STD_LOGIC;
-	DMA_16BIT_WRITE_ENABLE : IN STD_LOGIC;
-	DMA_8BIT_WRITE_ENABLE : IN STD_LOGIC;
-	DMA_WRITE_DATA : IN STD_LOGIC_VECTOR(31 downto 0);
+	DMA_ADDR : IN STD_LOGIC_VECTOR(15 downto 0);
+	DMA_WRITE_ENABLE : IN STD_LOGIC;
+	DMA_WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	MEMORY_READY_DMA : OUT STD_LOGIC;
 
-	MEMORY_DATA : OUT STD_LOGIC_VECTOR(31 downto 0); -- for these three
+	MEMORY_DATA : OUT STD_LOGIC_VECTOR(7 downto 0); -- for these three
+	MEMORY_CACHE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0); -- for the firmware: what was last written to the chip there
 
-	-- PokeyMAX's sample RAM: 64K of SDRAM, low_memory=0 only. Read data on SDRAM_DATA(7 downto 0)
+	-- PokeyMAX's sample RAM: 64K of SDRAM, low_memory=0 only. Read data on SDRAM_DATA
 	SAMPLE_RAM_REQUEST : IN STD_LOGIC := '0';
 	SAMPLE_RAM_URGENT : IN STD_LOGIC := '0'; -- the 6502 waits until this is 0 again
 	SAMPLE_RAM_ADDR : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
@@ -91,10 +90,7 @@ PORT
 	-- The access, for all devices
 
 	PBI_ADDR : OUT STD_LOGIC_VECTOR(15 downto 0);
-	WRITE_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
-	WIDTH_8BIT_ACCESS : OUT STD_LOGIC;
-	WIDTH_16BIT_ACCESS : OUT STD_LOGIC;
-	WIDTH_32BIT_ACCESS : OUT STD_LOGIC;
+	WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
 
 	-------------------------------------------------------------------------
 	-- Memories. A request is one clock, and its address and data stay until it is complete
@@ -102,7 +98,7 @@ PORT
 	RAM_REQUEST : OUT STD_LOGIC;
 	RAM_ADDR : OUT STD_LOGIC_VECTOR(ram_address_width-1 downto 0);
 	RAM_WR_ENABLE : OUT STD_LOGIC;
-	RAM_DATA : IN STD_LOGIC_VECTOR(15 downto 0);
+	RAM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	RAM_REQUEST_COMPLETE : IN STD_LOGIC;
 
 	ROM_REQUEST : OUT STD_LOGIC;
@@ -113,9 +109,8 @@ PORT
 
 	SDRAM_REQUEST : OUT STD_LOGIC;
 	SDRAM_ADDR : OUT STD_LOGIC_VECTOR(22 downto 0);
-	SDRAM_READ_EN : OUT STD_LOGIC;
 	SDRAM_WRITE_EN : OUT STD_LOGIC;
-	SDRAM_DATA : IN STD_LOGIC_VECTOR(31 downto 0);
+	SDRAM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	SDRAM_REQUEST_COMPLETE : IN STD_LOGIC;
 
 	-------------------------------------------------------------------------
@@ -185,8 +180,6 @@ END address_decoder;
 
 ARCHITECTURE vhdl OF address_decoder IS
 	-- masters
-	signal dma_request_reg : std_logic;
-	signal dma_access : access_t;
 	signal cpu_write_enable : std_logic;
 	signal antic_ready : std_logic;
 	signal dma_ready : std_logic;
@@ -260,19 +253,13 @@ BEGIN
 	-------------------------------------------------------------------------
 	-- Masters
 
-	dma_request1 : entity work.dma_request
-	port map (CLK=>CLK, RESET_N=>RESET_N,
-		FETCH=>DMA_FETCH, ADDR=>DMA_ADDR, READ_ENABLE=>DMA_READ_ENABLE, WRITE_DATA=>DMA_WRITE_DATA, READY=>dma_ready,
-		WRITE_32BIT_ENABLE=>DMA_32BIT_WRITE_ENABLE, WRITE_16BIT_ENABLE=>DMA_16BIT_WRITE_ENABLE, WRITE_8BIT_ENABLE=>DMA_8BIT_WRITE_ENABLE,
-		REQUEST=>dma_request_reg, REQUEST_ACCESS=>dma_access);
-
 	cpu_write_enable <= not(CPU_WRITE_N);
 
 	arbiter : entity work.memory_arbiter
 	generic map (low_memory=>low_memory)
 	port map (CLK=>CLK, RESET_N=>RESET_N,
 		ANTIC_REQUEST=>ANTIC_FETCH, ANTIC_ADDR=>ANTIC_ADDR, ANTIC_READY=>antic_ready,
-		DMA_REQUEST=>dma_request_reg, DMA_ACCESS=>dma_access, DMA_READY=>dma_ready,
+		DMA_REQUEST=>DMA_FETCH, DMA_ADDR=>DMA_ADDR, DMA_WRITE_ENABLE=>DMA_WRITE_ENABLE, DMA_WRITE_DATA=>DMA_WRITE_DATA, DMA_READY=>dma_ready,
 		CPU_REQUEST=>CPU_FETCH, CPU_ADDR=>CPU_ADDR, CPU_WRITE_ENABLE=>cpu_write_enable, CPU_WRITE_DATA=>CPU_WRITE_DATA, CPU_READY=>cpu_ready,
 		SAMPLE_REQUEST=>SAMPLE_RAM_REQUEST, SAMPLE_URGENT=>SAMPLE_RAM_URGENT, SAMPLE_ADDR=>SAMPLE_RAM_ADDR,
 		SAMPLE_WRITE_ENABLE=>SAMPLE_RAM_WRITE_ENABLE, SAMPLE_WRITE_DATA=>SAMPLE_RAM_WRITE_DATA, SAMPLE_READY=>SAMPLE_RAM_READY,
@@ -289,14 +276,14 @@ BEGIN
 	memory_address <= place.high&chosen.addr(11 downto 0);
 
 	atari_complete <= cpu_ready or antic_ready;
-	atari_write_complete <= (cpu_ready or (dma_ready and place.atari)) and chosen.write_enable;
+	atari_write_complete <= (cpu_ready or dma_ready) and chosen.write_enable;
 
 	-------------------------------------------------------------------------
 	-- Maps
 
 	banks : entity work.ram_banks
 	port map (CLK=>CLK, RESET_N=>RESET_N, ATARI800MODE=>ATARI800MODE, RAM_SELECT=>RAM_SELECT, PORTB=>PORTB,
-		ADDR=>chosen.addr, WRITE_DATA=>chosen.write_data(7 downto 0), WRITE_COMPLETE=>atari_write_complete,
+		ADDR=>chosen.addr, WRITE_DATA=>chosen.write_data, WRITE_COMPLETE=>atari_write_complete,
 		BANK=>bank, BANK_ANTIC=>bank_antic, BANK_CPU=>bank_cpu, SELF_TEST_IN_BANK=>self_test_in_bank, BASIC=>basic);
 
 gen_atari : if system=system_atari generate
@@ -362,7 +349,7 @@ end generate;
 
 	cart : entity work.CartLogic
 	port map (clk=>CLK, clk_enable=>atari_complete, cart_mode=>CART_SELECT,
-		a=>chosen.addr(12 downto 0), d_in=>chosen.write_data(7 downto 0), rw=>cart_rw, cctl_n=>cart_cctl_n,
+		a=>chosen.addr(12 downto 0), d_in=>chosen.write_data, rw=>cart_rw, cctl_n=>cart_cctl_n,
 		s4_n=>cart_s4_n, s5_n=>cart_s5_n, s4_n_out=>open, s5_n_out=>open, rd4=>cart_emu_rd4, rd5=>cart_emu_rd5,
 		cart_address=>cart_address, cart_address_enable=>open, cctl_dout=>cart_control_dout, cctl_dout_enable=>cart_control_dout_enable);
 
@@ -377,7 +364,7 @@ end generate;
 
 	freezer : entity work.FreezerLogic
 	port map (clk=>CLK, reset_n=>RESET_N, clk_enable=>atari_complete, cpu_cycle=>cpu_ready, activate_n=>freezer_activate_n, dualpokey_n=>'0',
-		a=>chosen.addr, d_in=>chosen.write_data(7 downto 0), rw=>freezer_rw, disable_atari=>open,
+		a=>chosen.addr, d_in=>chosen.write_data, rw=>freezer_rw, disable_atari=>open,
 		access_type=>freezer_access_type, access_address=>freezer_address,
 		request=>freezer_request, request_complete=>freezer_complete, d_out=>freezer_dout, state_out=>freezer_state);
 
@@ -391,9 +378,6 @@ end generate;
 	-- Memories and chips
 
 	WRITE_DATA <= chosen.write_data;
-	WIDTH_8BIT_ACCESS <= chosen.width(0);
-	WIDTH_16BIT_ACCESS <= chosen.width(1);
-	WIDTH_32BIT_ACCESS <= chosen.width(2);
 
 	RAM_REQUEST <= start and place.ram and not(memac_take);
 	RAM_ADDR <= memory_address(ram_address_width-1 downto 0);
@@ -404,7 +388,6 @@ end generate;
 	ROM_WR_ENABLE <= place.rom and chosen.write_enable;
 
 	SDRAM_REQUEST <= start and ((place.sdram and not(memac_take)) or (place.freezer and freezer_memory));
-	SDRAM_READ_EN <= not(chosen.write_enable);
 	SDRAM_WRITE_EN <= chosen.write_enable;
 	sdram_address1 : entity work.sdram_address
 	generic map (low_memory=>low_memory)
@@ -427,16 +410,16 @@ end generate;
 
 	memac_take <= place.memac and MEMAC_CHECK;
 	MEMAC_ADDRESS <= chosen.addr;
-	MEMAC_CPU_ACCESS <= place.atari and not(chosen.by_antic);
+	MEMAC_CPU_ACCESS <= chosen.by_cpu or chosen.by_dma;
 	MEMAC_ANTIC_ACCESS <= chosen.by_antic;
 	MEMAC_REQUEST <= start and memac_take;
 	MEMAC_WRITE_ENABLE <= chosen.write_enable;
-	MEMAC_DATA_WRITE <= chosen.write_data(7 downto 0);
+	MEMAC_DATA_WRITE <= chosen.write_data;
 
 	data_select : entity work.memory_data_select
 	port map (CLK=>CLK, RESET_N=>RESET_N,
 		PLACE=>place, MEMAC_TAKE=>memac_take, PBI_TAKE=>pbi_cycle, FREEZER_MEMORY=>freezer_memory, FREEZER_ITSELF=>freezer_itself,
-		BUS_COMPLETE=>atari_complete, WRITE_ENABLE=>chosen.write_enable, WRITE_DATA=>chosen.write_data(7 downto 0),
+		BUS_COMPLETE=>atari_complete, WRITE_ENABLE=>chosen.write_enable, WRITE_DATA=>chosen.write_data,
 		GTIA_DATA=>GTIA_DATA, CACHE_GTIA_DATA=>CACHE_GTIA_DATA, ANTIC_DATA=>ANTIC_DATA, CACHE_ANTIC_DATA=>CACHE_ANTIC_DATA,
 		VBXE_DATA=>VBXE_DATA, CACHE_VBXE_DATA=>CACHE_VBXE_DATA, PIA_DATA=>PIA_DATA, CART_CONTROL_DATA=>cart_control_data,
 		POKEY_DATA=>POKEY_DATA, CACHE_POKEY_DATA=>CACHE_POKEY_DATA, POKEY_COMPLETE=>POKEY_REQUEST_COMPLETE,
@@ -446,5 +429,5 @@ end generate;
 		MEMAC_DATA=>MEMAC_DATA_READ, MEMAC_COMPLETE=>MEMAC_REQUEST_COMPLETE,
 		PBI_DATA=>PBI_DATA, PBI_COMPLETE=>PBI_REQUEST_COMPLETE,
 		FREEZER_DATA=>freezer_dout, FREEZER_COMPLETE=>freezer_complete,
-		DATA=>MEMORY_DATA, COMPLETE=>complete);
+		DATA=>MEMORY_DATA, CACHE_DATA=>MEMORY_CACHE_DATA, COMPLETE=>complete);
 END vhdl;

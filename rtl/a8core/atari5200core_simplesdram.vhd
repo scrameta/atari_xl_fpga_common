@@ -10,6 +10,7 @@ LIBRARY ieee;
 USE ieee.std_logic_1164.all; 
 use IEEE.STD_LOGIC_MISC.all;
 use ieee.numeric_std.all;
+use work.firmware_address_pkg.all;
 USE ieee.math_real.log2;
 USE ieee.math_real.ceil;
 USE ieee.math_real.realmax;
@@ -103,8 +104,11 @@ end atari5200core_simplesdram;
 
 ARCHITECTURE vhdl OF atari5200core_simplesdram IS 
 
--- PBI
-SIGNAL PBI_WRITE_DATA : std_logic_vector(31 downto 0);
+-- SDRAM
+SIGNAL SDRAM_WIDTH : std_logic_vector(2 downto 0);
+
+-- DMA
+SIGNAL DMA_ADDR_WINDOW : firmware_address_t;
 
 -- INTERNAL ROM/RAM
 SIGNAL	RAM_ADDR :  STD_LOGIC_VECTOR(18 DOWNTO 0);
@@ -112,12 +116,14 @@ SIGNAL	RAM_DO :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	RAM_REQUEST :  STD_LOGIC;
 SIGNAL	RAM_REQUEST_COMPLETE :  STD_LOGIC;
 SIGNAL	RAM_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	RAM_WRITE_DATA :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 
 SIGNAL	ROM_ADDR :  STD_LOGIC_VECTOR(21 DOWNTO 0);
 SIGNAL	ROM_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	ROM_REQUEST :  STD_LOGIC;
 SIGNAL	ROM_REQUEST_COMPLETE :  STD_LOGIC;
 SIGNAL  ROM_WRITE_ENABLE :  STD_LOGIC;
+SIGNAL	ROM_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 
 -- CONFIG
 SIGNAL ROM_IN_RAM : STD_LOGIC;
@@ -255,11 +261,8 @@ atari5200_simple_sdram1 : entity work.atari5200core
 		-- PBI
 		PBI_ADDR => open,
 		PBI_WRITE_ENABLE => open,
-		PBI_SNOOP_DATA => DMA_MEMORY_DATA,
-		PBI_WRITE_DATA => PBI_WRITE_DATA,
-		PBI_WIDTH_8bit_ACCESS => SDRAM_8BIT_WRITE_ENABLE,
-		PBI_WIDTH_16bit_ACCESS => SDRAM_16BIT_WRITE_ENABLE,
-		PBI_WIDTH_32bit_ACCESS => SDRAM_32BIT_WRITE_ENABLE,
+		PBI_SNOOP_DATA => open,
+		PBI_WRITE_DATA => open,
 
 		-- TODO - review this mechanism
 		-- Since this is intended for real carts, instead should use real timing, though perhaps that can be external...
@@ -286,28 +289,33 @@ atari5200_simple_sdram1 : entity work.atari5200core
 		SDRAM_WRITE_ENABLE => SDRAM_WRITE_ENABLE,
 		SDRAM_ADDR => SDRAM_ADDR,
 		SDRAM_DO => SDRAM_DO,
+		SDRAM_WRITE_DATA => SDRAM_DI,
+		SDRAM_WIDTH => SDRAM_WIDTH,
 
 		RAM_ADDR => RAM_ADDR,
 		RAM_DO => RAM_DO,
 		RAM_REQUEST => RAM_REQUEST,
 		RAM_REQUEST_COMPLETE => RAM_REQUEST_COMPLETE,
 		RAM_WRITE_ENABLE => RAM_WRITE_ENABLE,
+		RAM_WRITE_DATA => RAM_WRITE_DATA,
+		RAM_WIDTH_16BIT => open,
 		
 		ROM_ADDR => ROM_ADDR,
 		ROM_DO => ROM_DO,
 		ROM_REQUEST => ROM_REQUEST,
 		ROM_REQUEST_COMPLETE => ROM_REQUEST_COMPLETE,
 		ROM_WRITE_ENABLE => ROM_WRITE_ENABLE,
+		ROM_WRITE_DATA => ROM_WRITE_DATA,
 
-		-- DMA memory map differs
 		DMA_FETCH => DMA_FETCH,
 		DMA_READ_ENABLE => DMA_READ_ENABLE,
 		DMA_32BIT_WRITE_ENABLE => DMA_32BIT_WRITE_ENABLE,
 		DMA_16BIT_WRITE_ENABLE => DMA_16BIT_WRITE_ENABLE,
 		DMA_8BIT_WRITE_ENABLE => DMA_8BIT_WRITE_ENABLE,
-		DMA_ADDR => DMA_ADDR,
+		DMA_ADDR => DMA_ADDR_WINDOW,
 		DMA_WRITE_DATA => DMA_WRITE_DATA,
 		MEMORY_READY_DMA => MEMORY_READY_DMA,
+		DMA_MEMORY_DATA => DMA_MEMORY_DATA,
 
 		-- Special config params
 		ROM_IN_RAM => ROM_IN_RAM,
@@ -315,8 +323,11 @@ atari5200_simple_sdram1 : entity work.atari5200core
 		HALT => HALT
 	);
 
--- Since we're not exposing PBI, expose a few key parts needed for SDRAM
-SDRAM_DI <= PBI_WRITE_DATA;
+DMA_ADDR_WINDOW <= zpu_address(DMA_ADDR);
+
+SDRAM_32BIT_WRITE_ENABLE <= SDRAM_WIDTH(2);
+SDRAM_16BIT_WRITE_ENABLE <= SDRAM_WIDTH(1);
+SDRAM_8BIT_WRITE_ENABLE <= SDRAM_WIDTH(0);
 
 -- Internal rom/ram
 internalromram1 : entity work.internalromram
@@ -330,7 +341,7 @@ internalromram1 : entity work.internalromram
 		reset_n => RESET_N,
 
 		ROM_WR_ENABLE => ROM_WRITE_ENABLE,
-		ROM_DATA_IN => PBI_WRITE_DATA(7 downto 0),
+		ROM_DATA_IN => ROM_WRITE_DATA,
 		ROM_ADDR => ROM_ADDR,
 		ROM_REQUEST_COMPLETE => ROM_REQUEST_COMPLETE,
 		ROM_REQUEST => ROM_REQUEST,
@@ -338,7 +349,7 @@ internalromram1 : entity work.internalromram
 		
 		RAM_ADDR => RAM_ADDR,
 		RAM_WR_ENABLE => RAM_WRITE_ENABLE,
-		RAM_DATA_IN => PBI_WRITE_DATA(7 downto 0),
+		RAM_DATA_IN => RAM_WRITE_DATA(7 downto 0),
 		RAM_REQUEST_COMPLETE => RAM_REQUEST_COMPLETE,
 		RAM_REQUEST => RAM_REQUEST,
 		RAM_DATA => RAM_DO(7 downto 0)

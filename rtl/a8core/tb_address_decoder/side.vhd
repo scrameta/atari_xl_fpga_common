@@ -1,9 +1,10 @@
--- One decoder with its masters and devices. The devices answer with data made from the address, after a delay made from the
+-- One decoder with its masters and devices. The new one together with memory_masters, as the old one did that work too. The devices answer with data made from the address, after a delay made from the
 -- address, so two sides agree if their decoders ask for the same.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use work.tb_pkg.all;
+use work.firmware_address_pkg.all;
 
 entity side is
   generic (is_old : boolean; low_memory, system, internal_ram, covox, ram_address_width : integer);
@@ -67,7 +68,12 @@ architecture tb of side is
   signal ROM_REQUEST_COMPLETE : STD_LOGIC;
   signal PBI_REQUEST_COMPLETE : STD_LOGIC;
   signal POKEY_REQUEST_COMPLETE : STD_LOGIC;
-  signal MEMORY_DATA : STD_LOGIC_VECTOR(31 downto 0);
+  signal MEMORY_DATA : STD_LOGIC_VECTOR(7 downto 0);
+  signal dma_data, sdram_wdata : std_logic_vector(31 downto 0);
+  signal ram_wdata : std_logic_vector(15 downto 0);
+  signal rom_wdata : std_logic_vector(7 downto 0);
+  signal ram_width_16 : std_logic;
+  signal atari_writes : std_logic;
   signal MEMORY_READY_ANTIC : STD_LOGIC;
   signal MEMORY_READY_DMA : STD_LOGIC;
   signal MEMORY_READY_CPU : std_logic;
@@ -98,7 +104,7 @@ architecture tb of side is
   signal SDRAM_REQUEST : std_logic;
   signal SDRAM_REQUEST_COMPLETE : std_logic;
   signal SDRAM_DATA : std_logic_vector(31 downto 0);
-  signal WRITE_DATA : std_logic_vector(31 downto 0);
+  signal WRITE_DATA : std_logic_vector(7 downto 0);
   signal freezer_state_out : std_logic_vector(2 downto 0);
   signal state_reg_out : std_logic_vector(1 downto 0);
   signal ram_addr : std_logic_vector(20 downto 0) := (others=>'0');
@@ -142,7 +148,7 @@ begin
       PBI_REQUEST_COMPLETE=>PBI_REQUEST_COMPLETE, POKEY_REQUEST_COMPLETE=>POKEY_REQUEST_COMPLETE,
       COVOX_SWITCH=>s.covox_switch, PORTB=>s.portb, rom_in_ram=>s.rom_in_ram, atari800mode=>s.atari800mode,
       cart_select=>s.cart_select, ram_select=>s.ram_select, CART_RD5=>s.cart_rd5, PBI_MPD_N=>s.pbi_mpd_n,
-      MEMORY_DATA=>MEMORY_DATA, MEMORY_READY_ANTIC=>MEMORY_READY_ANTIC, MEMORY_READY_DMA=>MEMORY_READY_DMA,
+      MEMORY_DATA=>dma_data, MEMORY_READY_ANTIC=>MEMORY_READY_ANTIC, MEMORY_READY_DMA=>MEMORY_READY_DMA,
       MEMORY_READY_CPU=>MEMORY_READY_CPU, GTIA_WR_ENABLE=>GTIA_WR_ENABLE, ANTIC_WR_ENABLE=>ANTIC_WR_ENABLE,
       PIA_WR_ENABLE=>PIA_WR_ENABLE, PIA_RD_ENABLE=>PIA_RD_ENABLE, RAM_WR_ENABLE=>RAM_WR_ENABLE,
       ROM_WR_ENABLE=>ROM_WR_ENABLE, PBI_WR_ENABLE=>PBI_WR_ENABLE, ROM_ADDR=>ROM_ADDR, PBI_ADDR=>PBI_ADDR,
@@ -151,8 +157,14 @@ begin
       CART_TRIG3_OUT=>CART_TRIG3_OUT, WIDTH_8bit_ACCESS=>WIDTH_8bit_ACCESS, WIDTH_16bit_ACCESS=>WIDTH_16bit_ACCESS,
       WIDTH_32bit_ACCESS=>WIDTH_32bit_ACCESS, SDRAM_ADDR=>SDRAM_ADDR, SDRAM_READ_EN=>SDRAM_READ_EN,
       SDRAM_WRITE_EN=>SDRAM_WRITE_EN, SDRAM_REQUEST=>SDRAM_REQUEST, SDRAM_REQUEST_COMPLETE=>SDRAM_REQUEST_COMPLETE,
-      SDRAM_DATA=>SDRAM_DATA, WRITE_DATA=>WRITE_DATA, freezer_enable=>s.freezer_enable, freezer_activate=>s.freezer_activate,
+      SDRAM_DATA=>SDRAM_DATA, WRITE_DATA=>sdram_wdata, freezer_enable=>s.freezer_enable, freezer_activate=>s.freezer_activate,
       freezer_state_out=>freezer_state_out, state_reg_out=>state_reg_out);
+    ram_wdata <= sdram_wdata(15 downto 0);
+    rom_wdata <= sdram_wdata(7 downto 0);
+    WRITE_DATA <= sdram_wdata(7 downto 0);
+    MEMORY_DATA <= dma_data(7 downto 0);
+    ram_width_16 <= WIDTH_16bit_ACCESS;
+    atari_writes <= SDRAM_WRITE_EN;
     -- its RAM_ADDR stops at 512K, but the same address is on SDRAM_ADDR
     ram_addr(18 downto 0) <= ram_addr_19;
     above_512k : if ram_address_width=21 generate
@@ -161,14 +173,54 @@ begin
   end generate;
   covox_switch <= s.covox_switch when covox=1 else '0';
   new_one : if not is_old generate
+    signal a_dma_addr : std_logic_vector(15 downto 0);
+    signal a_wdata, a_data, a_cache, a_dma_wdata : std_logic_vector(7 downto 0);
+    signal a_ram_addr : std_logic_vector(ram_address_width-1 downto 0);
+    signal a_rom_addr : std_logic_vector(21 downto 0);
+    signal a_sdram_addr : std_logic_vector(22 downto 0);
+    signal a_dma_fetch, a_dma_write, a_dma_ready, a_ram_request, a_ram_write, a_ram_complete, a_rom_request, a_rom_write, a_rom_complete,
+      a_sdram_request, a_sdram_write, a_sdram_complete : std_logic;
+    signal window : firmware_address_t;
+    signal width : std_logic_vector(2 downto 0);
+  begin
+    window <= zpu_address(DMA_ADDR);
+    masters : entity work.memory_masters
+    generic map (ram_address_width=>ram_address_width)
+    port map (CLK=>clk, RESET_N=>reset_n, DMA_FETCH=>DMA_FETCH, DMA_ADDR=>window, DMA_READ_ENABLE=>DMA_READ_ENABLE,
+      DMA_32BIT_WRITE_ENABLE=>DMA_32BIT_WRITE_ENABLE, DMA_16BIT_WRITE_ENABLE=>DMA_16BIT_WRITE_ENABLE, DMA_8BIT_WRITE_ENABLE=>DMA_8BIT_WRITE_ENABLE,
+      DMA_WRITE_DATA=>DMA_WRITE_DATA, MEMORY_READY_DMA=>MEMORY_READY_DMA, DMA_MEMORY_DATA=>dma_data,
+      ATARI_WRITE_DATA=>a_wdata, ATARI_SDRAM_REQUEST=>a_sdram_request, ATARI_SDRAM_WRITE_ENABLE=>a_sdram_write, ATARI_SDRAM_ADDR=>a_sdram_addr,
+      ATARI_SDRAM_COMPLETE=>a_sdram_complete, ATARI_RAM_REQUEST=>a_ram_request, ATARI_RAM_WRITE_ENABLE=>a_ram_write, ATARI_RAM_ADDR=>a_ram_addr,
+      ATARI_RAM_COMPLETE=>a_ram_complete, ATARI_ROM_REQUEST=>a_rom_request, ATARI_ROM_WRITE_ENABLE=>a_rom_write, ATARI_ROM_ADDR=>a_rom_addr,
+      ATARI_ROM_COMPLETE=>a_rom_complete, ATARI_DMA_FETCH=>a_dma_fetch, ATARI_DMA_ADDR=>a_dma_addr, ATARI_DMA_WRITE_ENABLE=>a_dma_write,
+      ATARI_DMA_WRITE_DATA=>a_dma_wdata, ATARI_DMA_READY=>a_dma_ready, ATARI_DATA=>a_data, ATARI_CACHE_DATA=>a_cache,
+      SDRAM_REQUEST=>SDRAM_REQUEST, SDRAM_REQUEST_COMPLETE=>SDRAM_REQUEST_COMPLETE, SDRAM_READ_ENABLE=>SDRAM_READ_EN, SDRAM_WRITE_ENABLE=>SDRAM_WRITE_EN,
+      SDRAM_ADDR=>SDRAM_ADDR, SDRAM_WRITE_DATA=>sdram_wdata, SDRAM_WIDTH=>width, SDRAM_DATA=>SDRAM_DATA,
+      RAM_REQUEST=>RAM_REQUEST, RAM_REQUEST_COMPLETE=>RAM_REQUEST_COMPLETE, RAM_WRITE_ENABLE=>RAM_WR_ENABLE, RAM_ADDR=>ram_addr(ram_address_width-1 downto 0),
+      RAM_WRITE_DATA=>ram_wdata, RAM_WIDTH_16BIT=>ram_width_16, RAM_DATA=>RAM_DATA,
+      ROM_REQUEST=>ROM_REQUEST, ROM_REQUEST_COMPLETE=>ROM_REQUEST_COMPLETE, ROM_WRITE_ENABLE=>ROM_WR_ENABLE, ROM_ADDR=>ROM_ADDR, ROM_WRITE_DATA=>rom_wdata,
+      ROM_DATA=>ROM_DATA);
+    (WIDTH_32bit_ACCESS, WIDTH_16bit_ACCESS, WIDTH_8bit_ACCESS) <= width;
+    WRITE_DATA <= a_wdata;
+    MEMORY_DATA <= a_data;
+    atari_writes <= a_sdram_write;
+
+    -- it must not ask a memory and be ready without waiting for it
+    -- (a memory can be ready from before, if a release for ANTIC's bus cycle ended the 6502's access too early. Both do that)
+    process(clk)
+    begin
+      if rising_edge(clk) then
+        assert (MEMORY_READY_CPU or MEMORY_READY_ANTIC or a_dma_ready)='0' or ((a_ram_request='0' or a_ram_complete='1') and (a_rom_request='0' or a_rom_complete='1')
+          and (a_sdram_request='0' or a_sdram_complete='1')) report "request without waiting for it" severity error;
+      end if;
+    end process;
+
     dut : entity work.address_decoder
     generic map (low_memory=>low_memory, system=>system, internal_ram=>internal_ram, ram_address_width=>ram_address_width)
-    port map (CLK=>clk, reset_n=>reset_n, RAM_ADDR=>ram_addr(ram_address_width-1 downto 0),
+    port map (CLK=>clk, reset_n=>reset_n, RAM_ADDR=>a_ram_addr,
       CPU_ADDR=>CPU_ADDR, CPU_FETCH=>CPU_FETCH, CPU_WRITE_N=>CPU_WRITE_N, CPU_WRITE_DATA=>CPU_WRITE_DATA,
-      ANTIC_ADDR=>ANTIC_ADDR, ANTIC_FETCH=>ANTIC_FETCH, DMA_ADDR=>DMA_ADDR, DMA_FETCH=>DMA_FETCH,
-      DMA_READ_ENABLE=>DMA_READ_ENABLE, DMA_32BIT_WRITE_ENABLE=>DMA_32BIT_WRITE_ENABLE,
-      DMA_16BIT_WRITE_ENABLE=>DMA_16BIT_WRITE_ENABLE, DMA_8BIT_WRITE_ENABLE=>DMA_8BIT_WRITE_ENABLE,
-      DMA_WRITE_DATA=>DMA_WRITE_DATA, SAMPLE_RAM_REQUEST=>SAMPLE_RAM_REQUEST, SAMPLE_RAM_URGENT=>SAMPLE_RAM_URGENT,
+      ANTIC_ADDR=>ANTIC_ADDR, ANTIC_FETCH=>ANTIC_FETCH, DMA_ADDR=>a_dma_addr, DMA_FETCH=>a_dma_fetch,
+      DMA_WRITE_ENABLE=>a_dma_write, DMA_WRITE_DATA=>a_dma_wdata, SAMPLE_RAM_REQUEST=>SAMPLE_RAM_REQUEST, SAMPLE_RAM_URGENT=>SAMPLE_RAM_URGENT,
       SAMPLE_RAM_WRITE_ENABLE=>SAMPLE_RAM_WRITE_ENABLE, SAMPLE_RAM_ADDR=>SAMPLE_RAM_ADDR,
       SAMPLE_RAM_WRITE_DATA=>SAMPLE_RAM_WRITE_DATA, SAMPLE_RAM_READY=>SAMPLE_RAM_READY, VBXE_SWITCH=>s.vbxe_switch,
       VBXE_REG_BASE=>s.vbxe_reg_base, VBXE_DATA=>VBXE_DATA, CACHE_VBXE_DATA=>CACHE_VBXE_DATA,
@@ -178,22 +230,21 @@ begin
       memac_data_read=>memac_data_read, memac_request=>memac_request, memac_request_complete=>memac_request_complete,
       ROM_DATA=>ROM_DATA, GTIA_DATA=>GTIA_DATA, CACHE_GTIA_DATA=>CACHE_GTIA_DATA, POKEY_DATA=>POKEY_DATA,
       CACHE_POKEY_DATA=>CACHE_POKEY_DATA, ANTIC_DATA=>ANTIC_DATA, CACHE_ANTIC_DATA=>CACHE_ANTIC_DATA, PIA_DATA=>PIA_DATA,
-      RAM_DATA=>RAM_DATA, PBI_DATA=>PBI_DATA, PBI_TAKEOVER=>takeover, PBI_RELEASE=>PBI_RELEASE,
+      RAM_DATA=>RAM_DATA(7 downto 0), PBI_DATA=>PBI_DATA, PBI_TAKEOVER=>takeover, PBI_RELEASE=>PBI_RELEASE,
       PBI_REGIONS=>s.pbi_regions, PBI_WINDOW=>PBI_WINDOW, PBI_BUS_8000=>s.pbi_bus_8000, PBI_BUS_A000=>s.pbi_bus_a000,
-      PBI_BUS_D800=>s.pbi_bus_d800, RAM_REQUEST_COMPLETE=>RAM_REQUEST_COMPLETE, ROM_REQUEST_COMPLETE=>ROM_REQUEST_COMPLETE,
+      PBI_BUS_D800=>s.pbi_bus_d800, RAM_REQUEST_COMPLETE=>a_ram_complete, ROM_REQUEST_COMPLETE=>a_rom_complete,
       PBI_REQUEST_COMPLETE=>PBI_REQUEST_COMPLETE, POKEY_REQUEST_COMPLETE=>POKEY_REQUEST_COMPLETE,
       COVOX_SWITCH=>covox_switch, PORTB=>s.portb, rom_in_ram=>s.rom_in_ram, atari800mode=>s.atari800mode,
       cart_select=>s.cart_select, ram_select=>s.ram_select, CART_RD5=>s.cart_rd5, PBI_MPD_N=>s.pbi_mpd_n,
-      MEMORY_DATA=>MEMORY_DATA, MEMORY_READY_ANTIC=>MEMORY_READY_ANTIC, MEMORY_READY_DMA=>MEMORY_READY_DMA,
+      MEMORY_DATA=>a_data, MEMORY_CACHE_DATA=>a_cache, MEMORY_READY_ANTIC=>MEMORY_READY_ANTIC, MEMORY_READY_DMA=>a_dma_ready,
       MEMORY_READY_CPU=>MEMORY_READY_CPU, GTIA_WR_ENABLE=>GTIA_WR_ENABLE, ANTIC_WR_ENABLE=>ANTIC_WR_ENABLE,
-      PIA_WR_ENABLE=>PIA_WR_ENABLE, PIA_RD_ENABLE=>PIA_RD_ENABLE, RAM_WR_ENABLE=>RAM_WR_ENABLE,
-      ROM_WR_ENABLE=>ROM_WR_ENABLE, PBI_WR_ENABLE=>PBI_WR_ENABLE, ROM_ADDR=>ROM_ADDR, PBI_ADDR=>PBI_ADDR,
-      PBI_BUS_ADDR=>PBI_BUS_ADDR, PBI_CPU_WAIT=>PBI_CPU_WAIT, RAM_REQUEST=>RAM_REQUEST, ROM_REQUEST=>ROM_REQUEST,
+      PIA_WR_ENABLE=>PIA_WR_ENABLE, PIA_RD_ENABLE=>PIA_RD_ENABLE, RAM_WR_ENABLE=>a_ram_write,
+      ROM_WR_ENABLE=>a_rom_write, PBI_WR_ENABLE=>PBI_WR_ENABLE, ROM_ADDR=>a_rom_addr, PBI_ADDR=>PBI_ADDR,
+      PBI_BUS_ADDR=>PBI_BUS_ADDR, PBI_CPU_WAIT=>PBI_CPU_WAIT, RAM_REQUEST=>a_ram_request, ROM_REQUEST=>a_rom_request,
       PBI_REQUEST=>PBI_REQUEST, POKEY_REQUEST=>POKEY_REQUEST, POKEY_ADDR=>POKEY_ADDR, POKEY_WRITE_N=>POKEY_WRITE_N,
-      CART_TRIG3_OUT=>CART_TRIG3_OUT, WIDTH_8bit_ACCESS=>WIDTH_8bit_ACCESS, WIDTH_16bit_ACCESS=>WIDTH_16bit_ACCESS,
-      WIDTH_32bit_ACCESS=>WIDTH_32bit_ACCESS, SDRAM_ADDR=>SDRAM_ADDR, SDRAM_READ_EN=>SDRAM_READ_EN,
-      SDRAM_WRITE_EN=>SDRAM_WRITE_EN, SDRAM_REQUEST=>SDRAM_REQUEST, SDRAM_REQUEST_COMPLETE=>SDRAM_REQUEST_COMPLETE,
-      SDRAM_DATA=>SDRAM_DATA, WRITE_DATA=>WRITE_DATA, freezer_enable=>s.freezer_enable, freezer_activate=>s.freezer_activate,
+      CART_TRIG3_OUT=>CART_TRIG3_OUT, SDRAM_ADDR=>a_sdram_addr,
+      SDRAM_WRITE_EN=>a_sdram_write, SDRAM_REQUEST=>a_sdram_request, SDRAM_REQUEST_COMPLETE=>a_sdram_complete,
+      SDRAM_DATA=>SDRAM_DATA(7 downto 0), WRITE_DATA=>a_wdata, freezer_enable=>s.freezer_enable, freezer_activate=>s.freezer_activate,
       freezer_state_out=>freezer_state_out, state_reg_out=>state_reg_out);
   end generate;
 
@@ -240,8 +291,8 @@ begin
 
   takeover <= bundle.takeover and not released;
   -- The old one also asked a memory in two cases where it then didn't wait for it: the ROM when the freezer gave the data
-  -- itself, and the RAM for the 5200's addresses with no device. That is not seen here, and the new one must not do it
-  first_clock_ready <= MEMORY_READY_CPU or MEMORY_READY_ANTIC or MEMORY_READY_DMA;
+  -- itself, and the RAM for the 5200's addresses with no device. That is not seen here, and the new one must not do it, see above
+  first_clock_ready <= MEMORY_READY_CPU or MEMORY_READY_ANTIC or MEMORY_READY_DMA when is_old else '0';
   ram_wanted <= RAM_REQUEST and not first_clock_ready;
   rom_wanted <= ROM_REQUEST and not first_clock_ready;
   sdram_wanted <= SDRAM_REQUEST and not first_clock_ready;
@@ -262,7 +313,7 @@ begin
         r.count := r.count+1;
       end if;
     end;
-    procedure device(signal request, wr : in std_logic; signal left : inout integer; signal complete : out std_logic; kind : integer; addr : std_logic_vector) is
+    procedure device(signal request, wr : in std_logic; signal left : inout integer; signal complete : out std_logic; kind : integer; addr, data : std_logic_vector) is
       variable a : std_logic_vector(23 downto 0) := (others=>'0');
     begin
       complete <= '0';
@@ -273,7 +324,7 @@ begin
         left <= to_integer(unsigned(hash(kind+16,a)(2 downto 1)));
         if hash(kind+16,a)(2 downto 1)="00" then complete <= '1'; end if;
         if wr='1' then
-          event(kind, a, WRITE_DATA);
+          event(kind, a, data);
         else
           event(kind, a, x"00000000");
         end if;
@@ -283,8 +334,6 @@ begin
     if rising_edge(clk) then
       r := res;
       go_reg <= go;
-      -- (a memory can be ready from before, if a release for ANTIC's bus cycle ended the 6502's access too early. Both do that)
-      assert is_old or first_clock_ready='0' or ((RAM_REQUEST='0' or RAM_REQUEST_COMPLETE='1') and (ROM_REQUEST='0' or ROM_REQUEST_COMPLETE='1') and (SDRAM_REQUEST='0' or SDRAM_REQUEST_COMPLETE='1')) report "request without waiting for it" severity error;
       now_clock <= now_clock+1;
       if now_clock=2 then halt <= s.halt; end if;
       if go='1' then
@@ -294,15 +343,15 @@ begin
         busy <= bundle.sample&bundle.cpu&bundle.dma&bundle.antic;
       end if;
 
-      device(ram_wanted, RAM_WR_ENABLE, left_ram, RAM_REQUEST_COMPLETE, 1, ram_addr);
-      if ram_wanted='1' then RAM_DATA <= hash(17, "000"&ram_addr)(15 downto 0); event(11, WIDTH_16BIT_ACCESS&WIDTH_8BIT_ACCESS, x"0"); end if;
-      device(rom_wanted, ROM_WR_ENABLE, left_rom, ROM_REQUEST_COMPLETE, 2, ROM_ADDR);
+      device(ram_wanted, RAM_WR_ENABLE, left_ram, RAM_REQUEST_COMPLETE, 1, ram_addr, ram_wdata);
+      if ram_wanted='1' then RAM_DATA <= hash(17, "000"&ram_addr)(15 downto 0); event(11, ram_width_16&'0', x"0"); end if;
+      device(rom_wanted, ROM_WR_ENABLE, left_rom, ROM_REQUEST_COMPLETE, 2, ROM_ADDR, rom_wdata);
       if rom_wanted='1' then ROM_DATA <= hash(18, "00"&ROM_ADDR)(7 downto 0); end if;
-      device(sdram_wanted, SDRAM_WRITE_EN, left_sdram, SDRAM_REQUEST_COMPLETE, 3, SDRAM_ADDR);
+      device(sdram_wanted, SDRAM_WRITE_EN, left_sdram, SDRAM_REQUEST_COMPLETE, 3, SDRAM_ADDR, sdram_wdata);
       if sdram_wanted='1' then SDRAM_DATA <= hash(19, '0'&SDRAM_ADDR); event(12, WIDTH_32BIT_ACCESS&WIDTH_16BIT_ACCESS&WIDTH_8BIT_ACCESS&SDRAM_READ_EN, x"0"); end if;
-      device(POKEY_REQUEST, SDRAM_WRITE_EN, left_pokey, POKEY_REQUEST_COMPLETE, 4, POKEY_WRITE_N&POKEY_ADDR);
+      device(POKEY_REQUEST, atari_writes, left_pokey, POKEY_REQUEST_COMPLETE, 4, POKEY_WRITE_N&POKEY_ADDR, WRITE_DATA);
       if POKEY_REQUEST='1' then POKEY_DATA <= hash(20, x"0000"&POKEY_ADDR)(7 downto 0); end if;
-      device(memac_request, memac_write_enable, left_memac, memac_request_complete, 5, memac_data_write&memac_address);
+      device(memac_request, memac_write_enable, left_memac, memac_request_complete, 5, memac_data_write&memac_address, WRITE_DATA);
       if memac_request='1' then memac_data_read <= hash(21, x"00"&memac_address)(7 downto 0); end if;
 
       PBI_REQUEST_COMPLETE <= '0';
@@ -326,16 +375,16 @@ begin
 
       if MEMORY_READY_ANTIC='1' then
         assert antic_seen='1' report "ready without antic" severity error;
-        busy(0) <= '0'; r.antic_data := MEMORY_DATA(7 downto 0); r.antic_clock := now_clock;
+        busy(0) <= '0'; r.antic_data := MEMORY_DATA; r.antic_clock := now_clock;
       end if;
       if MEMORY_READY_DMA='1' then
         assert dma_seen='1' report "ready without dma" severity error;
-        busy(1) <= '0'; r.dma_data := MEMORY_DATA; r.dma_clock := now_clock;
+        busy(1) <= '0'; r.dma_data := dma_data; r.dma_clock := now_clock;
         if bundle.dma_write='1' then r.dma_data := (others=>'0'); end if;
       end if;
       if MEMORY_READY_CPU='1' then
         assert cpu_seen='1' report "ready without cpu" severity error;
-        busy(2) <= '0'; r.cpu_data := MEMORY_DATA(7 downto 0); r.cpu_clock := now_clock;
+        busy(2) <= '0'; r.cpu_data := MEMORY_DATA; r.cpu_clock := now_clock;
         if bundle.cpu_write='1' then r.cpu_data := (others=>'0'); end if;
       end if;
       if SAMPLE_RAM_READY='1' then
