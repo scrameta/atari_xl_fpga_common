@@ -142,7 +142,7 @@ FAULTS = [
     ('WSYNC ends a cycle late', r'when X"D2" =>', 'when X"D0" =>', 'wsync', 'rdy'),
     ('odd HSCROL is ignored', r"hscrol_reg\(0\)='1' and", "hscrol_reg(0)='U' and", 'hscrol_01', 'an'),
     ('DLI never comes', r'dli_enabled_next <= instruction_reg\(7\)', "dli_enabled_next <= '0'", 'dli', 'nmi'),
-    ('VCOUNT counts a cycle early', r'when X"DE" =>', 'when X"DC" =>', 'ntsc', 'vcount'),
+    ('VCOUNT counts two cycles early', r'when X"DE" =>', 'when X"DA" =>', 'ntsc', 'vcount'),
 ]
 
 
