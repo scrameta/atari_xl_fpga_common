@@ -25,14 +25,12 @@ that FxAntic leaves to the 6502, and that list of cycles is then given to `dut_t
 `/tmp/antic_compare/<scenario>/ref.txt` and `dut.txt`: cycle, its own vertical and horizontal counter, who has the bus (C: 6502, D: DMA,
 R: refresh), address, RDY, NMI, AN in both colour clocks, and the register that was read.
 
-Cycle 0 of a line is the missile DMA. That lines up the two without any other adjustment for the bus, RDY, NMI and reads.
+Cycle 0 of a line is the missile DMA. That lines up the two without any other adjustment.
 
 What is compared: `bus`, `rdy`, `nmi`, `an`, and reads of `vcount`, `penh`, `penv`, `nmist` (bits 7-5) and `nmist_low` (bits 4-0).
 
 Good to know:
 
-- `antic.vhdl`'s AN is one colour clock later than FxAntic's, relative to the bus. `AN_LATER` in `run.py` takes that out. GTIA makes
-  up for it, see DIFFERENCES.md.
 - The refresh address is not compared. `antic.vhdl` doesn't have it.
 - Both start at line 240, to get to the vertical blank at once. Differences before line 3 are left out.
 - There is no 6502. A write happens although RDY is low, and when `antic.vhdl` takes the bus for that cycle it still gets the write.
