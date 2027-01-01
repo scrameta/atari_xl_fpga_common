@@ -14,6 +14,7 @@
 --   devices     request and address to the one chosen, and memory_data_select gives back its data
 --
 -- pbi_cycles says which accesses are on the real bus instead. The freezer and the emulated cartridge are by Matthias Reichl.
+-- With diagrams: doc/address-decoder/address-decoder.md
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 USE ieee.std_logic_misc.all;
