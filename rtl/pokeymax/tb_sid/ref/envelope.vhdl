@@ -321,7 +321,7 @@ BEGIN
 			if (gate_changed='1') then
 				if (gatedel='1') then
 					count_state_next <= count_state_up;
-				else
+				elsif (count_state_reg=count_state_up) then
 					count_state_next <= count_state_down;
 				end if;
 			end if;
@@ -375,7 +375,7 @@ BEGIN
 	end process;
 
 	process(enable,state_reg,envelope_reg,gatedel,tapmatch,sustain_delayed,adrmux_reg,adrmux_del1_reg,adrmux_del2_reg)
-		variable envelope_over_sustain : std_logic;
+		variable envelope_not_sustain : std_logic;
 	begin
 		state_next <= state_reg;
 		gate_changed <= '0';
@@ -385,9 +385,9 @@ BEGIN
 		adrmux_del1_next <= adrmux_del1_reg;
 		adrmux_del2_next <= adrmux_del2_reg;
 
-		envelope_over_sustain := '0';
-		if (unsigned(envelope_reg) > unsigned(sustain_delayed&sustain_delayed)) then
-			envelope_over_sustain := '1';
+		envelope_not_sustain := '0';
+		if (unsigned(envelope_reg) /= unsigned(sustain_delayed&sustain_delayed)) then
+			envelope_not_sustain := '1';
 		end if;
 
 		if (enable='1') then
@@ -406,7 +406,7 @@ BEGIN
 					end if;
 				when state_decay =>
 					adrmux_next <= "01";
-					if (envelope_over_sustain='0') then
+					if (envelope_not_sustain='0') then
 						hold_counter <= '1';
 					end if;
 					if (gatedel='0') then

@@ -190,8 +190,7 @@ begin
 		note(2, 60, 1, 2);                                   -- and nearly shut
 		note(5, 0, 0, 3);                                    -- pulse and triangle, a combined wave
 		assert level(0) > 1000 report "no sound" severity failure;
-		-- the 6581's F is at its lowest while the filter's state is negative (SID/f_distortion.vhdl), so one voice is quiet
-		assert sidtype = 1 or level(1) > level(0) / 2 report "the open filter keeps the sound" severity failure;
+		assert level(1) > level(0) / 2 report "the open filter keeps the sound" severity failure;
 		assert level(2) < level(1) / 2 report "the filter doesn't shut" severity failure;
 		assert level(3) > 100 report "no combined wave" severity failure;
 
