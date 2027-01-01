@@ -6,6 +6,7 @@ feature at a time, and prints for each signal how often the two differ and where
     ./run.sh                     all groups but the slow ones, about a minute on four cores
     ./run.sh hpf serin           some groups
     ./run.sh keyboard pots       the slow groups
+    ./run.sh harness_init ...     the register programs of the hardware test harness (see harness.py)
     ./run.sh -c /path hpf        another copy of pokey.vhdl and pokey_*.vhdl
 
 It needs GHDL and Python 3. It reports, it does not pass or fail: `pokey.vhdl` is known to differ from the schematic.

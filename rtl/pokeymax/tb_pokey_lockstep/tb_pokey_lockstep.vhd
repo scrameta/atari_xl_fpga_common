@@ -111,6 +111,7 @@ begin
         write(lo, string'(" | ")); write(lo, vwe); hwrite(lo, va); hwrite(lo, vd);
         writeline(fo, lo);
         next_we := '1' when vwe = 1 else '0'; next_d := vd; next_a := va;
+        exit when vwe = 2 and (to_x01(D) and vd) = x"00";  -- read until these bits are 0 on the reference model
       end loop;
     end loop;
     stop(0);
