@@ -50,7 +50,8 @@ ENTITY atari800core IS
 		gtia_prior_hold : integer := 0;
 		freezer_debug : integer := 0; --trigger nmi + freezer on addr/data match
 		enable_cpu_cache : integer := 0; -- 1: 6502 cache with 2KB bank table so PORTB switches need no clear
-		cpu_cache_size_bits : integer := 12 -- 12:4KB (5 BRAMs), 13:8KB
+		cpu_cache_size_bits : integer := 12; -- 12:4KB (5 BRAMs), 13:8KB
+		registered_decoder : integer := 0 -- 1: registers in the Atari decoder path (4 clocks for SRAM, ~9 LUT levels)
 	);
 	PORT
 	(
@@ -827,7 +828,7 @@ PORT MAP(CLK => CLK,
 SAMPLE_RAM_MMU_GEN : if sample_ram_port=0 generate
 	SAMPLE_MMU_REQUEST <= SAMPLE_REQUEST;
 	SAMPLE_READY <= SAMPLE_MMU_READY;
-	SAMPLE_READ_DATA <= SDRAM_DO(7 DOWNTO 0);
+	SAMPLE_READ_DATA <= MEMORY_DATA;
 	SAMPLE_RAM_REQUEST <= '0';
 end generate;
 
@@ -933,7 +934,7 @@ PORT MAP(CLK => CLK,
 		 FIRMWARE_SDRAM_READ_DATA => FIRMWARE_SDRAM_READ_DATA);
 
 address_decoder1 : entity work.address_decoder
-GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width)
+GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width, registered_decoder => registered_decoder)
 PORT MAP(CLK => CLK,
 		 CPU_FETCH => DECODER_CPU_FETCH,
 		 CPU_WRITE_N => R_W_N,

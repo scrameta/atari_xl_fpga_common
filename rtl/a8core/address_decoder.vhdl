@@ -27,7 +27,8 @@ GENERIC
 	system : integer := system_atari; -- or system_5200, see address_decoder_pkg
 	low_memory : integer := 0; -- 0=8MB of SDRAM, 1=1MB, 2=512KB, see sdram_layout in address_decoder_pkg
 	internal_ram : integer := 0; -- bytes of RAM at RAM_ADDR, a power of 2. RAM banks above it are in SDRAM. 0=all in SDRAM
-	ram_address_width : integer := 19 -- of RAM_ADDR. 21 for 2MB
+	ram_address_width : integer := 19; -- of RAM_ADDR. 21 for 2MB
+	registered_decoder : integer := 0 -- 1: pipeline master+map and output data/ready (4 clocks for SRAM, ~9 LUT levels)
 );
 PORT
 (
@@ -57,7 +58,7 @@ PORT
 	MEMORY_DATA : OUT STD_LOGIC_VECTOR(7 downto 0); -- for these three
 	MEMORY_CACHE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0); -- for the firmware: what was last written to the chip there
 
-	-- PokeyMAX's sample RAM: 64K of SDRAM, low_memory=0 only. Read data on SDRAM_DATA
+	-- PokeyMAX's sample RAM: 64K of SDRAM, low_memory=0 only. Read data on MEMORY_DATA (or SDRAM_DATA if registered_decoder=0)
 	SAMPLE_RAM_REQUEST : IN STD_LOGIC := '0';
 	SAMPLE_RAM_URGENT : IN STD_LOGIC := '0'; -- the 6502 waits until this is 0 again
 	SAMPLE_RAM_ADDR : IN STD_LOGIC_VECTOR(15 downto 0) := (others=>'0');
@@ -193,11 +194,17 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal antic_ready : std_logic;
 	signal dma_ready : std_logic;
 	signal cpu_ready : std_logic;
+	signal done_exec : std_logic;
+	signal exec_antic_complete : std_logic;
+	signal exec_dma_complete : std_logic;
+	signal exec_cpu_complete : std_logic;
 
 	-- maps
 	signal antic_map : memory_map_t;
-	signal other_addr : std_logic_vector(15 downto 0); -- 6502, or DMA in its place
+	signal other_addr : std_logic_vector(15 downto 0); -- 6502/DMA (and ANTIC when registered_decoder=1)
 	signal other_write_enable : std_logic;
+	signal other_is_antic : std_logic;
+	signal other_bank_enable : std_logic;
 	signal other_map : memory_map_t;
 	signal bank : std_logic_vector(8 downto 0);
 	signal bank_antic : std_logic;
@@ -216,6 +223,8 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal atari_write_complete : std_logic; -- of a write in the 64K, also by DMA
 	signal memory_address : std_logic_vector(22 downto 0);
 	signal memac_take : std_logic;
+	signal data_raw : std_logic_vector(7 downto 0);
+	signal cache_data_raw : std_logic_vector(7 downto 0);
 
 	-- PBI
 	signal bus_d800 : std_logic;
@@ -265,17 +274,19 @@ BEGIN
 	cpu_write_enable <= not(CPU_WRITE_N);
 
 	arbiter : entity work.memory_arbiter
-	generic map (low_memory=>low_memory)
+	generic map (low_memory=>low_memory, registered=>registered_decoder)
 	port map (CLK=>CLK, RESET_N=>RESET_N,
 		ANTIC_REQUEST=>ANTIC_FETCH, ANTIC_ADDR=>ANTIC_ADDR, ANTIC_READY=>antic_ready,
 		DMA_REQUEST=>DMA_FETCH, DMA_ADDR=>DMA_ADDR, DMA_WRITE_ENABLE=>DMA_WRITE_ENABLE, DMA_WRITE_DATA=>DMA_WRITE_DATA, DMA_READY=>dma_ready,
 		CPU_REQUEST=>CPU_FETCH, CPU_ADDR=>CPU_ADDR, CPU_WRITE_ENABLE=>cpu_write_enable, CPU_WRITE_DATA=>CPU_WRITE_DATA, CPU_READY=>cpu_ready,
 		SAMPLE_REQUEST=>SAMPLE_RAM_REQUEST, SAMPLE_URGENT=>SAMPLE_RAM_URGENT, SAMPLE_ADDR=>SAMPLE_RAM_ADDR,
 		SAMPLE_WRITE_ENABLE=>SAMPLE_RAM_WRITE_ENABLE, SAMPLE_WRITE_DATA=>SAMPLE_RAM_WRITE_DATA, SAMPLE_READY=>SAMPLE_RAM_READY,
-		ANTIC_MAP=>antic_map, OTHER_ADDR=>other_addr, OTHER_WRITE_ENABLE=>other_write_enable, OTHER_MAP=>other_map,
+		ANTIC_MAP=>antic_map, OTHER_ADDR=>other_addr, OTHER_WRITE_ENABLE=>other_write_enable, OTHER_IS_ANTIC=>other_is_antic, OTHER_MAP=>other_map,
 		ANTIC_TAKEOVER=>antic_takeover, CPU_TAKEOVER=>cpu_takeover, CPU_WAIT=>cpu_bus_wait, PBI_RELEASE=>PBI_RELEASE,
 		PBI_START_ANTIC=>pbi_start_antic, PBI_START_CPU=>pbi_start_cpu, PBI_CPU_WAIT=>PBI_CPU_WAIT, PBI_CYCLE=>pbi_cycle, CPU_WAITING=>cpu_waiting,
-		START=>start, COMPLETE=>complete, ACTIVE=>active, CHOSEN=>chosen, IDLE_NEXT=>idle_next, STATE_OUT=>STATE_REG_OUT);
+		START=>start, COMPLETE=>complete, ACTIVE=>active, CHOSEN=>chosen, IDLE_NEXT=>idle_next,
+		DONE_EXEC=>done_exec, EXEC_ANTIC_COMPLETE=>exec_antic_complete, EXEC_DMA_COMPLETE=>exec_dma_complete, EXEC_CPU_COMPLETE=>exec_cpu_complete,
+		STATE_OUT=>STATE_REG_OUT);
 
 	MEMORY_READY_ANTIC <= antic_ready;
 	MEMORY_READY_DMA <= dma_ready;
@@ -284,8 +295,8 @@ BEGIN
 	place <= chosen.place;
 	memory_address <= place.high&chosen.addr(11 downto 0);
 
-	atari_complete <= cpu_ready or antic_ready;
-	atari_write_complete <= (cpu_ready or dma_ready) and chosen.write_enable;
+	atari_complete <= exec_cpu_complete or exec_antic_complete;
+	atari_write_complete <= (exec_cpu_complete or exec_dma_complete) and chosen.write_enable;
 
 	-------------------------------------------------------------------------
 	-- Maps
@@ -295,7 +306,9 @@ BEGIN
 		ADDR=>chosen.addr, WRITE_DATA=>chosen.write_data, WRITE_COMPLETE=>atari_write_complete,
 		BANK=>bank, BANK_ANTIC=>bank_antic, BANK_CPU=>bank_cpu, SELF_TEST_IN_BANK=>self_test_in_bank, BASIC=>basic);
 
-gen_atari : if system=system_atari generate
+	other_bank_enable <= bank_antic when other_is_antic='1' else bank_cpu;
+
+gen_atari_unreg : if system=system_atari and registered_decoder=0 generate
 	freezer_for_antic : entity work.freezer_area
 	port map (ADDR=>ANTIC_ADDR, WRITE_ENABLE=>'0', FREEZER_ENABLE=>FREEZER_ENABLE, FREEZER_STATE=>freezer_state, TAKE=>freezer_take_antic);
 	freezer_for_others : entity work.freezer_area
@@ -315,7 +328,21 @@ gen_atari : if system=system_atari generate
 		BANK=>bank, BANK_ENABLE=>bank_cpu, SELF_TEST_IN_BANK=>self_test_in_bank, MAP_OUT=>other_map);
 end generate;
 
-gen_5200 : if system=system_5200 generate
+gen_atari_reg : if system=system_atari and registered_decoder/=0 generate
+	freezer_shared : entity work.freezer_area
+	port map (ADDR=>other_addr, WRITE_ENABLE=>other_write_enable, FREEZER_ENABLE=>FREEZER_ENABLE, FREEZER_STATE=>freezer_state, TAKE=>freezer_take_other);
+	freezer_take_antic <= freezer_take_other;
+
+	map_shared : entity work.atari_map
+	generic map (low_memory=>low_memory, internal_ram=>internal_ram)
+	port map (ADDR=>other_addr, WRITE_ENABLE=>other_write_enable, ATARI800MODE=>ATARI800MODE, RAM_SELECT=>RAM_SELECT, ROM_IN_RAM=>ROM_IN_RAM,
+		VBXE_SWITCH=>VBXE_SWITCH, VBXE_REG_BASE=>VBXE_REG_BASE, COVOX_SWITCH=>COVOX_SWITCH, PORTB=>PORTB, BASIC=>basic, MPD_N=>PBI_MPD_N,
+		CART_ENABLE=>cart_enable, CART_RD4=>cart_emu_rd4, CART_RD5=>cart_emu_rd5, FREEZER_TAKE=>freezer_take_other,
+		BANK=>bank, BANK_ENABLE=>other_bank_enable, SELF_TEST_IN_BANK=>self_test_in_bank, MAP_OUT=>other_map);
+	antic_map <= memory_map_none;
+end generate;
+
+gen_5200_unreg : if system=system_5200 and registered_decoder=0 generate
 	freezer_take_antic <= '0';
 	freezer_take_other <= '0';
 
@@ -325,6 +352,16 @@ gen_5200 : if system=system_5200 generate
 	map_for_others : entity work.atari5200_map
 	generic map (low_memory=>low_memory, internal_ram=>internal_ram)
 	port map (ADDR=>other_addr, WRITE_ENABLE=>other_write_enable, ROM_IN_RAM=>ROM_IN_RAM, MAP_OUT=>other_map);
+end generate;
+
+gen_5200_reg : if system=system_5200 and registered_decoder/=0 generate
+	freezer_take_antic <= '0';
+	freezer_take_other <= '0';
+
+	map_shared : entity work.atari5200_map
+	generic map (low_memory=>low_memory, internal_ram=>internal_ram)
+	port map (ADDR=>other_addr, WRITE_ENABLE=>other_write_enable, ROM_IN_RAM=>ROM_IN_RAM, MAP_OUT=>other_map);
+	antic_map <= memory_map_none;
 end generate;
 
 	-------------------------------------------------------------------------
@@ -345,7 +382,9 @@ end generate;
 	PBI_REQUEST <= pbi_start_cpu or (pbi_start_antic and not(PBI_REGIONS)) or antic_early_start; -- with regions ANTIC's has started before
 	PBI_WR_ENABLE <= pbi_start_cpu and cpu_write_enable;
 	PBI_ADDR <= chosen.addr;
-	PBI_BUS_ADDR <= ANTIC_ADDR when antic_early_start='1' else chosen.addr;
+	PBI_BUS_ADDR <= ANTIC_ADDR when (antic_early_start='1' or (registered_decoder/=0 and pbi_start_antic='1'))
+		else CPU_ADDR when (registered_decoder/=0 and pbi_start_cpu='1')
+		else chosen.addr;
 
 	-------------------------------------------------------------------------
 	-- Emulated cartridge. It only matters where the map selects it, so S4 and S5 don't need the rest of the selection
@@ -380,7 +419,7 @@ end generate;
 	freezer_rw <= not(chosen.write_enable_freezer);
 
 	freezer : entity work.FreezerLogic
-	port map (clk=>CLK, reset_n=>RESET_N, clk_enable=>atari_complete, cpu_cycle=>cpu_ready, activate_n=>freezer_activate_n, dualpokey_n=>'0',
+	port map (clk=>CLK, reset_n=>RESET_N, clk_enable=>atari_complete, cpu_cycle=>exec_cpu_complete, activate_n=>freezer_activate_n, dualpokey_n=>'0',
 		a=>chosen.addr, d_in=>chosen.write_data, rw=>freezer_rw, disable_atari=>open,
 		access_type=>freezer_access_type, access_address=>freezer_address,
 		request=>freezer_request, request_complete=>freezer_complete, d_out=>freezer_dout, state_out=>freezer_state);
@@ -394,7 +433,7 @@ end generate;
 	-------------------------------------------------------------------------
 	-- Memories and chips
 
-	WRITE_DATA <= chosen.write_data;
+	WRITE_DATA <= CPU_WRITE_DATA when (registered_decoder/=0 and pbi_start_cpu='1') else chosen.write_data;
 
 	RAM_REQUEST <= start and place.ram and not(memac_take);
 	RAM_ADDR <= memory_address(ram_address_width-1 downto 0);
@@ -411,17 +450,17 @@ end generate;
 	port map (PLACE=>place, MEMORY_ADDRESS=>memory_address, FREEZER_ROM=>freezer_access_type(0), FREEZER_ADDRESS=>freezer_address,
 		CART_ADDRESS=>cart_address, SDRAM_ADDR=>SDRAM_ADDR);
 
-	GTIA_WR_ENABLE <= place.gtia and chosen.write_enable;
-	ANTIC_WR_ENABLE <= place.antic and chosen.write_enable;
-	PIA_WR_ENABLE <= place.pia and chosen.write_enable;
-	PIA_RD_ENABLE <= place.pia and active;
+	GTIA_WR_ENABLE <= active and place.gtia and chosen.write_enable;
+	ANTIC_WR_ENABLE <= active and place.antic and chosen.write_enable;
+	PIA_WR_ENABLE <= active and place.pia and chosen.write_enable;
+	PIA_RD_ENABLE <= active and place.pia;
 
 	POKEY_REQUEST <= start and place.pokey;
 	POKEY_ADDR <= "100000"&chosen.addr(1 downto 0) when place.covox='1' else chosen.addr(7 downto 0);
 	POKEY_WRITE_N <= not(chosen.write_enable);
 
-	VBXE_WRITE_ENABLE <= place.vbxe and chosen.write_enable;
-	VBXE_SOFT_RESET <= place.gtia and chosen.write_enable and chosen.addr(7) when system=system_atari else '0';
+	VBXE_WRITE_ENABLE <= active and place.vbxe and chosen.write_enable;
+	VBXE_SOFT_RESET <= active and place.gtia and chosen.write_enable and chosen.addr(7) when system=system_atari else '0';
 	vbxe_hide1 : entity work.vbxe_hide
 	port map (CLK=>CLK, RESET_N=>RESET_N, HALT=>HALT, VBXE_SWITCH=>VBXE_SWITCH, CPU_FETCH=>CPU_FETCH, IDLE_NEXT=>idle_next, HIDE=>VBXE_HIDE);
 
@@ -446,5 +485,32 @@ end generate;
 		MEMAC_DATA=>MEMAC_DATA_READ, MEMAC_COMPLETE=>MEMAC_REQUEST_COMPLETE,
 		PBI_DATA=>PBI_DATA, PBI_COMPLETE=>PBI_REQUEST_COMPLETE,
 		FREEZER_DATA=>freezer_dout, FREEZER_COMPLETE=>freezer_complete,
-		DATA=>MEMORY_DATA, CACHE_DATA=>MEMORY_CACHE_DATA, COMPLETE=>complete);
+		DATA=>data_raw, CACHE_DATA=>cache_data_raw, COMPLETE=>complete);
+
+gen_data_unreg : if registered_decoder = 0 generate
+	MEMORY_DATA <= data_raw;
+	MEMORY_CACHE_DATA <= cache_data_raw;
+end generate;
+
+gen_data_reg : if registered_decoder /= 0 generate
+	signal data_reg, data_next : std_logic_vector(7 downto 0);
+	signal cache_data_reg, cache_data_next : std_logic_vector(7 downto 0);
+begin
+	process(CLK, RESET_N)
+	begin
+		if (RESET_N = '0') then
+			data_reg <= (others => '0');
+			cache_data_reg <= (others => '1');
+		elsif (CLK'event and CLK = '1') then
+			data_reg <= data_next;
+			cache_data_reg <= cache_data_next;
+		end if;
+	end process;
+
+	data_next <= data_raw when done_exec = '1' else data_reg;
+	cache_data_next <= cache_data_raw when done_exec = '1' else cache_data_reg;
+
+	MEMORY_DATA <= data_reg;
+	MEMORY_CACHE_DATA <= cache_data_reg;
+end generate;
 END vhdl;

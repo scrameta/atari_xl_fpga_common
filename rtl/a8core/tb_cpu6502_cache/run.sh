@@ -7,10 +7,13 @@ W=$(mktemp -d)
 trap 'rm -rf $W' EXIT
 A=..
 
-# 1. Quartus VHDL-93 compatibility check on the new RTL files
+# 1. Quartus VHDL-93 compatibility check on the new/modified RTL files
 echo "Checking VHDL-93 compatibility..."
 ghdl -a --std=93 -fsynopsys --workdir=$W -Wno-hide \
-	$A/address_decoder_pkg.vhdl $A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl
+	$A/../components/generic_ram_infer.vhdl $A/mmu.vhdl $A/pbi_area.vhdl $A/cart_logic.vhd $A/freezer_logic.vhd \
+	$A/address_decoder_pkg.vhdl $A/ram_banks.vhdl $A/freezer_area.vhdl $A/atari_map.vhdl $A/atari5200_map.vhdl \
+	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
+	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl
 
 # 2. Full simulation with real address_decoder
 rm -f $W/*.cf $W/*.o
@@ -20,9 +23,14 @@ ghdl -a $O $A/../components/generic_ram_infer.vhdl $A/mmu.vhdl $A/pbi_area.vhdl 
 	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
 	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl \
 	tb_cpu6502_cache.vhd
-ghdl -e $O -o $W/tb_cpu6502_cache tb_cpu6502_cache 2>/dev/null || true
+(
+	cd "$W"
+	ghdl -m $O tb_cpu6502_cache
 
-for sb in 12 13; do
-	echo "== size_bits=$sb =="
-	$W/tb_cpu6502_cache -gsize_bits=$sb -gops=${OPS:-25000} -gseed=${SEED:-1} --ieee-asserts=disable-at-0
-done
+	for sb in 12 13; do
+		for rd in 0 1; do
+			echo "== size_bits=$sb reg_dec=$rd =="
+			ghdl -r $O tb_cpu6502_cache -gsize_bits=$sb -greg_dec=$rd -gops=${OPS:-25000} -gseed=${SEED:-1} --ieee-asserts=disable-at-0
+		done
+	done
+)

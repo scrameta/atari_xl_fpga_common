@@ -21,6 +21,7 @@ use work.address_decoder_pkg.all;
 entity tb_cpu6502_cache is
 	generic (
 		size_bits : integer := 12;
+		reg_dec : integer := 0;
 		ops : integer := 25000;
 		seed : integer := 1
 	);
@@ -168,7 +169,7 @@ begin
 	);
 
 	decoder : entity work.address_decoder
-	generic map (system => system_atari, low_memory => 0, internal_ram => 131072, ram_address_width => 19)
+	generic map (system => system_atari, low_memory => 0, internal_ram => 131072, ram_address_width => 19, registered_decoder => reg_dec)
 	port map (
 		CLK => clk,
 		RESET_N => reset_n,
