@@ -94,15 +94,16 @@ BEGIN
 		adder_result := acc_reg + resize(channel_mux,18);	
 		acc_next <= adder_result;	
 		
+		-- each channel is selected a clock before it is added, see amplitudeModulator.vhdl
 		case phase_reg is
 		when "000" =>
-			channel_sel <= "001" and filter_en0_ext;
-		when "001" =>
 			channel_sel <= "010" and filter_en1_ext;
+		when "001" =>
+			channel_sel <= "011" and filter_en2_ext;
 		when "010" =>
-			channel_sel <= "011" and filter_en2_ext;		
+			channel_sel <= "100" and filter_en3_ext;
 		when "011" =>
-			channel_sel <= "100" and filter_en3_ext;		
+			channel_sel <= "001" and not(filter_en0_ext);
 			prefilter_next	<= adder_result(17 downto 2);
 			acc_next <= (others=>'0'); --base for direct
 			bias:=
@@ -111,13 +112,13 @@ BEGIN
 				logic_to_unsigned(not(filter_en2cd_ext(0)) and bias_channel,0);
 			acc_next(16 downto 13) <= signed(std_logic_vector(bias));
 		when "100" =>
-			channel_sel <= "001" and not(filter_en0_ext);
-		when "101" =>
 			channel_sel <= "010" and not(filter_en1_ext);
-		when "110" =>
+		when "101" =>
 			channel_sel <= "011" and not(filter_en2cd_ext);
-		when "111" =>
+		when "110" =>
 			channel_sel <= "100" and not(filter_en3_ext);
+		when "111" =>
+			channel_sel <= "001" and filter_en0_ext;
 			phase_next <= (others=>'0');
 			direct_next <= adder_result(17 downto 2);
 			acc_next <= (others=>'0'); --base for filter

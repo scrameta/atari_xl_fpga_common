@@ -533,6 +533,11 @@ decode_addr1 : entity work.complete_address_decoder
 	vol_abc : entity work.SID_amplitudeModulator
 	PORT MAP
 	( 
+		CLK => clk,
+		RESET_N => reset_n,
+
+		SIDTYPE => sidtype,
+
 		WAVE_A => wave_a_reg,
 		ENVELOPE_A => envelope_a_reg,
 		WAVE_B => wave_b_reg,
