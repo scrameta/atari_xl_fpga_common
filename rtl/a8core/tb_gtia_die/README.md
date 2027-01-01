@@ -25,19 +25,21 @@ gives AN when the chip does, AN needs one more colour clock of delay in the core
 
 ## Same as the die
 
-Players, missiles, HPOS, SIZE, colours, PRIOR bits 0 to 5, hires, steady mode 10, PM DMA with VDELAY, collisions.
+Players, missiles, HPOS, SIZE, GRAF, colours, PRIOR bits 0 to 5, hires, steady modes 9 to 11, PM DMA with VDELAY, collisions, HITCLR, the
+picture around vertical sync.
+
+These were different, and the core was changed to do what the die does:
+
+- GRAFP0-3 and GRAFM writes took effect 3 colour clocks too early.
+- HITCLR cleared the collisions once, at the start of the write's cycle. The die holds them clear until PHI2 rises in the next cycle.
+- Mode 9, fifth player over a player: the pixel's luminance was ORed in. The die doesn't when there is a player.
+- Mode 11, fifth player over a pixel of 0: COLPF3's luminance was kept. On the die it is 0, like the background's.
+- The first colour clock of vertical sync was the background colour. It is black.
 
 ## Different
 
-Causes marked * were confirmed: with a trial fix in a copy of the core the scenario has no differences left.
-
 | What | Core | Die |
 |---|---|---|
-| GRAFP0-3, GRAFM writes * | take effect 3 clocks earlier than on the die | |
-| HITCLR * | clears at the start of the write's cycle | holds the collisions clear until PHI2 rises again: 3 clocks more |
-| Mode 9, fifth player over a player * | the pixel's luminance is ORed in | not ORed in when there is a player |
-| Mode 11, fifth player over a pixel of 0 * | keeps COLPF3's luminance | luminance 0 |
-| First clock of vertical sync * | background colour | black |
 | Entering modes 9 to 11 in a line | | one or two clocks show a mix of both modes |
 | Leaving modes 9 and 11 in a line | `PRIOR_HOLD` | see below |
 | First DMA of a line in cycle 8, GRACTL on, no missile DMA | not taken for the missiles | taken |
