@@ -82,18 +82,6 @@ ARCHITECTURE vhdl OF pokey IS
 	);
 	END component;
 
-	component syncreset_enable_divider IS
-	generic(COUNT : natural := 1; RESETCOUNT : natural := 0);
-	PORT 
-	( 
-		CLK : IN STD_LOGIC;
-		syncreset : in std_logic;
-		reset_n : in std_logic;
-		ENABLE_IN : IN STD_LOGIC;
-		
-		ENABLE_OUT : OUT STD_LOGIC
-	);
-	END component;
 	
 	component pokey_poly_17_9 IS
 	PORT 
@@ -155,6 +143,7 @@ ARCHITECTURE vhdl OF pokey IS
 	( 
 		CLK : IN STD_LOGIC;
 		RESET_N : IN STD_LOGIC;
+		ENABLE_179 : IN STD_LOGIC;
 
 		NOISE_SELECT : IN STD_LOGIC_VECTOR(2 downto 0);
 			
@@ -229,7 +218,22 @@ ARCHITECTURE vhdl OF pokey IS
 	end component;
 	
 	--signal enable_179 : std_logic;
-	signal enable_64 : std_logic;
+	signal enable_audio : std_logic;  -- 64KHz or 15KHz, for the timers
+	signal enable_15_pot : std_logic; -- one cycle before enable_15
+	signal div_64_next : std_logic_vector(4 downto 0);
+	signal div_64_reg : std_logic_vector(4 downto 0);
+	signal div_64_match : std_logic;
+	signal div_15_next : std_logic_vector(6 downto 0);
+	signal div_15_reg : std_logic_vector(6 downto 0);
+	signal div_15_match : std_logic;
+	signal tick_64_next : std_logic;
+	signal tick_64_reg : std_logic;
+	signal tick_15_next : std_logic;
+	signal tick_15_reg : std_logic;
+	signal tick_15_late_next : std_logic;
+	signal tick_15_late_reg : std_logic;
+	signal tick_audio_next : std_logic;
+	signal tick_audio_reg : std_logic;
 	signal enable_15 : std_logic;
 
 	signal audf0_delayed_reg : std_logic_vector(7 downto 0);
@@ -275,6 +279,7 @@ ARCHITECTURE vhdl OF pokey IS
 	
 	signal stimer_write : std_logic;
 	signal stimer_write_delayed : std_logic;
+	signal stimer_audio_reset : std_logic;
 	
 	signal audf0_pulse_noise : std_logic;
 	signal audf1_pulse_noise : std_logic;
@@ -295,11 +300,6 @@ ARCHITECTURE vhdl OF pokey IS
 	signal chan2_output_reg : std_logic;
 	signal chan3_output_reg : std_logic;
 
-	-- high-pass latch clocks: timer 3/4 pulses delayed (AHRM 5.3 "High-pass filter")
-	constant HIGHPASS_CLOCK_DELAY : natural := 1;
-	signal highpass0_clock : std_logic;
-	signal highpass1_clock : std_logic;
-	
 	signal highpass0_next : std_logic;
 	signal highpass1_next : std_logic;	
 	signal highpass0_reg : std_logic;
@@ -345,6 +345,8 @@ ARCHITECTURE vhdl OF pokey IS
 	signal serial_ip_framing_reg : std_logic;
 	signal serial_ip_overrun_next : std_logic;
 	signal serial_ip_overrun_reg : std_logic;
+	signal serin_irq_reg : std_logic;
+	signal serin_irq : std_logic;
 	signal serial_op_needed_interrupt : std_logic;
 	signal serial_op_needed_interrupt_delayed_next : std_logic_vector(1 downto 0);
 	signal serial_op_needed_interrupt_delayed_reg : std_logic_vector(1 downto 0);
@@ -386,24 +388,32 @@ ARCHITECTURE vhdl OF pokey IS
 	signal serout_active_reg : std_logic;
 	
 	signal serial_clock_reset : std_logic;
-	signal serout_sync_reset : std_logic;
+	signal timer4_pulse_reg, timer2_pulse_reg : std_logic;  -- timer 4/2 pulse, a cycle on
+	signal timer4_div_reg, timer2_div_reg : std_logic;      -- the divide by 2 flip-flops
+	signal serout_clock, serin_clock : std_logic;
+	signal serin_clock_select : std_logic;
+	signal serin_resync_next, serin_resync_reg : std_logic;
+	signal sio_clockout_reg : std_logic;
+	signal serin_clock_pipe_reg : std_logic_vector(3 downto 0);
+	signal sio_in_pipe_reg : std_logic_vector(3 downto 0);
+	signal sio_in_data, sio_in_start : std_logic;
+	signal serout_holding_full_pipe_reg : std_logic_vector(1 downto 0);
+	signal serout_holding_ready : std_logic;
+	signal serial_out_pipe_reg : std_logic_vector(3 downto 0);
+	signal serial_out : std_logic;
 	signal skrest_write : std_logic;
 	
-	signal serout_enable : std_logic;
-	signal serout_enable_delayed : std_logic;
-	signal serin_enable : std_logic;
-	signal serin_enable_delayed : std_logic;
 	
 	signal async_serial_reset : std_logic;
 	signal waiting_for_start_bit : std_logic;
 	
-	signal serin_clock_next : std_logic;
-	signal serin_clock_reg : std_logic;
+	signal serin_fast_clock_next : std_logic;
+	signal serin_fast_clock_reg : std_logic;
 	signal serin_clock_last_next : std_logic;
 	signal serin_clock_last_reg : std_logic;
 
-	signal serout_clock_next : std_logic;
-	signal serout_clock_reg : std_logic;
+	signal serout_fast_clock_next : std_logic;
+	signal serout_fast_clock_reg : std_logic;
 	signal serout_clock_last_next : std_logic;
 	signal serout_clock_last_reg : std_logic;
 	
@@ -457,6 +467,8 @@ ARCHITECTURE vhdl OF pokey IS
 	
 	signal pot_reset_next : std_logic; -- '1' = no scan in progress
 	signal pot_reset_reg : std_logic;
+	signal pot_start_next : std_logic_vector(1 downto 0);
+	signal pot_start_reg : std_logic_vector(1 downto 0); -- first cycles of a scan
 
 	signal potgo_pending_next : std_logic;
 	signal potgo_pending_reg : std_logic;
@@ -468,8 +480,6 @@ ARCHITECTURE vhdl OF pokey IS
 	signal pot_updated_reg : std_logic_vector(7 downto 0);
 
 	-- SIO receive FIFO
-	signal serin_enable_pokey : std_logic;            -- the POKEY timer clock for the receive shift register
-	signal serout_enable_pokey : std_logic;
 	signal serin_byte_done : std_logic;               -- a byte has just been received (same clock as the IRQ pulse)
 	signal fifo_active : std_logic;                   -- the FIFO is in use (BASIC or FAST)
 	signal fifo_empty : std_logic;
@@ -536,12 +546,12 @@ BEGIN
 	
 			keyboard_overrun_reg <= '0';
 			
-			serin_clock_reg <= '0';
+			serin_fast_clock_reg <= '0';
 			serin_clock_last_reg <= '0';
-			serout_clock_reg <= '0';
+			serout_fast_clock_reg <= '0';
 			serout_clock_last_reg <= '0';
 			
-			twotone_reg <= '0';
+			twotone_reg <= '1';
 			
 			sio_in_reg <= '0';
 			
@@ -559,10 +569,18 @@ BEGIN
 			pot_counter_reg <= (others=>'0');
 			
 			pot_reset_reg <= '1';
+			pot_start_reg <= (others=>'0');
 			potgo_pending_reg <= '0';
 			pot_stop_reg <= '0';
 			pot_counter_prev_reg <= (others=>'0');
 			pot_updated_reg <= (others=>'0');
+
+			div_64_reg <= (others=>'1');
+			div_15_reg <= (others=>'0');
+			tick_64_reg <= '0';
+			tick_15_reg <= '0';
+			tick_15_late_reg <= '0';
+			tick_audio_reg <= '0';
 
 			noise_4_reg <= (others=>'0');
 			noise_5_reg <= (others=>'0');
@@ -622,9 +640,9 @@ BEGIN
 			
 			keyboard_overrun_reg <= keyboard_overrun_next;
 			
-			serin_clock_reg <= serin_clock_next;
+			serin_fast_clock_reg <= serin_fast_clock_next;
 			serin_clock_last_reg <= serin_clock_last_next;
-			serout_clock_reg <= serout_clock_next;
+			serout_fast_clock_reg <= serout_fast_clock_next;
 			serout_clock_last_reg <= serout_clock_last_next;
 			
 			twotone_reg <= twotone_next;
@@ -645,10 +663,18 @@ BEGIN
 			pot_counter_reg <= pot_counter_next;
 			
 			pot_reset_reg <= pot_reset_next;
+			pot_start_reg <= pot_start_next;
 			potgo_pending_reg <= potgo_pending_next;
 			pot_stop_reg <= pot_stop_next;
 			pot_counter_prev_reg <= pot_counter_prev_next;
 			pot_updated_reg <= pot_updated_next;
+
+			div_64_reg <= div_64_next;
+			div_15_reg <= div_15_next;
+			tick_64_reg <= tick_64_next;
+			tick_15_reg <= tick_15_next;
+			tick_15_late_reg <= tick_15_late_next;
+			tick_audio_reg <= tick_audio_next;
 
 			noise_4_reg <= noise_4_next;
 			noise_5_reg <= noise_5_next;
@@ -664,19 +690,12 @@ BEGIN
 		port map (addr_in=>addr, addr_decoded=>addr_decoded);
 	
 	-- clock selection
-	process(enable_64,enable_15,enable_179,audctl_delayed_reg,audf0_pulse,audf2_pulse)
+	process(enable_audio,enable_179,audctl_delayed_reg,audf0_pulse,audf2_pulse)
 	begin
-		audf0_enable <= enable_64;
-		audf1_enable <= enable_64;
-		audf2_enable <= enable_64;
-		audf3_enable <= enable_64;		
-		
-		if (audctl_delayed_reg(0) = '1') then
-			audf0_enable <= enable_15;
-			audf1_enable <= enable_15;
-			audf2_enable <= enable_15;
-			audf3_enable <= enable_15;
-		end if;
+		audf0_enable <= enable_audio;
+		audf1_enable <= enable_audio;
+		audf2_enable <= enable_audio;
+		audf3_enable <= enable_audio;
 
 		if (audctl_delayed_reg(6) = '1') then
 			audf0_enable <= enable_179;
@@ -830,10 +849,9 @@ BEGIN
 			if (addr_decoded(15) = '1') then --SKCTL
 				skctl_next <= data_in;
 
-				-- Selecting external clocks (%000) resets only the serial clock
-				-- flip-flops, not the shift registers or state machines (AHRM 5.6
-				-- "Serial port reset"; die: R on the timer 2/4 divide-by-2 latches).
-				-- The state machines are reset by init mode instead (see initmode).
+				-- FAST mode only: otherwise %000 holds the serial clock flip-flops in reset
+				-- for as long as it is selected. It does not reset the shift registers or
+				-- state machines (AHRM 5.6 "Serial port reset"), init mode does (see initmode).
 				if (data_in(6 downto 4)="000") then
 					serial_clock_reset <= '1';
 				end if;
@@ -938,7 +956,7 @@ BEGIN
 	end process;
 	
 	-- Fire interrupts
-	process (irqen_reg, irqst_reg, audf0_pulse, audf1_pulse, audf3_pulse, other_key_irq, serial_ip_ready_interrupt, serout_active_reg, serial_op_needed_interrupt, serial_op_needed_interrupt_delayed_reg, break_irq, enable_179, fifo_active, fifo_irq)
+	process (irqen_reg, irqst_reg, audf0_pulse, audf1_pulse, audf3_pulse, other_key_irq, serin_irq, serout_active_reg, serial_op_needed_interrupt, serial_op_needed_interrupt_delayed_reg, break_irq, enable_179, fifo_active, fifo_irq)
 	begin
 		serial_op_needed_interrupt_delayed_next <= serial_op_needed_interrupt_delayed_reg;
 		if (enable_179='1') then
@@ -979,7 +997,7 @@ BEGIN
 			irqst_next(7) <= not(irqen_reg(7));			
 		end if;		
 	
-		if (serial_ip_ready_interrupt = '1') then
+		if (serin_irq = '1') then
 			irqst_next(5) <= not(irqen_reg(5));
 		end if;
 
@@ -1002,17 +1020,22 @@ BEGIN
 		generic map (count=>3)
 		port map (clk=>clk, sync_reset=>'0',data_in=>stimer_write, enable=>enable_179, reset_n=>reset_n, data_out=>stimer_write_delayed);
 		
-	--stimer_write_delayed <= stimer_write;
+
+	-- STIMER sets the channel outputs before it reloads the timers: two cycles before, less
+	-- the cycle that the noise filters take (die: rstAudPhase, and reload12/34)
+	stimer_audio_delay : latch_delay_line
+		generic map (count=>1)
+		port map (clk=>clk, sync_reset=>'0',data_in=>stimer_write, enable=>enable_179, reset_n=>reset_n, data_out=>stimer_audio_reset);
 	
 	-- Instantiate audio noise filters
 	pokey_noise_filter0 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc0_reg(7 downto 5),pulse_in=>audf0_pulse,pulse_out=>audf0_pulse_noise,noise_4=>noise_4,noise_5=>noise_5,noise_large=>noise_large, sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc0_reg(7 downto 5),pulse_in=>audf0_pulse,pulse_out=>audf0_pulse_noise,noise_4=>noise_4,noise_5=>noise_5,noise_large=>noise_large, sync_reset=>stimer_audio_reset);
 	pokey_noise_filter1 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc1_reg(7 downto 5),pulse_in=>audf1_pulse,pulse_out=>audf1_pulse_noise,noise_4=>noise_4_reg(0),noise_5=>noise_5_reg(0),noise_large=>noise_large_reg(0), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc1_reg(7 downto 5),pulse_in=>audf1_pulse,pulse_out=>audf1_pulse_noise,noise_4=>noise_4_reg(0),noise_5=>noise_5_reg(0),noise_large=>noise_large_reg(0), sync_reset=>stimer_audio_reset);
 	pokey_noise_filter2 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc2_reg(7 downto 5),pulse_in=>audf2_pulse,pulse_out=>audf2_pulse_noise,noise_4=>noise_4_reg(1),noise_5=>noise_5_reg(1),noise_large=>noise_large_reg(1), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc2_reg(7 downto 5),pulse_in=>audf2_pulse,pulse_out=>audf2_pulse_noise,noise_4=>noise_4_reg(1),noise_5=>noise_5_reg(1),noise_large=>noise_large_reg(1), sync_reset=>stimer_audio_reset);
 	pokey_noise_filter3 : pokey_noise_filter
-		port map(clk=>clk,reset_n=>reset_n,noise_select=>audc3_reg(7 downto 5),pulse_in=>audf3_pulse,pulse_out=>audf3_pulse_noise,noise_4=>noise_4_reg(2),noise_5=>noise_5_reg(2),noise_large=>noise_large_reg(2), sync_reset=>stimer_write_delayed);
+		port map(clk=>clk,reset_n=>reset_n,enable_179=>enable_179,noise_select=>audc3_reg(7 downto 5),pulse_in=>audf3_pulse,pulse_out=>audf3_pulse_noise,noise_4=>noise_4_reg(2),noise_5=>noise_5_reg(2),noise_large=>noise_large_reg(2), sync_reset=>stimer_audio_reset);
 	
 	-- Audio output stage
 	-- (toggling now handled in the noise filter - the subtlety on when to toggle and when to sample is important)
@@ -1022,13 +1045,21 @@ BEGIN
 	chan3_output_next <= audf3_pulse_noise;
 	
 	-- High pass filters
-	process(audctl_delayed_reg,highpass0_clock,highpass1_clock,chan0_output_reg, chan1_output_reg, chan2_output_reg, chan3_output_reg, highpass0_reg, highpass1_reg)
+	-- The latch takes the channel output at the high channel's timer pulse. The output of
+	-- the low channel changes one cycle after its own pulse, so a pulse of the low channel
+	-- in the same cycle or the one before is not seen yet: with both timers in step the
+	-- latch holds the level from before the toggle, and the filter gives a high output
+	-- (die: sheet 4, the Cell 2 with Ld = timer 3/4). With high-pass off, ch1/2 and ch3/4
+	-- outputs have the same timing (synchronised ch1+ch3 cancel); the die has no clocked
+	-- stage between the ch1/2 output node and the DAC.
+	-- AHRM 5.3 "High-pass filter" describes half-cycle pulses here; the schematic has none.
+	process(audctl_delayed_reg,audf2_pulse,audf3_pulse,chan0_output_reg, chan1_output_reg, chan2_output_reg, chan3_output_reg, highpass0_reg, highpass1_reg)
 	begin
 		highpass0_next <= highpass0_reg;
 		highpass1_next <= highpass1_reg;
 		
 		if (audctl_delayed_reg(2) = '1') then
-			if (highpass0_clock = '1') then
+			if (audf2_pulse = '1') then
 				highpass0_next <= chan0_output_reg;
 			end if;
 		else
@@ -1036,7 +1067,7 @@ BEGIN
 		end if;
 		
 		if (audctl_delayed_reg(1) = '1') then
-			if (highpass1_clock = '1') then
+			if (audf3_pulse = '1') then
 				highpass1_next <= chan1_output_reg;
 			end if;
 		else
@@ -1045,19 +1076,6 @@ BEGIN
 		
 	end process;
 
-	-- The high-pass latch is clocked from the high channel's timer through a longer
-	-- path than the low channel's own output: AHRM gives ~1.5 cycles from the high
-	-- channel's clock to the XOR, so channels 1 and 3 synchronised with ch3 two
-	-- cycles ahead give a half-cycle pulse. With high-pass off, ch1/2 and ch3/4
-	-- outputs have the same timing (synchronised ch1+ch3 cancel); the die has no
-	-- clocked stage between the ch1/2 output node and the DAC.
-	highpass0_clock_delay : delay_line
-		generic map (count=>HIGHPASS_CLOCK_DELAY)
-		port map (clk=>clk, sync_reset=>'0', data_in=>audf2_pulse, enable=>enable_179, reset_n=>reset_n, data_out=>highpass0_clock);
-	highpass1_clock_delay : delay_line
-		generic map (count=>HIGHPASS_CLOCK_DELAY)
-		port map (clk=>clk, sync_reset=>'0', data_in=>audf3_pulse, enable=>enable_179, reset_n=>reset_n, data_out=>highpass1_clock);
-	
 	-- Instantiate key pokey clocks
 	-- ~1.79MHz - from 25MHz/14
 	-- ~64KHz - from 1.79MHz/28
@@ -1066,15 +1084,36 @@ BEGIN
 	--	generic map (COUNT=>14)
 	--	port map(clk=>clk,reset_n=>reset_n,enable_in=>'1',enable_out=>enable_179);		
 		
-	-- resetcount 6/33
-	enable_64_div : syncreset_enable_divider
-		generic map (COUNT=>28,RESETCOUNT=>7) -- 28-22
-		port map(clk=>clk,syncreset=>initmode,reset_n=>reset_n,enable_in=>enable_179,enable_out=>enable_64);
-		
-	enable_15_div : syncreset_enable_divider
-		generic map (COUNT=>114,RESETCOUNT=>34) -- 114-81
-		port map(clk=>clk,syncreset=>initmode,reset_n=>reset_n,enable_in=>enable_179,enable_out=>enable_15);
-		
+	-- The 64KHz and 15KHz dividers are shift registers on the die (sheet 3). Init feeds their
+	-- inputs, so it takes 5 and 7 cycles to clear them, and a shorter one leaves another
+	-- phase. 28 and 114 cycles: the decoded state is also fed back, which skips states.
+	div_64_match <= '1' when div_64_reg = "00010" else '0'; -- bit 0 is the first stage
+	div_15_match <= '1' when div_15_reg = "1001001" else '0';
+	process(enable_179, div_64_reg, div_15_reg, div_64_match, div_15_match, initmode, tick_64_reg, tick_15_reg, tick_15_late_reg, tick_audio_reg, audctl_delayed_reg)
+	begin
+		div_64_next <= div_64_reg;
+		div_15_next <= div_15_reg;
+		tick_64_next <= tick_64_reg;
+		tick_15_next <= tick_15_reg;
+		tick_15_late_next <= tick_15_late_reg;
+		tick_audio_next <= tick_audio_reg;
+		if (enable_179 = '1') then
+			div_64_next <= div_64_reg(3 downto 0)&((div_64_reg(2) xor div_64_reg(4)) or div_64_match or initmode);
+			div_15_next <= div_15_reg(5 downto 0)&(((div_15_reg(5) xnor div_15_reg(6)) or div_15_match) and not(initmode));
+			tick_64_next <= div_64_match;
+			tick_15_next <= div_15_match;
+			tick_15_late_next <= tick_15_reg;
+			-- AUDCTL bit 0 selects the tick for the timers one cycle before it reaches them
+			tick_audio_next <= tick_64_reg;
+			if (audctl_delayed_reg(0) = '1') then
+				tick_audio_next <= tick_15_reg;
+			end if;
+		end if;
+	end process;
+	enable_audio <= tick_audio_reg and enable_179;
+	enable_15 <= tick_15_late_reg and enable_179;
+	enable_15_pot <= tick_15_reg and enable_179;
+
 	-- Instantiate pokey noise circuits (lfsr)
 	initmode <= skctl_next(1) nor skctl_next(0);
 	poly_17_19_lfsr : pokey_poly_17_9
@@ -1127,33 +1166,95 @@ BEGIN
 	end process;
 	
 	-- serial port output	
-	-- Serial clock pipeline. On the die the timer pulse directly clocks the
-	-- divide-by-two flip-flops (Cell 2, Ld = Timer2/Timer4), and the clocked
-	-- stages sit after them, in the edge detectors (sdoClock/sdiClock) and the
-	-- state latches. STIMER only suppresses timer pulses that have not fired
-	-- yet (reload12/34 on the timer output NOR); it does not reach these flip-flops
-	-- or anything after them, so a pulse that has already fired still clocks the
-	-- serial port. Only the %000 clock mode resets them (R input).
+	-- Serial clocks. On the die the timer 2 and timer 4 pulses clock one divide by 2
+	-- flip-flop each (Cell 2, Ld = Timer2/Timer4), and SKCTL only selects which one, or
+	-- the level of BCLK, goes to the output and input edge detectors (sdoClock/sdiClock).
+	-- So a timer keeps its phase whatever the mode, and both directions share timer 4's.
+	-- The flip-flops are held at 0 for as long as the clock mode is %000, and the start
+	-- bit detector holds timer 4's at 1. STIMER only suppresses timer pulses that have
+	-- not fired yet (reload12/34 on the timer output NOR); it does not reach these
+	-- flip-flops or anything after them.
 	-- Output: timer 2/4 pulse to shift register load (and IRQST bit 3) is one
 	-- cycle; with two, Acid800 pokey_sertiming fails ("loaded too late").
-	serout_sync_reset <= serial_clock_reset;
-	serout_clock_delay : delay_line
-		generic map (count=>1)
-		port map (clk=>clk, sync_reset=>serout_sync_reset,data_in=>serout_enable, enable=>enable_179, reset_n=>reset_n, data_out=>serout_enable_pokey);
-
-	serin_clock_delay : delay_line
-		generic map (count=>5)
-		port map (clk=>clk, sync_reset=>serout_sync_reset,data_in=>serin_enable, enable=>enable_179, reset_n=>reset_n, data_out=>serin_enable_pokey);
-
-	-- SIO FIFO FAST mode: the fine divisor clocks the shift registers instead (no 1.79 MHz grid)
-	serin_enable_delayed <= fast_pulse when fast_rx = '1' else serin_enable_pokey;
-	serout_enable_delayed <= fast_pulse when fast_tx = '1' else serout_enable_pokey;
-		
-	
-	process(serout_enable_delayed, skctl_reg, serout_active_reg, serout_clock_last_reg,serout_clock_reg, serout_holding_load, serout_holding_reg, serout_holding_full_reg, serout_shift_reg, serout_bitcount_reg, serial_out_reg, twotone_reg, audf0_pulse, audf1_pulse, serial_clock_reset, initmode)
+	process(clk,reset_n)
 	begin
-		serout_clock_next <= serout_clock_reg;
-		serout_clock_last_next <= serout_clock_reg;
+		if (reset_n='0') then
+			timer4_pulse_reg <= '0';
+			timer2_pulse_reg <= '0';
+			timer4_div_reg <= '0';
+			timer2_div_reg <= '0';
+			serin_clock_pipe_reg <= (others=>'0');
+			sio_in_pipe_reg <= (others=>'1');
+			sio_clockout_reg <= '0';
+			serin_resync_reg <= '0';
+			serin_irq_reg <= '0';
+			serout_holding_full_pipe_reg <= (others=>'0');
+			serial_out_pipe_reg <= (others=>'1');
+		elsif (clk'event and clk='1') then
+			if (enable_179 = '1') then
+				timer4_pulse_reg <= audf3_pulse;
+				timer2_pulse_reg <= audf1_pulse;
+				timer4_div_reg <= timer4_div_reg xor timer4_pulse_reg;
+				timer2_div_reg <= timer2_div_reg xor timer2_pulse_reg;
+				serin_clock_pipe_reg <= serin_clock_select & serin_clock_pipe_reg(3 downto 1);
+				sio_in_pipe_reg <= sio_in2_reg & sio_in_pipe_reg(3 downto 1);
+				serin_irq_reg <= '0';
+				serout_holding_full_pipe_reg <= serout_holding_full_reg & serout_holding_full_pipe_reg(1);
+				serial_out_pipe_reg <= serial_out_reg & serial_out_pipe_reg(3 downto 1);
+			end if;
+			sio_clockout_reg <= serout_clock;
+			serin_resync_reg <= serin_resync_next;
+			if (fast_tx = '0' and skctl_reg(6 downto 5) = "00") then
+				sio_clockout_reg <= clock_reg; -- the pin follows BCLK before the output side does
+			end if;
+			if (serial_ip_ready_interrupt = '1') then
+				serin_irq_reg <= '1';
+			end if;
+			if (async_serial_reset = '1') then
+				timer4_div_reg <= '1';
+			end if;
+			if (skctl_reg(6 downto 4) = "000") then
+				timer4_pulse_reg <= '0';
+				timer2_pulse_reg <= '0';
+				timer4_div_reg <= '0';
+				timer2_div_reg <= '0';
+			end if;
+			if (serial_op_needed_interrupt = '1') then -- load: the start bit is on the pin at once
+				serial_out_pipe_reg <= (others=>'0');
+			end if;
+			if (serial_op_needed_interrupt = '1' or initmode = '1') then
+				serout_holding_full_pipe_reg <= (others=>'0');
+			end if;
+			if (SIO_RECEIVE=0) then
+				sio_in_pipe_reg <= (others=>'1');
+			end if;
+		end if;
+	end process;
+
+	-- SIO FIFO FAST mode: the fine divisor toggles the clocks instead (no 1.79 MHz grid),
+	-- and the pipelines that are counted in 1.79 MHz cycles are left out
+	process(fast_tx, serout_fast_clock_reg, skctl_reg, clock_sync_reg, timer2_div_reg, timer4_div_reg)
+	begin
+		if (fast_tx = '1') then
+			serout_clock <= serout_fast_clock_reg;
+		elsif (skctl_reg(6 downto 5) = "00") then
+			serout_clock <= clock_sync_reg;
+		elsif (skctl_reg(6 downto 5) = "11") then
+			serout_clock <= timer2_div_reg;
+		else
+			serout_clock <= timer4_div_reg;
+		end if;
+	end process;
+	serin_clock_select <= clock_sync_reg when skctl_reg(5 downto 4) = "00" else timer4_div_reg;
+	serin_clock <= serin_fast_clock_reg when fast_rx = '1' else serin_clock_pipe_reg(0);
+
+	serout_holding_ready <= serout_holding_full_reg when fast_tx = '1' else serout_holding_full_pipe_reg(0);
+	serial_out <= serial_out_reg when fast_tx = '1' else serial_out_pipe_reg(0);
+	
+	process(fast_pulse, fast_tx, skctl_reg, serout_active_reg, serout_clock_last_reg, serout_clock, serout_holding_ready, serial_out, serout_holding_load, serout_holding_reg, serout_holding_full_reg, serout_shift_reg, serout_bitcount_reg, serial_out_reg, twotone_reg, audf0_pulse, audf1_pulse, serial_clock_reset, initmode)
+	begin
+		serout_fast_clock_next <= serout_clock;
+		serout_clock_last_next <= serout_clock;
 	
 		serout_shift_next <= serout_shift_reg;
 		serout_bitcount_next <= serout_bitcount_reg;
@@ -1161,13 +1262,13 @@ BEGIN
 		serout_active_next <= serout_active_reg;
 		
 		serial_out_next <= serial_out_reg; -- output from shift reg (if unchanged)
-		sio_out_next <= serial_out_reg and not(skctl_reg(7));
+		sio_out_next <= serial_out and not(skctl_reg(7));
 
 		-- two tone output
 		twotone_next <= twotone_reg;
 		twotone_reset <= '0';
 		
-		if ((audf1_pulse or (audf0_pulse and (serial_out_reg and not skctl_reg(7)))) = '1') then
+		if ((audf1_pulse or (audf0_pulse and (serial_out and not skctl_reg(7)))) = '1') then
 			twotone_next <= not(twotone_reg);
 			twotone_reset <= skctl_reg(3);
 		end if;
@@ -1179,15 +1280,15 @@ BEGIN
 		serial_op_needed_interrupt <= '0';		
 		
 		-- generate clock from enable signals
-		if (serout_enable_delayed = '1') then
-			serout_clock_next <= not(serout_clock_reg);
+		if (fast_tx = '1' and fast_pulse = '1') then
+			serout_fast_clock_next <= not(serout_clock);
 		end if;
 		
 		-- output bits over sio
-		if (serout_clock_last_reg = '0' and serout_clock_reg = '1') then
+		if (serout_clock_last_reg = '0' and serout_clock = '1') then
 			-- reload
 			if (serout_bitcount_reg = X"0") then
-				if (serout_holding_full_reg='1') then -- unless, more to send in holding reg?
+				if (serout_holding_ready='1') then -- unless, more to send in holding reg?
 					serout_bitcount_next <= X"9"; -- 10 bits to send, 9 more after this
 					serout_shift_next <= '1'&serout_holding_reg&'0';
 					serial_out_next <= '0'; -- start bit (serout_shift_reg(0) after this cycle)
@@ -1212,15 +1313,15 @@ BEGIN
 			serout_holding_full_next <= '1';
 		end if;
 
-		-- Two-tone divide-by-two is held at 0 while two-tone mode is off
+		-- Two-tone divide-by-two is held with its output high while two-tone mode is off
 		-- (AHRM 5.6 "Serial port reset"; die: NOR with /SKCTL3 in the toggle loop).
 		if (skctl_reg(3) = '0') then
-			twotone_next <= '0';
+			twotone_next <= '1';
 		end if;
 
-		-- %000 serial clock mode: reset the clock flip-flops only.
-		if (serial_clock_reset = '1') then
-			serout_clock_next <= '0';
+		-- %000 serial clock mode written in FAST mode: reset the clock flip-flop only
+		if (fast_tx = '1' and serial_clock_reset = '1') then
+			serout_fast_clock_next <= '0';
 			serout_clock_last_next <= '0';
 		end if;
 
@@ -1249,12 +1350,19 @@ BEGIN
 
 	sio_in_next <= sio_in2_reg when SIO_RECEIVE=1 else '1';
 		
+	-- The bit is sampled before the clock pipeline: the die latches it about when the timer
+	-- clocks its flip-flop, not when the shift register moves. The start bit detector
+	-- sees the input a cycle earlier. SKSTAT bit 4 is the input itself.
+	sio_in_data <= sio_in_reg when fast_rx = '1' else sio_in_pipe_reg(0);
+	sio_in_start <= sio_in_reg when fast_rx = '1' else sio_in_pipe_reg(1);
+
 	waiting_for_start_bit <= '1' when serin_bitcount_reg = X"9" or SIO_RECEIVE=0 else '0';
+	serin_irq <= serial_ip_ready_interrupt when fast_rx = '1' else serin_irq_reg and enable_179; -- a cycle after SERIN
 	serin_byte_done <= serial_ip_ready_interrupt;
-	process(serin_enable_delayed,serin_clock_last_reg,serin_clock_reg, sio_in_reg, serin_reg,serin_shift_reg, serin_bitcount_reg, serial_ip_overrun_reg, serial_ip_framing_reg, skrest_write, irqst_reg, skctl_reg, waiting_for_start_bit, serial_clock_reset, initmode, fifo_active, fifo_full, fifo_pop, fifo_head)
+	process(fast_pulse, fast_rx, serin_resync_reg, serin_clock_last_reg, serin_clock, sio_in_data, sio_in_start, serin_reg,serin_shift_reg, serin_bitcount_reg, serial_ip_overrun_reg, serial_ip_framing_reg, skrest_write, irqst_reg, skctl_reg, waiting_for_start_bit, serial_clock_reset, initmode, fifo_active, fifo_full, fifo_pop, fifo_head)
 	begin
-		serin_clock_next <= serin_clock_reg;
-		serin_clock_last_next <= serin_clock_reg;
+		serin_fast_clock_next <= serin_clock;
+		serin_clock_last_next <= serin_clock;
 	
 		serin_shift_next <= serin_shift_reg;
 		serin_bitcount_next <= serin_bitcount_reg;
@@ -1267,20 +1375,38 @@ BEGIN
 		async_serial_reset <= '0';
 		
 		-- generate clock from enable signals
-		if (serin_enable_delayed = '1') then
-			serin_clock_next <= not(serin_clock_reg);
+		if (fast_rx = '1' and fast_pulse = '1') then
+			serin_fast_clock_next <= not(serin_clock);
 		end if;
 		
-		-- resync clock on receipt of start bit
-		if ((skctl_reg(4) and sio_in_reg and waiting_for_start_bit)= '1') then
-			async_serial_reset <= '1';
-			serin_clock_next <= '1';
+		-- Resync the clock on receipt of a start bit: the clock is held from a stop bit, or
+		-- an idle line, until the falling edge of the next start bit. On the die this is a
+		-- latch, set by the input clock: after selecting an asynchronous mode timers 3 and 4
+		-- run on until the input clock has seen the idle line.
+		serin_resync_next <= serin_resync_reg;
+		if (sio_in_start = '0' and sio_in_data = '1') then
+			serin_resync_next <= '0';
+		end if;
+		if (serin_clock_last_reg='1' and serin_clock='0' and sio_in_data='1' and
+			(waiting_for_start_bit='1' or serin_bitcount_reg=X"0")) then
+			serin_resync_next <= '1';
+		end if;
+		if (skctl_reg(4) = '0') then
+			serin_resync_next <= '0';
+		end if;
+		if (fast_rx = '1') then
+			if ((skctl_reg(4) and sio_in_start and waiting_for_start_bit)= '1') then
+				async_serial_reset <= '1';
+				serin_fast_clock_next <= '1';
+			end if;
+		else
+			async_serial_reset <= serin_resync_reg;
 		end if;
 		
 		-- receive bits into shift reg		
-		if (serin_clock_last_reg='1' and serin_clock_reg='0') then -- failing edge					
-			if (((waiting_for_start_bit and not(sio_in_reg)) or not(waiting_for_start_bit))='1') then				
-				serin_shift_next <= sio_in_reg&serin_shift_reg(9 downto 1);
+		if (serin_clock_last_reg='1' and serin_clock='0') then -- failing edge					
+			if (((waiting_for_start_bit and not(sio_in_data)) or not(waiting_for_start_bit))='1') then				
+				serin_shift_next <= sio_in_data&serin_shift_reg(9 downto 1);
 			
 				if (serin_bitcount_reg = X"0") then -- full byte
 					serin_bitcount_next <= X"9"; -- next... no disable for serial input, always happening.
@@ -1297,7 +1423,7 @@ BEGIN
 						end if;				
 						
 						-- flag up framing problem (stop bit is 1 - pull from sio since reg not yet shifted)
-						if (sio_in_reg='0') then
+						if (sio_in_data='0') then
 							serial_ip_framing_next <= '1';
 						end if;
 					else
@@ -1326,10 +1452,10 @@ BEGIN
 			serial_ip_framing_next <= '0';
 		end if;
 		
-		-- %000 serial clock mode: reset the clock flip-flop only. With it at 0 the
-		-- input next samples after two input clocks (AHRM 5.6 "Serial port reset").
-		if (serial_clock_reset = '1') then
-			serin_clock_next <= '0';
+		-- %000 serial clock mode written in FAST mode: reset the clock flip-flop only. With
+		-- it at 0 the input next samples after two input clocks (AHRM 5.6 "Serial port reset").
+		if (fast_rx = '1' and serial_clock_reset = '1') then
+			serin_fast_clock_next <= '0';
 			serin_clock_last_next <= '0';
 		end if;
 
@@ -1345,11 +1471,10 @@ BEGIN
 			serial_ip_framing_next <= serial_ip_framing_reg and not(skrest_write);
 		end if;
 
-		-- With the input always 1 it waits for a start bit forever: the resync
-		-- (async_serial_reset) is all that's left
+		-- With the input always 1 it waits for a start bit forever: the clock and the
+		-- resync (async_serial_reset) are all that's left
 		if (SIO_RECEIVE=0) then
-			serin_clock_next <= '0';
-			serin_clock_last_next <= '0';
+			serin_fast_clock_next <= '0';
 			serin_bitcount_next <= (others=>'0');
 			serin_shift_next <= (others=>'0');
 			serin_next <= (others=>'0');
@@ -1359,58 +1484,23 @@ BEGIN
 		end if;
 	end process;
 	
-	-- serial clocks
-	process(sio_clockin_in1_reg,skctl_reg,clock_reg,clock_sync_reg,audf1_pulse,audf2_pulse,audf3_pulse,enable_179)
-		variable clk_edge : std_logic;
+	-- BCLK input
+	process(sio_clockin_in1_reg,clock_reg,clock_sync_reg,enable_179)
 	begin
 		clock_next <= clock_reg;
 		clock_sync_next <= clock_sync_reg;
-
-		clk_edge := (not(clock_sync_reg) and clock_reg) or (clock_sync_reg and not(clock_reg));
-		if (SIO_RECEIVE=0) then
-			clk_edge := '0';
-		end if;
 
 		if (enable_179='1') then
 			clock_next <= sio_clockin_in1_reg;
 			clock_sync_next <= clock_reg;
 		end if;
-	
-		serout_enable <= '0';
-		serin_enable <= '0';
-		clock_input <= '1'; -- when output, outputs channel 4
-		
-		case skctl_reg(6 downto 4) is
-			when "000" =>
-				serin_enable <= clk_edge;
-				serout_enable <= clk_edge;
-			when "001" =>
-				serin_enable <= audf3_pulse;
-				serout_enable <= clk_edge;
-			when "010" =>
-				serin_enable <= audf3_pulse;
-				serout_enable <= audf3_pulse;
-				clock_input <= '0';
-			when "011" =>
-				serin_enable <= audf3_pulse;
-				serout_enable <= audf3_pulse;
-			when "100" =>
-				serin_enable <= clk_edge;
-				serout_enable <= audf3_pulse;
-			when "101" =>
-				serin_enable <= audf3_pulse;
-				serout_enable <= audf3_pulse;
-			when "110" =>
-				serin_enable <= audf3_pulse;
-				serout_enable <= audf1_pulse;
-				clock_input <= '0';
-			when "111" =>			
-				serin_enable <= audf3_pulse;
-				serout_enable <= audf1_pulse;
-			when others =>
-				-- nop
-		end case;
+		if (SIO_RECEIVE=0) then
+			clock_next <= '1';
+			clock_sync_next <= '1';
+		end if;
 	end process;
+
+	clock_input <= '0' when skctl_reg(5 downto 4) = "10" else '1'; -- when output, outputs channel 4
 	
 	-- keyboard overrun (i.e. second key pressed before interrupt cleared)
 	process(other_key_irq,keyboard_overrun_reg,skrest_write,irqst_reg)
@@ -1459,7 +1549,7 @@ end generate;
 	-- * A live POTn read on the cycle it changes returns old AND new (the
 	--   "transitional" values in AHRM 5.9 "Reading live counters").
 	-- * Dump transistors are on only in slow mode with no scan in progress.
-	process(potgo_write, potgo_pending_reg, pot_reset_reg, pot_stop_reg, pot_counter_reg, pot_in, enable_15, enable_179, skctl_reg, pot0_reg, pot1_reg, pot2_reg, pot3_reg, pot4_reg, pot5_reg, pot6_reg, pot7_reg, pot_counter_prev_reg, pot_updated_reg)
+	process(potgo_write, potgo_pending_reg, pot_reset_reg, pot_start_reg, pot_stop_reg, pot_counter_reg, pot_in, enable_15_pot, enable_179, skctl_reg, pot0_reg, pot1_reg, pot2_reg, pot3_reg, pot4_reg, pot5_reg, pot6_reg, pot7_reg, pot_counter_prev_reg, pot_updated_reg)
 		variable count : std_logic_vector(7 downto 0);
 		variable latch : std_logic_vector(7 downto 0);
 	begin
@@ -1473,6 +1563,7 @@ end generate;
 		pot7_next <= pot7_reg;
 
 		pot_reset_next <= pot_reset_reg;
+		pot_start_next <= pot_start_reg;
 		pot_stop_next <= pot_stop_reg;
 		potgo_pending_next <= potgo_pending_reg or potgo_write;
 		pot_counter_next <= pot_counter_reg;
@@ -1485,25 +1576,33 @@ end generate;
 		if (enable_179 = '1') then
 			pot_counter_prev_next <= pot_counter_reg;
 			pot_updated_next <= (others=>'0');
+			pot_start_next <= pot_start_reg(0) & '0';
 
 			if (potgo_pending_reg = '1') then
-				-- counter cleared in the cycle after the POTGO write
+				-- counter cleared in the cycle after the POTGO write. Unless a scan was in
+				-- progress the latches only follow it two cycles later, so an input that is
+				-- already high then keeps its old value.
+				pot_start_next <= pot_start_reg(0) & pot_reset_reg;
+				if (pot_reset_reg = '0') then
+					latch := not(pot_in);
+				end if;
 				potgo_pending_next <= potgo_write;
 				count := (others=>'0');
 				pot_reset_next <= '0';
 				pot_stop_next <= '0';
-				latch := not(pot_in);
 			elsif (pot_reset_reg = '0') then
 				if (pot_stop_reg = '1') then
 					pot_reset_next <= '1'; -- scan over: ALLPOT forced to $00
 				else
-					if ((enable_15 and not(skctl_reg(2))) = '1' or skctl_reg(2) = '1') then
+					if ((enable_15_pot and not(skctl_reg(2))) = '1' or skctl_reg(2) = '1') then
 						count := std_logic_vector(unsigned(pot_counter_reg) + 1);
 					end if;
 					if (pot_counter_reg = X"E4") then -- 228, seen one cycle late
 						pot_stop_next <= '1';
 					end if;
-					latch := not(pot_in);
+					if (pot_start_reg = "00") then
+						latch := not(pot_in);
+					end if;
 				end if;
 			end if;
 
@@ -1538,9 +1637,9 @@ end generate;
 	sio_out2 <= sio_out_reg;	
 	sio_out3 <= sio_out_reg;	
 	
-	sio_clockout <= serout_clock_reg;
+	sio_clockout <= sio_clockout_reg;
 	sio_clockin_oe <= not(clock_input);
-	sio_clockin_out <= serin_clock_reg;
+	sio_clockin_out <= serin_fast_clock_reg when fast_rx = '1' else timer4_div_reg;
 	
 	-- dump transistors: slow pot scan mode and no scan in progress
 	pot_reset <= pot_reset_reg and not(skctl_reg(2));
@@ -1623,7 +1722,7 @@ end generate;
 		begin
 			if (clk'event and clk='1') then
 				if (fifo_write='1') then
-					fifo_ram(to_integer(wr_ptr_reg(L-1 downto 0))) <= (not(sio_in_reg)) & serin_shift_reg(9 downto 2);
+					fifo_ram(to_integer(wr_ptr_reg(L-1 downto 0))) <= (not(sio_in_data)) & serin_shift_reg(9 downto 2);
 				end if;
 				ram_q <= fifo_ram(to_integer(rd_ptr_reg(L-1 downto 0)));
 			end if;
