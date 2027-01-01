@@ -328,9 +328,7 @@ PORT MAP(CLK => CLK,
 		 SAMPLE_RAM_WRITE_DATA => open,
 		 SAMPLE_RAM_READ_DATA => "00000000");
 
--- TODO, this is freddy, replace with 5200 equiv rather than generic
--- Also remove dma logic from here if possible
-mmu1 : entity work.address_decoder
+address_decoder1 : entity work.address_decoder
 GENERIC MAP(low_memory => low_memory, system => 10, internal_ram => internal_ram)
 PORT MAP(CLK => CLK,
 		 CPU_FETCH => CPU_FETCH,
@@ -345,11 +343,8 @@ PORT MAP(CLK => CLK,
 		 ROM_REQUEST_COMPLETE => ROM_REQUEST_COMPLETE,
 
 		 PBI_REQUEST_COMPLETE => PBI_REQUEST_COMPLETE,
-		 --PBI_TAKEOVER => PBI_TAKEOVER,
-		 --PBI_RELEASE => PBI_RELEASE,
-                 PBI_TAKEOVER => '0',
-                 PBI_RELEASE => '0',
-		 --PBI_MPD_N => PBI_MPD_N,
+		 PBI_TAKEOVER => '0',
+		 PBI_RELEASE => '0',
 		 PBI_MPD_N => '1',
 		 PBI_DATA => "11111111",
 		 reset_n => RESET_N,

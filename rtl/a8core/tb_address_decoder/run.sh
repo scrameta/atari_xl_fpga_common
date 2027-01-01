@@ -11,7 +11,7 @@ O="--std=08 -fsynopsys -frelaxed --workdir=$W -Wno-hide -Wno-library -Wno-bindin
 A=..
 ghdl -a $O $A/../components/generic_ram_infer.vhdl $A/mmu.vhdl $A/pbi_area.vhdl $A/cart_logic.vhd $A/freezer_logic.vhd \
 	$A/address_decoder_pkg.vhdl $A/ram_banks.vhdl $A/freezer_area.vhdl $A/atari_map.vhdl $A/atari5200_map.vhdl $A/firmware_map.vhdl $A/dma_request.vhdl \
-	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/address_decoder.vhdl \
+	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
 	$W/address_decoder_old.vhdl tb_pkg.vhd side.vhd tb_address_decoder.vhd
 ghdl -e $O tb_address_decoder 2>/dev/null || true
 

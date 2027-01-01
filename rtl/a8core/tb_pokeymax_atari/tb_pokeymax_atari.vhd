@@ -127,7 +127,6 @@ begin
 		HOST_WRITE => host_write, HOST_WRITE_DATA => host_data, SETTINGS => stored);
 
 	decoder : entity work.address_decoder
-	generic map (covox => 1)
 	port map (
 		CLK => clk, reset_n => reset_n,
 		CPU_ADDR => cpu_addr, CPU_FETCH => cpu_fetch, CPU_WRITE_N => cpu_write_n, CPU_WRITE_DATA => cpu_write_data,

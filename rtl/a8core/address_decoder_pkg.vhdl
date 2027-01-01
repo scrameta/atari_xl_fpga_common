@@ -10,6 +10,28 @@ LIBRARY ieee;
 USE ieee.std_logic_1164.all;
 
 PACKAGE address_decoder_pkg IS
+	-- The generic system
+	constant system_atari : integer := 0; -- 400/800/XL/XE
+	constant system_5200 : integer := 10;
+
+	-- RAM_SELECT on the XL/XE
+	constant ram_xl_64k : std_logic_vector(2 downto 0) := "000";
+	constant ram_xl_128k : std_logic_vector(2 downto 0) := "001";
+	constant ram_xl_320k_compy : std_logic_vector(2 downto 0) := "010";
+	constant ram_xl_320k_rambo : std_logic_vector(2 downto 0) := "011";
+	constant ram_xl_576k_compy : std_logic_vector(2 downto 0) := "100";
+	constant ram_xl_576k_rambo : std_logic_vector(2 downto 0) := "101";
+	constant ram_xl_1088k_rambo : std_logic_vector(2 downto 0) := "110";
+	constant ram_xl_4mb_axlon : std_logic_vector(2 downto 0) := "111";
+
+	-- RAM_SELECT on the 400/800
+	constant ram_800_8k : std_logic_vector(2 downto 0) := "000";
+	constant ram_800_16k : std_logic_vector(2 downto 0) := "001";
+	constant ram_800_32k : std_logic_vector(2 downto 0) := "010";
+	constant ram_800_48k : std_logic_vector(2 downto 0) := "011";
+	constant ram_800_52k : std_logic_vector(2 downto 0) := "100";
+	constant ram_800_4mb_axlon : std_logic_vector(2 downto 0) := "101"; -- with 48k of base RAM
+
 	-- Where an access goes, from one of the maps: atari_map, atari5200_map or firmware_map. One bit for each place and no
 	-- encoding, so the choice between the masters is the only logic between a map and the devices.
 	type memory_map_t is record
@@ -47,10 +69,38 @@ PACKAGE address_decoder_pkg IS
 	-- all of data if enable is 1, else 0. For one hot multiplexers
 	function gate(enable : std_logic; data : std_logic_vector) return std_logic_vector;
 
-	-- the first 16K bank that is not in RAM but in SDRAM
-	function first_sdram_bank(internal_ram : integer) return integer;
-	function sdram_basic_base(low_memory : integer) return std_logic_vector; -- 22 downto 13
-	function sdram_os_base(low_memory : integer) return std_logic_vector; -- 22 downto 14
+	-- An access by one of the masters
+	type access_t is record
+		-- one of these
+		by_antic : std_logic;
+		by_dma : std_logic;
+		by_cpu : std_logic;
+		by_sample : std_logic;
+
+		addr : std_logic_vector(15 downto 0);
+		place : memory_map_t;
+		write_data : std_logic_vector(31 downto 0);
+		write_enable : std_logic;
+		write_enable_freezer : std_logic; -- also for a write that goes to the PBI instead
+		width : std_logic_vector(2 downto 0); -- 32,16,8 bits
+	end record;
+	constant width_8 : std_logic_vector(2 downto 0) := "001";
+	constant access_none : access_t := (place=>memory_map_none, addr=>(others=>'0'), write_data=>(others=>'0'), width=>width_8, others=>'0');
+
+	-- Where all but the RAM banks is in SDRAM. From 0 there is RAM: the base 64K, then the banks. Those in internal_ram are not used.
+	type sdram_layout_t is record
+		basic : std_logic_vector(22 downto 0); -- 8K
+		os : std_logic_vector(22 downto 0); -- 16K
+		cart : std_logic_vector(22 downto 0);
+		cart_bits : integer; -- it has 2**cart_bits bytes
+		freezer_ram : std_logic_vector(22 downto 0); -- 128K
+		freezer_rom : std_logic_vector(22 downto 0); -- 64K
+		sample : std_logic_vector(22 downto 0); -- 64K
+	end record;
+	function sdram_layout(low_memory : integer) return sdram_layout_t;
+
+	-- is this 16K bank above internal_ram?
+	function bank_in_sdram(bank : std_logic_vector; internal_ram : integer) return std_logic;
 END address_decoder_pkg;
 
 PACKAGE BODY address_decoder_pkg IS
@@ -63,32 +113,53 @@ PACKAGE BODY address_decoder_pkg IS
 		return res;
 	end gate;
 
-	function first_sdram_bank(internal_ram : integer) return integer is
-		variable bank : integer := 0;
+	function sdram_layout(low_memory : integer) return sdram_layout_t is
+		variable res : sdram_layout_t;
+	begin
+		case low_memory is
+			when 0 => -- 8MB. RAM up to 40FFFF, 410000-47FFFF is free for the firmware
+				res.freezer_ram := "100"&x"80000";
+				res.freezer_rom := "100"&x"A0000";
+				res.cart        := "101"&x"00000";
+				res.cart_bits   := 21;
+				res.basic       := "111"&x"00000";
+				res.os          := "111"&x"04000";
+				res.sample      := "111"&x"80000";
+			when 1 => -- 1MB. RAM up to 01FFFF, no room for the sample RAM
+				res.freezer_ram := "000"&x"20000";
+				res.cart        := "000"&x"40000"; -- up to 067FFF
+				res.cart_bits   := 18;
+				res.basic       := "000"&x"68000";
+				res.os          := "000"&x"6C000";
+				res.freezer_rom := "000"&x"70000";
+				res.sample      := (others=>'0');
+			when others => -- 512K. RAM up to 01FFFF, no room for the freezer and the sample RAM
+				res.cart        := "000"&x"20000"; -- up to 037FFF
+				res.cart_bits   := 17;
+				res.basic       := "000"&x"38000";
+				res.os          := "000"&x"3C000";
+				res.freezer_ram := (others=>'0');
+				res.freezer_rom := (others=>'0');
+				res.sample      := (others=>'0');
+		end case;
+		return res;
+	end sdram_layout;
+
+	function bank_in_sdram(bank : std_logic_vector; internal_ram : integer) return std_logic is
 		variable size : integer := 16384;
+		variable res : std_logic := '0';
 	begin
-		while (size < internal_ram) loop
-			size := size*2;
-			bank := bank+1;
+		if (internal_ram=0) then
+			return '1';
+		end if;
+		-- a power of 2, so any bit from there up
+		for i in bank'reverse_range loop
+			if (size >= internal_ram) then
+				res := res or bank(i);
+			else
+				size := size*2;
+			end if;
 		end loop;
-		return bank;
-	end first_sdram_bank;
-
-	function sdram_basic_base(low_memory : integer) return std_logic_vector is
-	begin
-		case low_memory is
-			when 0 => return "1110000000"; -- $700000
-			when 1 => return "0000110100"; -- $068000
-			when others => return "0000011100"; -- $038000
-		end case;
-	end sdram_basic_base;
-
-	function sdram_os_base(low_memory : integer) return std_logic_vector is
-	begin
-		case low_memory is
-			when 0 => return "111000001"; -- $704000
-			when 1 => return "000011011"; -- $06C000
-			when others => return "000001111"; -- $03C000
-		end case;
-	end sdram_os_base;
+		return res;
+	end bank_in_sdram;
 END address_decoder_pkg;

@@ -14,13 +14,20 @@ USE work.address_decoder_pkg.all;
 ENTITY memory_data_select IS
 PORT
 (
+	CLK : IN STD_LOGIC;
+	RESET_N : IN STD_LOGIC;
+
 	PLACE : IN memory_map_t;
 	MEMAC_TAKE : IN STD_LOGIC;
 	PBI_TAKE : IN STD_LOGIC;
 	FREEZER_MEMORY : IN STD_LOGIC; -- its RAM or ROM in SDRAM
 	FREEZER_ITSELF : IN STD_LOGIC; -- with neither of these it reads $FF
 
-	LAST_BUS : IN STD_LOGIC_VECTOR(7 downto 0);
+	-- where there is no device the bus keeps what the last access of the 6502 or ANTIC left there
+	BUS_COMPLETE : IN STD_LOGIC;
+	WRITE_ENABLE : IN STD_LOGIC;
+	WRITE_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+
 	GTIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	CACHE_GTIA_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
 	POKEY_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
@@ -55,9 +62,13 @@ END memory_data_select;
 ARCHITECTURE vhdl OF memory_data_select IS
 	constant all_ones : std_logic_vector(7 downto 0) := x"FF";
 
+	signal last_bus_reg : std_logic_vector(7 downto 0);
+	signal last_bus_next : std_logic_vector(7 downto 0);
+
 	signal chip_data : std_logic_vector(7 downto 0);
 	signal memory_data : std_logic_vector(7 downto 0);
 	signal map_data : std_logic_vector(7 downto 0);
+	signal bus_data : std_logic_vector(7 downto 0);
 	signal freezer_read : std_logic_vector(7 downto 0);
 
 	signal map_complete : std_logic;
@@ -67,14 +78,26 @@ ARCHITECTURE vhdl OF memory_data_select IS
 	signal wide_sdram : std_logic;
 	signal cached : std_logic;
 BEGIN
+	process(CLK,RESET_N)
+	begin
+		if (RESET_N='0') then
+			last_bus_reg <= (others=>'0');
+		elsif (CLK'event and CLK='1') then
+			last_bus_reg <= last_bus_next;
+		end if;
+	end process;
+
+	last_bus_next <= last_bus_reg when BUS_COMPLETE='0' else WRITE_DATA when WRITE_ENABLE='1' else bus_data;
+
 	-- one hot, so the order doesn't matter
 	chip_data <= gate(PLACE.gtia, GTIA_DATA) or gate(PLACE.antic, ANTIC_DATA) or gate(PLACE.pokey, POKEY_DATA) or gate(PLACE.pia, PIA_DATA)
-		or gate(PLACE.vbxe, VBXE_DATA) or gate(PLACE.cart_control, CART_CONTROL_DATA) or gate(PLACE.last_bus, LAST_BUS);
+		or gate(PLACE.vbxe, VBXE_DATA) or gate(PLACE.cart_control, CART_CONTROL_DATA) or gate(PLACE.last_bus, last_bus_reg);
 	memory_data <= gate(PLACE.ram, RAM_DATA(7 downto 0)) or gate(PLACE.rom, ROM_DATA) or gate(PLACE.sdram, SDRAM_DATA(7 downto 0));
 	map_data <= MEMAC_DATA when MEMAC_TAKE='1' else chip_data or memory_data;
 	freezer_read <= FREEZER_DATA when FREEZER_ITSELF='1' else SDRAM_DATA(7 downto 0) when FREEZER_MEMORY='1' else all_ones;
 
-	DATA(7 downto 0) <= freezer_read when PLACE.freezer='1' else PBI_DATA when PBI_TAKE='1' else map_data;
+	bus_data <= freezer_read when PLACE.freezer='1' else PBI_DATA when PBI_TAKE='1' else map_data;
+	DATA(7 downto 0) <= bus_data;
 
 	-- More than 8 bits are for the firmware: all of the RAM and SDRAM, and from some chips what was last written
 	cached <= PLACE.gtia or PLACE.antic or PLACE.pokey or PLACE.vbxe;

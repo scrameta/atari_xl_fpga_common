@@ -82,7 +82,7 @@ begin
         when 6|7 => return x"FFF"&'1'&bits(3); -- vectors
         when 8 => return bits(2)&"00"&x"F"&"11"&bits(6); -- Axlon
         when 9 => return x"CFFF";
-        when 10 => return "01"&bits(14);
+        when 10 => if rnd(3)=0 then return x"D"&'1'&bits(11); end if; return "01"&bits(14); -- PBI ROM, banks
         when 11 => return "10"&bits(14);
         when 12 => return "00"&bits(14);
         when others => return bits(16);

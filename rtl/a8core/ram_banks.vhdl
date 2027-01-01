@@ -9,8 +9,8 @@
 -- so it is ready before the address is. The address, which is late, only selects between this bank and the base 64K.
 LIBRARY ieee;
 USE ieee.std_logic_1164.all;
-use ieee.numeric_std.all;
-use IEEE.STD_LOGIC_MISC.all;
+USE ieee.numeric_std.all;
+USE work.address_decoder_pkg.all;
 
 ENTITY ram_banks IS
 PORT
@@ -28,9 +28,8 @@ PORT
 	WRITE_COMPLETE : IN STD_LOGIC;
 
 	BANK : OUT STD_LOGIC_VECTOR(8 downto 0); -- "000000100" is the first after the base 64K
-	BANK_ALL : OUT STD_LOGIC; -- switched in for all
-	BANK_ANTIC : OUT STD_LOGIC;
-	BANK_CPU : OUT STD_LOGIC;
+	BANK_ANTIC : OUT STD_LOGIC; -- switched in for ANTIC
+	BANK_CPU : OUT STD_LOGIC; -- and for the 6502
 	SELF_TEST_IN_BANK : OUT STD_LOGIC; -- the self test can still be seen over a bank
 
 	BASIC : OUT STD_LOGIC
@@ -40,6 +39,7 @@ END ram_banks;
 ARCHITECTURE vhdl OF ram_banks IS
 	signal axlon_bank_reg : std_logic_vector(7 downto 0);
 	signal axlon_bank_next : std_logic_vector(7 downto 0);
+	signal axlon_write : std_logic;
 	signal axlon_bank : std_logic_vector(8 downto 0);
 
 	signal basic_reg : std_logic;
@@ -57,28 +57,16 @@ BEGIN
 		end if;
 	end process;
 
-	-- Axlon bank register
-	process(axlon_bank_reg,WRITE_COMPLETE,WRITE_DATA,ADDR,ATARI800MODE,PORTB)
-	begin
-		axlon_bank_next <= axlon_bank_reg;
-		if (WRITE_COMPLETE = '1') then
-			if (ATARI800MODE = '1') then
-				if (ADDR(15) = ADDR(14)) and (ADDR(13 downto 6) = "00111111") then
-					axlon_bank_next <= WRITE_DATA;
-				end if;
-			else
-				if (ADDR = x"CFFF") and (PORTB(0) = '1') then
-					axlon_bank_next <= WRITE_DATA;
-				end if;
-			end if;
-		end if;
-	end process;
+	-- Axlon: $0FC0-$0FFF on the 800 (and where that is seen again above $C000), $CFFF on the XL/XE if RAM is there
+	axlon_write <= WRITE_COMPLETE when ATARI800MODE='1' and ADDR(15)=ADDR(14) and ADDR(13 downto 6)="00111111" else
+		WRITE_COMPLETE and PORTB(0) when ATARI800MODE='0' and ADDR=x"CFFF" else
+		'0';
+	axlon_bank_next <= WRITE_DATA when axlon_write='1' else axlon_bank_reg;
 	axlon_bank <= std_logic_vector(unsigned('0'&axlon_bank_reg) + 4);
 
 	process(RAM_SELECT,PORTB,ATARI800MODE,axlon_bank)
 	begin
 		BANK <= (others=>'0');
-		BANK_ALL <= '0';
 		BANK_ANTIC <= '0';
 		BANK_CPU <= '0';
 		SELF_TEST_IN_BANK <= '1';
@@ -86,45 +74,44 @@ BEGIN
 
 		if (ATARI800MODE='1') then
 			SELF_TEST_IN_BANK <= '0';
-			if (RAM_SELECT="101") then -- 4MB Axlon
+			if (RAM_SELECT=ram_800_4mb_axlon) then
 				BANK <= axlon_bank;
-				BANK_ALL <= '1';
+				BANK_ANTIC <= '1';
+				BANK_CPU <= '1';
 			end if;
 		else
+			BANK_ANTIC <= not(PORTB(4));
+			BANK_CPU <= not(PORTB(4));
 			case RAM_SELECT is
-				when "001" => -- 128k
+				when ram_xl_128k =>
 					BANK(2 downto 0) <= '1'&PORTB(3 downto 2);
 					BANK_ANTIC <= not(PORTB(5));
-					BANK_CPU <= not(PORTB(4));
-				when "010" => -- 320k compy shop
+				when ram_xl_320k_compy =>
 					BANK(4 downto 0) <= '1'&PORTB(7 downto 6)&PORTB(3 downto 2);
 					BANK_ANTIC <= not(PORTB(5));
-					BANK_CPU <= not(PORTB(4));
 					SELF_TEST_IN_BANK <= '0';
-				when "011" => -- 320k rambo
+				when ram_xl_320k_rambo =>
 					BANK(4 downto 0) <= '1'&PORTB(6 downto 5)&PORTB(3 downto 2);
-					BANK_ALL <= not(PORTB(4));
-				when "100" => -- 576k compy shop
+				when ram_xl_576k_compy =>
 					BANK(5 downto 0) <= '1'&PORTB(7 downto 6)&PORTB(3 downto 1);
 					BANK_ANTIC <= not(PORTB(5));
-					BANK_CPU <= not(PORTB(4));
 					SELF_TEST_IN_BANK <= '0';
 					basic_bit_is_bank <= '1';
-				when "101" => -- 576k rambo
+				when ram_xl_576k_rambo =>
 					BANK(5 downto 0) <= '1'&PORTB(6 downto 5)&PORTB(3 downto 1);
-					BANK_ALL <= not(PORTB(4));
 					basic_bit_is_bank <= '1';
-				when "110" => -- 1088k rambo
+				when ram_xl_1088k_rambo => -- the first 4 banks would be the base 64K, so those come last
 					BANK(5 downto 0) <= PORTB(7 downto 5)&PORTB(3 downto 1);
-					BANK(6) <= not(or_reduce(PORTB(7 downto 5)&PORTB(3)));
-					BANK_ALL <= not(PORTB(4));
+					BANK(6) <= not(PORTB(7) or PORTB(6) or PORTB(5) or PORTB(3));
 					SELF_TEST_IN_BANK <= '0';
 					basic_bit_is_bank <= '1';
-				when "111" => -- 4MB Axlon
+				when ram_xl_4mb_axlon =>
 					BANK <= axlon_bank;
-					BANK_ALL <= '1';
+					BANK_ANTIC <= '1';
+					BANK_CPU <= '1';
 				when others => -- 64k
-					-- TODO - portc!
+					BANK_ANTIC <= '0';
+					BANK_CPU <= '0';
 			end case;
 		end if;
 	end process;

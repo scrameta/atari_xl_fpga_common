@@ -111,6 +111,8 @@ architecture tb of side is
   signal pbi_answers : std_logic := '0';
   signal memac_hit : std_logic;
   signal takeover : std_logic;
+  signal halt : std_logic := '0'; -- changes in the middle of the accesses
+  signal covox_switch : std_logic;
   signal first_clock_ready, ram_wanted, rom_wanted, sdram_wanted : std_logic;
   signal released : std_logic := '0'; -- nothing there, so the same access comes again without takeover
   signal antic_seen, cpu_seen, dma_seen, sample_seen : std_logic;
@@ -128,7 +130,7 @@ begin
       SAMPLE_RAM_WRITE_ENABLE=>SAMPLE_RAM_WRITE_ENABLE, SAMPLE_RAM_ADDR=>SAMPLE_RAM_ADDR,
       SAMPLE_RAM_WRITE_DATA=>SAMPLE_RAM_WRITE_DATA, SAMPLE_RAM_READY=>SAMPLE_RAM_READY, VBXE_SWITCH=>s.vbxe_switch,
       VBXE_REG_BASE=>s.vbxe_reg_base, VBXE_DATA=>VBXE_DATA, CACHE_VBXE_DATA=>CACHE_VBXE_DATA,
-      VBXE_WRITE_ENABLE=>VBXE_WRITE_ENABLE, VBXE_SOFT_RESET=>VBXE_SOFT_RESET, HALT=>s.halt, VBXE_HIDE=>VBXE_HIDE,
+      VBXE_WRITE_ENABLE=>VBXE_WRITE_ENABLE, VBXE_SOFT_RESET=>VBXE_SOFT_RESET, HALT=>halt, VBXE_HIDE=>VBXE_HIDE,
       memac_address=>memac_address, memac_write_enable=>memac_write_enable, memac_cpu_access=>memac_cpu_access,
       memac_antic_access=>memac_antic_access, memac_check=>memac_check, memac_data_write=>memac_data_write,
       memac_data_read=>memac_data_read, memac_request=>memac_request, memac_request_complete=>memac_request_complete,
@@ -157,9 +159,10 @@ begin
       ram_addr(20 downto 19) <= SDRAM_ADDR(20 downto 19);
     end generate;
   end generate;
+  covox_switch <= s.covox_switch when covox=1 else '0';
   new_one : if not is_old generate
     dut : entity work.address_decoder
-    generic map (low_memory=>low_memory, system=>system, internal_ram=>internal_ram, covox=>covox, ram_address_width=>ram_address_width)
+    generic map (low_memory=>low_memory, system=>system, internal_ram=>internal_ram, ram_address_width=>ram_address_width)
     port map (CLK=>clk, reset_n=>reset_n, RAM_ADDR=>ram_addr(ram_address_width-1 downto 0),
       CPU_ADDR=>CPU_ADDR, CPU_FETCH=>CPU_FETCH, CPU_WRITE_N=>CPU_WRITE_N, CPU_WRITE_DATA=>CPU_WRITE_DATA,
       ANTIC_ADDR=>ANTIC_ADDR, ANTIC_FETCH=>ANTIC_FETCH, DMA_ADDR=>DMA_ADDR, DMA_FETCH=>DMA_FETCH,
@@ -169,7 +172,7 @@ begin
       SAMPLE_RAM_WRITE_ENABLE=>SAMPLE_RAM_WRITE_ENABLE, SAMPLE_RAM_ADDR=>SAMPLE_RAM_ADDR,
       SAMPLE_RAM_WRITE_DATA=>SAMPLE_RAM_WRITE_DATA, SAMPLE_RAM_READY=>SAMPLE_RAM_READY, VBXE_SWITCH=>s.vbxe_switch,
       VBXE_REG_BASE=>s.vbxe_reg_base, VBXE_DATA=>VBXE_DATA, CACHE_VBXE_DATA=>CACHE_VBXE_DATA,
-      VBXE_WRITE_ENABLE=>VBXE_WRITE_ENABLE, VBXE_SOFT_RESET=>VBXE_SOFT_RESET, HALT=>s.halt, VBXE_HIDE=>VBXE_HIDE,
+      VBXE_WRITE_ENABLE=>VBXE_WRITE_ENABLE, VBXE_SOFT_RESET=>VBXE_SOFT_RESET, HALT=>halt, VBXE_HIDE=>VBXE_HIDE,
       memac_address=>memac_address, memac_write_enable=>memac_write_enable, memac_cpu_access=>memac_cpu_access,
       memac_antic_access=>memac_antic_access, memac_check=>memac_check, memac_data_write=>memac_data_write,
       memac_data_read=>memac_data_read, memac_request=>memac_request, memac_request_complete=>memac_request_complete,
@@ -179,7 +182,7 @@ begin
       PBI_REGIONS=>s.pbi_regions, PBI_WINDOW=>PBI_WINDOW, PBI_BUS_8000=>s.pbi_bus_8000, PBI_BUS_A000=>s.pbi_bus_a000,
       PBI_BUS_D800=>s.pbi_bus_d800, RAM_REQUEST_COMPLETE=>RAM_REQUEST_COMPLETE, ROM_REQUEST_COMPLETE=>ROM_REQUEST_COMPLETE,
       PBI_REQUEST_COMPLETE=>PBI_REQUEST_COMPLETE, POKEY_REQUEST_COMPLETE=>POKEY_REQUEST_COMPLETE,
-      COVOX_SWITCH=>s.covox_switch, PORTB=>s.portb, rom_in_ram=>s.rom_in_ram, atari800mode=>s.atari800mode,
+      COVOX_SWITCH=>covox_switch, PORTB=>s.portb, rom_in_ram=>s.rom_in_ram, atari800mode=>s.atari800mode,
       cart_select=>s.cart_select, ram_select=>s.ram_select, CART_RD5=>s.cart_rd5, PBI_MPD_N=>s.pbi_mpd_n,
       MEMORY_DATA=>MEMORY_DATA, MEMORY_READY_ANTIC=>MEMORY_READY_ANTIC, MEMORY_READY_DMA=>MEMORY_READY_DMA,
       MEMORY_READY_CPU=>MEMORY_READY_CPU, GTIA_WR_ENABLE=>GTIA_WR_ENABLE, ANTIC_WR_ENABLE=>ANTIC_WR_ENABLE,
@@ -283,6 +286,7 @@ begin
       -- (a memory can be ready from before, if a release for ANTIC's bus cycle ended the 6502's access too early. Both do that)
       assert is_old or first_clock_ready='0' or ((RAM_REQUEST='0' or RAM_REQUEST_COMPLETE='1') and (ROM_REQUEST='0' or ROM_REQUEST_COMPLETE='1') and (SDRAM_REQUEST='0' or SDRAM_REQUEST_COMPLETE='1')) report "request without waiting for it" severity error;
       now_clock <= now_clock+1;
+      if now_clock=2 then halt <= s.halt; end if;
       if go='1' then
         r := result_none;
         now_clock <= 0;

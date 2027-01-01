@@ -172,26 +172,7 @@ ENTITY atari800core IS
 		-- we can dma from memory space
 		-- etc.
 
-		-- External RAM/ROM - adhere to standard memory map
-		-- TODO - lower/upper memory split defined by generic
-		-- (TODO SRAM lower ram, SDRAM upper ram - no overlap?)
-		---- SRAM memory map (512k) (if USE_SDRAM=0)
-		---- base 64k RAM  - banks 0-3    "000 0000 1111 1111 1111 1111" (TOP)
-		---- to 512k RAM   - banks 4-31   "000 0111 1111 1111 1111 1111" (TOP)
-		---- SDRAM memory map (8MB) (lower 512k if USE_SDRAM=1)
-		---- base 64k RAM  - banks 0-3    "000 0000 1111 1111 1111 1111" (TOP)
-		---- to 512k RAM   - banks 4-31   "000 0111 1111 1111 1111 1111" (TOP) 
-		---- to 4MB RAM    - banks 32-255 "011 1111 1111 1111 1111 1111" (TOP)
-		---- +64k          - banks 256-259"100 0000 0000 1111 1111 1111" (TOP)
-		---- SCRATCH       - 4MB+64k-5MB
-		---- CARTS         -              "101 YYYY YYY0 0000 0000 0000" (BOT) - 2MB! 8kb banks
-		--SDRAM_CART_ADDR      <= "101"&cart_select& "0000000000000";
-		---- BASIC/OS ROM  -              "111 XXXX XX00 0000 0000 0000" (BOT) (BASIC IN SLOT 0!), 2nd to last 512K				
-		--SDRAM_BASIC_ROM_ADDR <= "111"&"000000"   &"00000000000000";
-		--SDRAM_OS_ROM_ADDR    <= "111"&rom_select &"00000000000000";
-		---- SYSTEM        -              "111 1000 0000 0000 0000 0000" (BOT) - LAST 512K
-		-- TODO - review if we need to pass out so many of these
-		-- Perhaps we can simplify address decoder and have an external layer?
+		-- External RAM/ROM. For what is where in SDRAM see sdram_layout in address_decoder_pkg
 		SDRAM_REQUEST : OUT std_logic;
 		SDRAM_REQUEST_COMPLETE : IN std_logic;
 		SDRAM_READ_ENABLE : out STD_LOGIC;
@@ -219,13 +200,7 @@ ENTITY atari800core IS
 		ROM_REQUEST_COMPLETE : IN STD_LOGIC;
 		ROM_WRITE_ENABLE : OUT STD_LOGIC;
 
-		-- DMA memory map differs
-		-- e.g. some special addresses to read behind hardware registers
-		-- 0x0000-0xffff: Atari registers + 3 mirrors (bit 16/17)
-		-- 23 downto 21:
-		-- 001 : SRAM,512k
-		-- 010|011 : ROM, 4MB
-		-- 10xx : SDRAM, 8MB (If you have more, its unmapped for now... Can bank switch! Atari can't access this much anyway...)
+		-- DMA has its own memory map, with the Atari's 64K in it, see firmware_map
 		DMA_FETCH : in STD_LOGIC; -- we want to read/write
 		DMA_READ_ENABLE : in std_logic;
 		DMA_32BIT_WRITE_ENABLE : in std_logic;
@@ -275,7 +250,7 @@ ENTITY atari800core IS
 		-- Special config params
    		RAM_SELECT : in std_logic_vector(2 downto 0); 
 			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, Axlon 4MB
-			-- 400/800 mode: 16K,32K,48K,52K,Axlon 4MB 
+			-- 400/800 mode: 8K,16K,32K,48K,52K,Axlon 4MB
 		CART_EMULATION_SELECT : in std_logic_vector(5 downto 0);
 		PAL :  in STD_LOGIC;
 		GTIA_CLIP_SIDES : IN STD_LOGIC := '0';
@@ -599,7 +574,7 @@ VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
 VBXE_VISIBLE <= VBXE_ON and not(VBXE_HIDE);
 PAUSE_6502 <= HALT or VBXE_HIDE;
 
-COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1));
+COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1)) when covox=1 else '0';
 
 ANTIC_TURBO <= '0';
 
@@ -781,8 +756,8 @@ PORT MAP(CLK => CLK,
 		 PORTB_DIR_OUT => PORTB_DIR_OUT,
 		 PORTB_OUT => PORTB_OUT_INT);
 
-mmu1 : entity work.address_decoder
-GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width, covox => covox)
+address_decoder1 : entity work.address_decoder
+GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width)
 PORT MAP(CLK => CLK,
 		 CPU_FETCH => CPU_FETCH,
 		 CPU_WRITE_N => R_W_N,
@@ -802,9 +777,6 @@ PORT MAP(CLK => CLK,
 		 PBI_BUS_8000 => PBI_BUS_8000,
 		 PBI_BUS_A000 => PBI_BUS_A000,
 		 PBI_BUS_D800 => PBI_BUS_D800,
-		 --PBI_DISABLE => PBI_DISABLE,
-		 --PBI_TAKEOVER => '0',
-		 --PBI_RELEASE => '0',
 		 CART_RD5 => CART_RD5,
 		 PBI_MPD_N => PBI_MPD_N,
 		 reset_n => RESET_N,

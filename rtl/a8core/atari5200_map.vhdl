@@ -28,13 +28,14 @@ PORT
 END atari5200_map;
 
 ARCHITECTURE vhdl OF atari5200_map IS
-	constant sdram_bank_start : integer := first_sdram_bank(internal_ram);
-	constant os_base : std_logic_vector(8 downto 0) := sdram_os_base(low_memory);
+	constant layout : sdram_layout_t := sdram_layout(low_memory);
 
+	signal bank : std_logic_vector(1 downto 0);
 	signal in_sdram : std_logic;
 	signal map_next : memory_map_t;
 BEGIN
-	in_sdram <= '1' when internal_ram=0 or (sdram_bank_start=0 and ADDR(15 downto 14)/="00") or (sdram_bank_start=1 and ADDR(15)='1') else '0';
+	bank <= ADDR(15 downto 14);
+	in_sdram <= bank_in_sdram(bank, internal_ram);
 
 	process(ADDR,WRITE_ENABLE,ROM_IN_RAM,in_sdram)
 	begin
@@ -70,7 +71,7 @@ BEGIN
 				map_next.instant <= WRITE_ENABLE;
 				map_next.high <= (others=>'0');
 				if (ROM_IN_RAM='1') then
-					map_next.high <= os_base&"00";
+					map_next.high <= layout.os(22 downto 12);
 				end if;
 		end case;
 	end process;
