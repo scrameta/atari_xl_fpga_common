@@ -6,7 +6,7 @@ compares their outputs in each machine cycle.
 FxAntic is in the [anticmax](https://github.com/scrameta/anticmax) repository and is Jorge Cwik's copyright. It is read from there when the
 test is built. None of it is copied here, and none of it may go into `antic.vhdl`: compare what the two do, not how.
 
-    ./run.py                        # all scenarios, about a minute with 4 CPUs
+    ./run.py                        # all scenarios, about 5 minutes with 4 CPUs
     ./run.py modes hscrol_03        # those whose name starts with these
     ./run.py --show 20 dli          # print more of the differences
     ./run.py --cycle-length 32 dli  # the clock of most boards. The default is 16, which is quicker
@@ -15,6 +15,7 @@ test is built. None of it is copied here, and none of it may go into `antic.vhdl
 Needs GHDL 4, Verilator 5 and Python 3. anticmax is expected beside this repository, else give `--anticmax` or set `ANTICMAX`.
 
 The exit code is 1 when there are differences. **At the moment every scenario has some**, as `antic.vhdl` has not been changed yet.
+[DIFFERENCES.md](DIFFERENCES.md) lists them, with their causes and what to fix first.
 
 ## How it works
 
@@ -30,9 +31,12 @@ What is compared: `bus`, `rdy`, `nmi`, `an`, and reads of `vcount`, `penh`, `pen
 
 Good to know:
 
-- `antic.vhdl`'s AN is one colour clock later than FxAntic's, relative to the bus. `AN_LATER` in `run.py` takes that out. Whether GTIA makes
-  up for it in the core is not checked here.
+- `antic.vhdl`'s AN is one colour clock later than FxAntic's, relative to the bus. `AN_LATER` in `run.py` takes that out. GTIA makes
+  up for it, see DIFFERENCES.md.
 - The refresh address is not compared. `antic.vhdl` doesn't have it.
 - Both start at line 240, to get to the vertical blank at once. Differences before line 3 are left out.
 - There is no 6502. A write happens although RDY is low, and when `antic.vhdl` takes the bus for that cycle it still gets the write.
 - FxAntic is the reference, but it is a model too. Where it matters, check a difference on a real machine.
+
+The `mid_*` scenarios write a register at another cycle in each line, and never recover from an error. The `probe_*` ones do one write for each
+mode line and start afresh after it, so they show which cycles go wrong. A few of theirs still run on into the next write.

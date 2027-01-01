@@ -105,7 +105,26 @@ def compare(ref, dut, an_later=None):
     return diff
 
 
-def report(diff, limit):
+def report(diff, limit, blocks=()):
+    if blocks:  # one line for neighbours that differ in the same way. Leaves out AN0 at cycles 1 and 2, which every mode change has
+        groups = []
+        for first, last, label in blocks:
+            text = []
+            for f in FIELDS:
+                d = [x for x in diff[f] if first <= x[0] // LINE + 1 <= last and f != 'nmist_low'
+                     and not (f == 'an' and x[0] % LINE in (1, 2) and x[2][:2] == x[3][:2] == '01')]
+                if d:
+                    lines = sorted({x[0] // LINE + 1 - first for x in d})
+                    text.append(f'{f} on line {",".join(map(str, lines))} of it')
+                    text[-1] += f' ({d[0][0] % LINE}: {d[0][2]}/{d[0][3]}, {len(d)} in all)'
+            key = re.sub(r'\(.*?\)', '', '; '.join(text))
+            if groups and groups[-1][0] == key:
+                groups[-1][2] = label
+            else:
+                groups.append([key, label, label, '; '.join(text)])
+        for key, a, b, text in groups:
+            print(f'    {a}{" to " + b.split()[-1] if a != b else ""}: ' + (text or 'same'))
+        return
     for f in FIELDS:
         if not diff[f]:
             continue
@@ -176,7 +195,7 @@ def main():
         same = not any(diff.values())
         bad += not same
         print(f'{"same     " if same else "DIFFERENT"} {n}', flush=True)
-        report(diff, a.show)
+        report(diff, a.show, scenarios.SCENARIOS[n].blocks)
     print(f'{len(names) - bad} of {len(names)} scenarios are the same')
     sys.exit(bad > 0)
 
