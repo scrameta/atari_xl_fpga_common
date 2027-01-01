@@ -112,7 +112,7 @@ begin
 			if phase = cycle_length/2-1 then
 				an0 := an;
 			end if;
-			if phase = cycle_length/2 and cycle >= 0 and lp_cycle = cycle then
+			if phase = cycle_length/8 and cycle >= 0 and lp_cycle = cycle then
 				lightpen <= '0' when lp_level = 0 else '1';
 				next_lp;
 			end if;

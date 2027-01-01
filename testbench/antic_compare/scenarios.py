@@ -104,6 +104,9 @@ SCENARIOS['vscrol_dli'] = Scenario(([0xa2, 0x82, 0xad, 0x8d]) * 8 + JVB, lines=2
 SCENARIOS['vscrol_late'] = Scenario([0xa2, 0x82] * 14 + JVB, lines=236, nmien=0x80, vscrol=3,
                                     writes=[((l, i % 12), VSCROL, [3, 4, 5, 6, 7, 2][i % 6]) for i, l in enumerate(range(START + 2, 234))])
 SCENARIOS['ten_lines_of_mode3'] = Scenario([0x70, *lms(0x23), 3, 0x23, 3, *JVB], vscrol=12)
+# A region that ends at VSCROL 15: rows 8 to 15 of modes that have fewer
+for m in range(2, 8):
+    SCENARIOS[f'vscrol_rows_mode{m}'] = Scenario([0x70, *lms(0x20 | m), m, 0x70, *JVB], vscrol=15, lines=80)
 
 
 # One write in one mode line, at each cycle from first to last. Blank lines and a new display list address come after

@@ -169,9 +169,10 @@ ARCHITECTURE vhdl OF antic IS
 	signal nmien_raw_reg : std_logic_vector(7 downto 6);
 	signal nmien_delayed_reg : std_logic_vector(7 downto 6);
 	
-	signal dli_nmi_next : std_logic;
+	signal dli_slot_next : std_logic; -- the two cycles in which a dli can come
+	signal dli_slot_reg : std_logic;
+	signal dli_live : std_logic;
 	signal vbi_nmi_next : std_logic;
-	signal dli_nmi_reg : std_logic;
 	signal vbi_nmi_reg : std_logic;
 	
 	signal nmi_reset : std_logic;
@@ -289,6 +290,7 @@ ARCHITECTURE vhdl OF antic IS
 	
 	signal twopixel_next : std_logic; -- GTIA should interpret output as two pixels
 	signal twopixel_reg : std_logic;	
+	signal twopixel_delayed : std_logic;
 	
 	signal single_colour_character_next : std_logic; -- for antic 6/7 where high two bits of character code determine colour
 	signal single_colour_character_reg : std_logic;
@@ -326,6 +328,8 @@ ARCHITECTURE vhdl OF antic IS
 	signal shiftclock_reg : std_logic_vector(3 downto 0);
 	
 	signal playfield_reset : std_logic;
+	signal playfield_started_next : std_logic; -- the clock reached the first byte of the line
+	signal playfield_started_reg : std_logic;
 	signal playfield_load : std_logic;
 	
 	-- position in frame	
@@ -432,6 +436,7 @@ ARCHITECTURE vhdl OF antic IS
 	signal penv_reg : std_logic_vector(7 downto 0);
 	signal penh_next : std_logic_vector(7 downto 0);
 	signal penh_reg : std_logic_vector(7 downto 0);
+	signal lightpen_reg : std_logic;
 	
 	-- colour clocks
 	signal colour_clock_4x : std_logic;
@@ -460,6 +465,7 @@ BEGIN
 			pmbase_reg <= (others=>'0');
 			allow_real_dma_reg <= '0';
 			display_shift_reg <= (others=>'0');
+			playfield_started_reg <= '0';
 			chbase_raw_reg <= (others=>'0');
 			
 			instruction_reg <= (others=>'0');
@@ -512,13 +518,14 @@ BEGIN
 			
 			--nmi_pending_reg <= '0';
 			
-			dli_nmi_reg <= '0';
+			dli_slot_reg <= '0';
 			vbi_nmi_reg <= '0';
 			nmien_raw_reg <= (others=>'0');
 			
 			delay_display_shift_reg <= (others=>'0');
 			
 			penh_reg <= (others=>'0');
+			lightpen_reg <= '0';
 			penv_reg <= (others=>'0');
 			
 			colour_clock_shift_reg <= (others=>'0');
@@ -536,6 +543,7 @@ BEGIN
 			pmbase_reg <= pmbase_next;
 			allow_real_dma_reg <= allow_real_dma_next;
 			display_shift_reg <= display_shift_next;
+			playfield_started_reg <= playfield_started_next;
 			chbase_raw_reg <= chbase_raw_next;
 			
 			instruction_reg <= instruction_next;
@@ -586,13 +594,14 @@ BEGIN
 			refresh_pending_reg <= refresh_pending_next;
 			refresh_fetch_reg <= refresh_fetch_next;
 						
-			dli_nmi_reg <= dli_nmi_next;
+			dli_slot_reg <= dli_slot_next;
 			vbi_nmi_reg <= vbi_nmi_next;
 			nmien_raw_reg <= nmien_raw_next;
 			
 			delay_display_shift_reg <= delay_display_shift_next;
 			
 			penh_reg <= penh_next;
+			lightpen_reg <= lightpen;
 			penv_reg <= penv_next;
 			
 			colour_clock_shift_reg <= colour_clock_shift_next;
@@ -807,7 +816,7 @@ BEGIN
 		port map (clk=>clk,sync_reset=>'0',data_in(0)=>playfield_window_reg,enable=>antic_enable_179,reset_n=>reset_n,data_out(0)=>playfield_display_active);
 
 	-- Actions done based on horizontal position - notably dma!
-	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_address_reg, memory_scan_address_reg, chbase_delayed_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, dma_fetch_destination_reg, character_reg, dma_clock_character_inc, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, refresh_fetch_next, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_nmi_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
+	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_address_reg, memory_scan_address_reg, chbase_delayed_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, dma_fetch_destination_reg, character_reg, dma_clock_character_inc, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, refresh_fetch_next, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_slot_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
 		variable playfield_dma_allowed : std_logic;
 	begin
 		allow_real_dma_next <= allow_real_dma_reg;
@@ -838,7 +847,7 @@ BEGIN
 		character_next <= character_reg;
 		displayed_character_next <= displayed_character_reg;
 		
-		dli_nmi_next <= dli_nmi_reg;
+		dli_slot_next <= dli_slot_reg;
 		vbi_nmi_next <= vbi_nmi_reg;
 		wsync_reset <= '0';
 		
@@ -957,13 +966,13 @@ BEGIN
 							first_line_of_instruction_next <= '0';
 						end if;
 						
-						dli_nmi_next <= dli_enabled_reg and last_line_of_instruction_live and not vblank_reg;
+						dli_slot_next <= '1';
 						if (vcount_reg = '0'&X"F8") then
 							vbi_nmi_next <= '1';
 						end if;
 						
 					when X"12" =>
-						dli_nmi_next <= '0';
+						dli_slot_next <= '0';
 						vbi_nmi_next <= '0';
 
 					when X"22" =>
@@ -981,7 +990,7 @@ BEGIN
 						load_refresh_count <= '1';
 						refresh_count_next <= "1001";
 						
-					when X"D8" => -- vscrol value checked at cycle 108
+					when X"DC" => -- takes vscrol as written up to cycle 108, as vscrol_delayed_reg is a cycle later
 						last_line_of_instruction_next <= last_line_of_instruction_live;
 					
 					when X"DE" => -- Increment vcount immediately before cycle 111 (again the 4 offset as seen in hscrol...)
@@ -1068,19 +1077,33 @@ BEGIN
 		generic map (COUNT=>1,WIDTH=>2)
 		port map (clk=>clk,sync_reset=>'0',data_in=>nmien_raw_reg(7 downto 6),enable=>antic_enable_179,reset_n=>reset_n,data_out=>nmien_delayed_reg(7 downto 6));
 		
-	process(antic_enable_179,nmi_reg,dli_nmi_reg,vbi_nmi_reg,nmien_delayed_reg,rnmi_n) --delay_line/latch
+	dli_live <= dli_enabled_reg and last_line_of_instruction_live and not(vblank_reg);
+
+	process(antic_enable_179,nmi_reg,dli_slot_reg,dli_live,vbi_nmi_reg,nmien_delayed_reg,rnmi_n) --delay_line/latch
 	begin
 		nmi_next <= nmi_reg;
 		if (antic_enable_179 = '1') then
-			nmi_next <= not((dli_nmi_reg and nmien_delayed_reg(7)) or (vbi_nmi_reg and nmien_delayed_reg(6))) and rnmi_n;
+			nmi_next <= not((dli_slot_reg and dli_live and nmien_delayed_reg(7)) or (vbi_nmi_reg and nmien_delayed_reg(6))) and rnmi_n;
 		end if;
 	end process;
 	
-	process(nmist_reg, vbi_nmi_reg, dli_nmi_reg, vbi_nmi_next, dli_nmi_next, nmist_reset, rnmi_n)
+	-- set at the end of a cycle, so a write to nmires in the last cycle of the nmi clears it for good
+	process(antic_enable_179, nmist_reg, vbi_nmi_next, dli_slot_next, dli_live, nmist_reset, rnmi_n)
 	begin	
-		nmist_next(5) <= ((nmist_reg(5) and not(nmist_reset))) or not(rnmi_n);
-		nmist_next(6) <= ((nmist_reg(6) and not(nmist_reset)) or vbi_nmi_reg or vbi_nmi_next) and not(dli_nmi_reg or dli_nmi_next); -- auto clear vbi flat on dli!
-		nmist_next(7) <= ((nmist_reg(7) and not(nmist_reset))or dli_nmi_reg or dli_nmi_next) and not(vbi_nmi_reg or vbi_nmi_next); -- auto clear dli flag on vbi!
+		nmist_next <= nmist_reg;
+		if (nmist_reset = '1') then
+			nmist_next <= (others=>'0');
+		end if;
+		if (antic_enable_179 = '1') then
+			if (vbi_nmi_next = '1') then -- clears the dli flag
+				nmist_next(7 downto 6) <= "01";
+			elsif (dli_slot_next = '1' and dli_live = '1') then -- clears the vbi flag
+				nmist_next(7 downto 6) <= "10";
+			end if;
+		end if;
+		if (rnmi_n = '0') then
+			nmist_next(5) <= '1';
+		end if;
 	end process;
 	
 	-- dma clock	
@@ -1145,7 +1168,7 @@ BEGIN
 		end if;
 		
 		if (vscrol_enabled_reg='0' and vscrol_last_enabled_reg='1') then -- vscrol - last line
-			if (row_count_reg = vscrol_delayed_reg) then -- TODO, review
+			if (row_count_reg = vscrol_delayed_reg) then
 				last_line_of_instruction_live <= '1';
 			end if;
 		else -- normal
@@ -1435,11 +1458,13 @@ BEGIN
 	end process;
 	
 	-- shift reg clock
-	playfield_reset <= hblank_reg;
+	-- stops in the horizontal blank, until the first byte of the line. In a wide or scrolled line that comes before the blank ends
+	playfield_reset <= hblank_reg and not(playfield_started_reg);
 	
 	playfield_load <= dma_clock_character_name;
-	process(colour_clock_1x, shift_rate_reg, shiftclock_reg, playfield_reset, playfield_load, hscrol_reg, hscrol_enabled_reg)
+	process(colour_clock_1x, shift_rate_reg, shiftclock_reg, playfield_reset, playfield_load, playfield_started_reg, hblank_reg, hblank_next)
 	begin
+		playfield_started_next <= playfield_started_reg and not(hblank_next and not(hblank_reg));
 		shiftclock_next <= shiftclock_reg;
 		enable_shift <= '0';
 	
@@ -1447,13 +1472,14 @@ BEGIN
 		
 			shiftclock_next <= shiftclock_reg(2 downto 0)&shiftclock_reg(3);
 			
-			if (playfield_load='1') then
-				shiftclock_next <= "1000";
-			end if;
-			
 			if (playfield_reset='1') then
 				shiftclock_next <= "0000";
 			end if;			
+			
+			if (playfield_load='1') then
+				shiftclock_next <= "1000";
+				playfield_started_next <= '1';
+			end if;
 			
 			--shiftclock_next(0) <= shiftclock_reg(1);
 			--shiftclock_next(1) <= shiftclock_reg(2);
@@ -1475,11 +1501,13 @@ BEGIN
 	end process;
 
 	-- shift reg
-	process (enable_shift, shift_twobit_reg, display_shift_reg, load_display_shift_from_memory, load_display_shift_from_line_buffer, dma_cache_reg, line_buffer_data_out)
+	process (enable_shift, shift_twobit_reg, display_shift_reg, playfield_reset, load_display_shift_from_memory, load_display_shift_from_line_buffer, dma_cache_reg, line_buffer_data_out)
 	begin
 		display_shift_next <= display_shift_reg;
 		
-		if (enable_shift = '1') then
+		if (playfield_reset = '1') then
+			display_shift_next <= (others=>'0');
+		elsif (enable_shift = '1') then
 			if (shift_twobit_reg = '1') then
 				display_shift_next <= display_shift_reg(5 downto 0)&"00";
 			else
@@ -1530,15 +1558,13 @@ BEGIN
 				data_live(0) <= delay_display_shift_reg(0);
 				data_live(1) <= delay_display_shift_reg(1);
 								
-				if (descenders_reg = '1') then					
-					if (delay_display_shift_reg(3 downto 2) = "11") then
-						if (unsigned(row_count_reg)<2) then
-							data_live(1 downto 0) <= "00";
-						end if;
-					else
-						if (row_count_reg(3 downto 1)="100") then -- rows 8 and 9 only. VSCROL can give rows 10-15, which show the character again
-							data_live(1 downto 0) <= "00";
-						end if;
+				if (delay_display_shift_reg(3 downto 2) = "11") then
+					if (descenders_reg = '1' and row_count_reg(3 downto 1)="000") then
+						data_live(1 downto 0) <= "00";
+					end if;
+				else -- in mode 2 too, when vscrol gives it more than 8 rows. Rows 10-15 show the character again
+					if (row_count_reg(3 downto 1)="100") then
+						data_live(1 downto 0) <= "00";
 					end if;
 				end if;	
 			
@@ -1619,7 +1645,12 @@ BEGIN
 		end if;
 	end process;
 
-	process(colour_clock_1x, an_current, an_prev, hscrol_reg, hscrol_enabled_reg, vsync_reg, vblank_reg, hblank_reg, playfield_display_active, instruction_blank_reg, twopixel_reg)
+	-- a new mode shows in the horizontal blank 3 colour clocks later
+	twopixel_delay : entity work.wide_delay_line
+		generic map (COUNT=>3,WIDTH=>1)
+		port map (clk=>clk,sync_reset=>'0',data_in(0)=>twopixel_reg,enable=>colour_clock_1x,reset_n=>reset_n,data_out(0)=>twopixel_delayed);
+
+	process(colour_clock_1x, an_current, an_prev, hscrol_reg, hscrol_enabled_reg, vsync_reg, vblank_reg, hblank_reg, playfield_display_active, instruction_blank_reg, twopixel_reg, twopixel_delayed)
 		variable an_selected : std_logic_vector(2 downto 0); -- of the playfield
 	begin
 		an_selected := an_current;
@@ -1634,7 +1665,7 @@ BEGIN
 		end if;
 		
 		if (vblank_reg = '1' or hblank_reg = '1') then				
-			an_next(0) <= vsync_reg or twopixel_reg;
+			an_next(0) <= vsync_reg or twopixel_delayed;
 			an_next(1) <= not(vsync_reg) or (an_selected(1) and playfield_display_active and not(hblank_reg));
 			an_next(2) <= not(hblank_reg) and twopixel_reg and playfield_display_active;
 		end if;			
@@ -1751,14 +1782,19 @@ BEGIN
 	end process;
 	
 	-- light pen
-	process(lightpen,hcount_reg,vcount_reg,penv_reg,penh_reg)
+	-- stores the position once, when the input goes low. penh is 15 colour clocks on from hcount, and wraps after 227 too
+	process(lightpen,lightpen_reg,hcount_reg,vcount_reg,penv_reg,penh_reg)
 	begin
 		penv_next <= penv_reg;
 		penh_next <= penh_reg;
 		
-		if (lightpen = '0') then
+		if (lightpen = '0' and lightpen_reg = '1') then
 			penv_next <= vcount_reg(8 downto 1);
-			penh_next <= hcount_reg;
+			if (unsigned(hcount_reg) < 213) then
+				penh_next <= std_logic_vector(unsigned(hcount_reg) + 15);
+			else
+				penh_next <= std_logic_vector(unsigned(hcount_reg) - 213);
+			end if;
 		end if;
 	end process;
 	
