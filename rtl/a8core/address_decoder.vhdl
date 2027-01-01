@@ -174,6 +174,15 @@ PORT
 	CART_RD5 : IN STD_LOGIC;
 	CART_TRIG3_OUT : OUT STD_LOGIC; -- a cartridge at $A000, real or emulated
 
+	-- Bank and emulated cartridge state for the 6502 cache map table
+	CPU_BANK_OUT : OUT STD_LOGIC_VECTOR(8 downto 0);
+	CPU_BANK_ENABLE_OUT : OUT STD_LOGIC;
+	CPU_SELF_TEST_IN_BANK_OUT : OUT STD_LOGIC;
+	CPU_BASIC_OUT : OUT STD_LOGIC;
+	CPU_CART_ENABLE_OUT : OUT STD_LOGIC;
+	CPU_CART_RD4_OUT : OUT STD_LOGIC;
+	CPU_CART_RD5_OUT : OUT STD_LOGIC;
+
 	STATE_REG_OUT : OUT STD_LOGIC_VECTOR(1 downto 0) -- for debugging, see memory_arbiter
 );
 END address_decoder;
@@ -355,6 +364,14 @@ end generate;
 
 	cart_control_data <= cart_control_dout when cart_control_dout_enable else x"FF";
 	CART_TRIG3_OUT <= CART_RD5 or cart_emu_rd5;
+
+	CPU_BANK_OUT <= bank;
+	CPU_BANK_ENABLE_OUT <= bank_cpu;
+	CPU_SELF_TEST_IN_BANK_OUT <= self_test_in_bank;
+	CPU_BASIC_OUT <= basic;
+	CPU_CART_ENABLE_OUT <= cart_enable;
+	CPU_CART_RD4_OUT <= cart_emu_rd4;
+	CPU_CART_RD5_OUT <= cart_emu_rd5;
 
 	-------------------------------------------------------------------------
 	-- Freezer

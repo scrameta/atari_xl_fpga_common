@@ -68,6 +68,7 @@ port (
 	memac_cpu_access : in std_logic;
 	memac_antic_access : in std_logic;
 	memac_check : out std_logic;
+	memac_cpu_window : out std_logic_vector(15 downto 0);
 	memac_data_in : in std_logic_vector(7 downto 0);
 	memac_data_out : out std_logic_vector(7 downto 0);
 	memac_request : in std_logic;
@@ -794,6 +795,21 @@ memac_check_b <=
 	not(memac_address(15)) and memac_address(14) and ((memb_reg(7) and memac_cpu_access) or (memb_reg(6) and memac_antic_access));
 
 memac_check <= memac_check_a or memac_check_b;
+
+process(ENABLE, HIDE, memac_window_a, mems_reg, memc_reg, memb_reg)
+	variable w : std_logic_vector(15 downto 0);
+begin
+	w := (others=>'0');
+	if ENABLE = '1' and HIDE = '0' then
+		if mems_reg(7) = '1' and memc_reg(3) = '1' then
+			w := w or memac_window_a;
+		end if;
+		if memb_reg(7) = '1' then
+			w(7 downto 4) := (others=>'1');
+		end if;
+	end if;
+	memac_cpu_window <= w;
+end process;
 
 process(memac_request_reg, memac_request, memac_write_enable, memac_check_a, memac_check_b, memac_request_complete_snap)
 begin
