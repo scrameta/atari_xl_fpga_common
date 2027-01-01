@@ -14,7 +14,7 @@ test is built. None of it is copied here, and none of it may go into `antic.vhdl
 
 Needs GHDL 4, Verilator 5 and Python 3. anticmax is expected beside this repository, else give `--anticmax` or set `ANTICMAX`.
 
-The exit code is 1 when there are differences. 85 of the 115 scenarios have none. Those must stay the same when `antic.vhdl` is changed.
+The exit code is 1 when there are differences. 87 of the 116 scenarios have none. Those must stay the same when `antic.vhdl` is changed.
 [DIFFERENCES.md](DIFFERENCES.md) lists what is left, and what was changed.
 
 ## How it works
