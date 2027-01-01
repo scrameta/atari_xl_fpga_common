@@ -117,10 +117,11 @@ BEGIN
 			osc_del_next <= osc_in;
 		end if;
 
-		noise:= (others=>'0');
-		pulse:= (others=>'0');
-		triangle:= (others=>'0');
-		sawtooth:= (others=>'0');
+		-- those that aren't selected don't pull the output down
+		noise:= (others=>'1');
+		pulse:= (others=>'1');
+		triangle:= (others=>'1');
+		sawtooth:= (others=>'1');
 
 		if (waveselect_in(3)='1') then
 			noise(11 downto 4):= lfsr_reg(20)&lfsr_reg(18)&lfsr_reg(14)&lfsr_reg(11)&lfsr_reg(9)&lfsr_reg(5)&lfsr_reg(2)&lfsr_reg(0);
@@ -185,7 +186,7 @@ BEGIN
 			end if;
 		else
 			if (multiple_wave_bits='0') then
-				wave_next <= noise or pulse or sawtooth or triangle;
+				wave_next <= noise and pulse and sawtooth and triangle;
 			else
 				if (wave_data_ready='1') then
 					if (waveselect_in(2)='1') then

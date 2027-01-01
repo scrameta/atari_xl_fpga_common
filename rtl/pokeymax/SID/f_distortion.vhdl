@@ -59,11 +59,16 @@ begin
 		variable lookup : LOOKUP_TYPE;
 
 		variable pos: unsigned(18 downto 5);
+		variable sum: signed(14 downto 0);
 	begin
 		-- assumption: /home/markw/fpga/svn/jsidplay2-code/jsidplay2/src/main/java/builder/resid/residfp/Filter6581.java
+		-- The gate of the FET is half way between the filter voltage and the cutoff voltage, so F goes up and
+		-- down with the state. It stops at the lowest F, where only the resistor next to the FET conducts.
+		-- ref(decap):https://github.com/libsidplayfp/SID_schematics/wiki/6581-Filter-overview
+		sum := resize(state_reg&"0000",15) + signed(resize(f_raw_reg,15));
 		pos := (others=>'0');
-		if (state_reg(17)='0') then
-			pos := unsigned('0'&state_reg(16 downto 8)&"000"&"0") + resize('0'&f_raw_reg,14);
+		if (sum(14)='0') then
+			pos := unsigned(sum(13 downto 0));
 		end if;
 		if (pos(18 downto 12) > to_unsigned(37,6)) then
 			pos(18) := '0';
