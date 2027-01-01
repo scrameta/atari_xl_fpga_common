@@ -22,7 +22,7 @@ generic(
 	input : string := "in.txt";
 	output : string := "out.txt";
 	lines : natural := 20;
-	an_early : natural := 0;            -- colour clocks that the die gets AN earlier than the core
+	an_early : natural := 1;            -- 1:AN as in a real machine, 0:one colour clock later
 	write_delay : natural := 40;        -- of the die, in ns. See gtia_die.vhdl
 	blank_start : natural := 222;       -- colour clock of the line where AN starts the blank, and where it ends
 	blank_end : natural := 34
@@ -42,7 +42,7 @@ architecture sim of tb_gtia_die is
 	signal data : std_logic_vector(7 downto 0) := (others=>'0');
 	signal wr_en, rw, cs_n, halt_n : std_logic := '1';
 	signal wr : std_logic := '0';
-	signal an, die_an : std_logic_vector(2 downto 0) := "010";
+	signal an : std_logic_vector(2 downto 0) := "010";
 	signal fetch, enable_orig, enable_179, cc, cc2 : std_logic := '0';
 	signal core_colour, core_do, die_do, hpos, hz : std_logic_vector(7 downto 0);
 	signal core_cs, core_blank, core_burst, die_cs, die_burst, die_blank : std_logic;
@@ -57,7 +57,7 @@ begin
 		GTIA_HPOS=>hpos);
 
 	die : entity work.gtia_die generic map(write_delay=>write_delay*1 ns) port map(
-		OSC=>osc, PHI2=>phi2, A=>addr, D=>data, RW=>rw, CS_N=>cs_n, HALT_N=>halt_n, AN=>die_an, T=>"1111", S_IN=>"1111",
+		OSC=>osc, PHI2=>phi2, A=>addr, D=>data, RW=>rw, CS_N=>cs_n, HALT_N=>halt_n, AN=>an, T=>"1111", S_IN=>"1111",
 		DO=>die_do, CSYNC=>die_cs, HUE=>hue, LUM=>lum, BURST=>die_burst, HZ_OUT=>hz, BLANK_OUT=>die_blank);
 
 	process
@@ -116,8 +116,7 @@ begin
 				if ph=8 then phi2 <= '1'; end if;
 				if ph=15 then phi2 <= transport '0' after period-10 ns; end if;
 				if ph=0 or ph=8 then
-					an <= pixel(cycle*2+ph/8) after 3 ns;
-					die_an <= pixel((cycle*2+ph/8+an_early) mod (lines*228)) after 3 ns;
+					an <= pixel((cycle*2+ph/8+an_early) mod (lines*228)) after 3 ns;
 				end if;
 				enable_orig <= '1' when ph=1 else '0';
 				wr <= '1' when ph=1 and w_reg(cycle)>=0 else '0';

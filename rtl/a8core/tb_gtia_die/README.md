@@ -7,21 +7,17 @@ lists them for one scenario.
 
 ## AN comes one colour clock earlier in the real machine
 
-With the same AN for both, the die shows register writes one colour clock earlier than the core. When the die gets AN one colour clock
-earlier (`-early=1`, the default) they agree, and then the die also gives the widths that were measured on the 600XL.
+The die shows the widths that were measured on the 600XL only when AN comes one colour clock earlier against PHI2 than the core's ANTIC gave
+it. So the core's ANTIC and GTIA were both one clock out, and that cancelled. `gtia.vhdl` now delays AN by that colour clock (`an_delay`), and it
+needs an ANTIC that gives AN when the chip does. That takes PHI2's fall as the core's `enable_179`.
 
 | LUM3 in `colour-timing.xex`, colour clocks | | | | |
 |---|---|---|---|---|
 | Measured on the 600XL, [doc/gtia-prior-timing](../../../doc/gtia-prior-timing/gtia-prior-timing.md) | 3 | 6 | 10 | 5 |
-| Core | 3 | 6 | 10 | 5 |
-| Die, AN one clock earlier | 3 | 6 | 10 | 5 |
-| Die, same AN as the core (`-early=0`) | 5 | 4 | 12 | 3 |
-
-The last row is two clocks out, not one: in the GTIA modes the die looks for the blank only in every other colour clock, so a line that ends
-in mode 11 resets the horizontal counter a clock late at this alignment. With PRIOR back at 1 before the blank it is 4, 5, 11 and 4.
-
-So the core's ANTIC and GTIA are both one clock out and cancel. That takes PHI2's fall as the core's `enable_179`. With an ANTIC that
-gives AN when the chip does, AN needs one more colour clock of delay in the core's GTIA.
+| Core, real AN | 3 | 6 | 10 | 5 |
+| Die, real AN | 3 | 6 | 10 | 5 |
+| Core, AN one clock later (`-early=0`) | 4 | 5 | 11 | 4 |
+| Die, AN one clock later (`-early=0`) | 5 | 4 | 12 | 3 |
 
 ## Same as the die
 
