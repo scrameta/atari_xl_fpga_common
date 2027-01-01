@@ -143,6 +143,7 @@ package cpu_65816_pkg is
 		c2_vpa    : std_logic; -- VPA value on cycle 2 (precomputed in ROM for shallow ST_FETCH)
 		new_stack : std_logic; -- '1' for new 65816 stack ops that don't wrap within page 1 mid-instruction
 		dp_wrap   : std_logic; -- '1' for classic DP modes that wrap page when E=1 and DL=0
+		use_y     : std_logic; -- '1' for Y-indexed addressing modes (precomputed in ROM for shallow idx16 mux)
 	end record;
 
 	type opcode_table_t is array (0 to 255) of opcode_info_t;
@@ -209,6 +210,14 @@ package body cpu_65816_pkg is
 				res.dp_wrap := '1';
 			when others =>
 				res.dp_wrap := '0';
+		end case;
+
+		-- Y-indexed addressing modes (avoids 5-way addr_mode compare on idx16/lo_idx_sum path)
+		case am is
+			when AM_ABS_Y | AM_DP_Y | AM_DP_IND_Y | AM_DP_IND_LY | AM_SR_IND_Y =>
+				res.use_y := '1';
+			when others =>
+				res.use_y := '0';
 		end case;
 
 		return res;

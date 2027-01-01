@@ -174,6 +174,7 @@ architecture rtl of cpu_65816 is
 	signal eab_reg, eab_next             : unsigned(7 downto 0);
 	signal alu_c_mid_reg, alu_c_mid_next : std_logic;
 	signal alu_z_lo_reg, alu_z_lo_next   : std_logic;
+	signal alu_hi_reg, alu_hi_next       : std_logic;
 
 	-- Registered bus outputs
 	signal addr_reg, addr_next           : unsigned(23 downto 0);
@@ -227,13 +228,20 @@ architecture rtl of cpu_65816 is
 	signal pc_p1        : unsigned(15 downto 0);
 	signal s_step       : unsigned(15 downto 0);
 	signal s_is_inc     : std_logic;
-	signal add16_a      : unsigned(15 downto 0);
-	signal add16_b      : unsigned(15 downto 0);
-	signal add17_sum    : unsigned(16 downto 0);
-	signal bank_base    : unsigned(7 downto 0);
-	signal bank_inc_en  : std_logic;
-	signal bank_out     : unsigned(7 downto 0);
+	signal ea_p1        : unsigned(16 downto 0);
+	signal data_bank_hi : unsigned(7 downto 0);
+	signal t16_idx      : unsigned(16 downto 0);
+	signal t16_bank_du  : unsigned(7 downto 0);
+	signal t16_bank_dbr : unsigned(7 downto 0);
+	signal t16_p1       : unsigned(15 downto 0);
+	signal pc_rel_b     : unsigned(15 downto 0);
+	signal pc_rel_sum   : unsigned(15 downto 0);
+	signal dp_add_a     : unsigned(15 downto 0);
+	signal dp_add_b     : unsigned(15 downto 0);
+	signal dp_add_sum   : unsigned(15 downto 0);
 	signal lo_idx_sum   : unsigned(8 downto 0);
+	signal branch_lo_sum: unsigned(8 downto 0);
+	signal branch_pg_x  : std_logic;
 
 	-- 8-bit byte-serial ALU combinational outputs
 	signal alu8_res     : unsigned(7 downto 0);
@@ -272,13 +280,8 @@ begin
 	-- Table-driven opcode lookup (256x27 ROM)
 	decoded_opc <= OPCODE_TABLE(to_integer(d_u));
 
-	-- Index register selector
-	idx16 <= y_reg when (opc_info_reg.addr_mode = AM_ABS_Y or
-	                     opc_info_reg.addr_mode = AM_DP_Y or
-	                     opc_info_reg.addr_mode = AM_DP_IND_Y or
-	                     opc_info_reg.addr_mode = AM_DP_IND_LY or
-	                     opc_info_reg.addr_mode = AM_SR_IND_Y)
-	         else x_reg;
+	-- Index register selector (1-LUT mux using precomputed ROM bit)
+	idx16 <= y_reg when opc_info_reg.use_y = '1' else x_reg;
 
 	-- Dedicated PC+1 incrementer (16-bit fast carry chain)
 	pc_p1 <= pc_reg + 1;
@@ -309,81 +312,46 @@ begin
 	-- Fast 8-bit low-byte index pre-adder (strictly from registers tl_reg + idx16_lo)
 	lo_idx_sum <= ('0' & tl_reg) + ('0' & idx16(7 downto 0));
 
-	-- =======================================================================
-	-- Single shared 16-bit address/offset adder + 8-bit bank incrementer
-	-- Replaces ~16 separate 16/24-bit adders across mutually exclusive states
-	-- =======================================================================
-	addr_adder_mux : process(state_reg, opc_info_reg, pc_reg, d_reg, s_reg, ea_reg, eab_reg,
-	                         dbr_reg, th_reg, tl_reg, idx16, d_u)
-	begin
-		add16_a     <= ea_reg;
-		add16_b     <= X"0001";
-		bank_base   <= eab_reg;
-		bank_inc_en <= '0';
+	-- Fast register-only 8-bit branch page-cross detector (off the shared 17-bit adder)
+	-- PCH changes iff (pc_reg(7:0) + tl_reg) carry-out differs from sign bit tl_reg(7)
+	branch_lo_sum <= ('0' & pc_reg(7 downto 0)) + ('0' & tl_reg);
+	branch_pg_x   <= branch_lo_sum(8) xor tl_reg(7);
 
-		case state_reg is
-			when ST_BRANCH_TAKEN =>
-				add16_a <= pc_reg;
-				add16_b <= unsigned(resize(signed(tl_reg), 16));
-			when ST_REL16_IO =>
-				add16_a <= pc_reg;
-				add16_b <= th_reg & tl_reg;
-			when ST_DP_IO =>
-				add16_a <= d_reg;
-				add16_b <= X"00" & tl_reg;
-			when ST_DP_IDX_IO =>
-				add16_a <= ea_reg;
-				add16_b <= idx16;
-			when ST_SR_IO =>
-				add16_a <= s_reg;
-				add16_b <= X"00" & tl_reg;
-			when ST_IND_LO | ST_IND_HI | ST_INT_VEC_LO =>
-				add16_a <= ea_reg;
-				add16_b <= X"0001";
-			when ST_IND_BANK =>
-				add16_a     <= th_reg & tl_reg;
-				add16_b     <= idx16;
-				bank_base   <= d_u;
-				bank_inc_en <= '1';
-			when ST_ABS_BANK =>
-				add16_a     <= th_reg & tl_reg;
-				add16_b     <= idx16;
-				bank_base   <= d_u;
-				bank_inc_en <= '1';
-			when ST_IDX_IO =>
-				add16_a     <= th_reg & tl_reg;
-				add16_b     <= idx16;
-				bank_base   <= dbr_reg;
-				bank_inc_en <= '1';
-			when ST_DATA_LO =>
-				add16_a   <= ea_reg;
-				add16_b   <= X"0001";
-				bank_base <= eab_reg;
-				case opc_info_reg.addr_mode is
-					when AM_DP | AM_DP_X | AM_DP_Y | AM_SR =>
-						bank_inc_en <= '0'; -- Wrap within Bank 0
-					when others =>
-						bank_inc_en <= '1'; -- 24-bit contiguous carry into bank
-				end case;
-			when ST_JMPX_IO =>
-				add16_a <= th_reg & tl_reg;
-				add16_b <= idx16;
-			when ST_RET_PCH =>
-				add16_a <= d_u & tl_reg;
-				add16_b <= X"0001";
-			when ST_RET_PBR =>
-				add16_a <= th_reg & tl_reg;
-				add16_b <= X"0001";
-			when ST_BLK_IO2 =>
-				add16_a <= pc_reg;
-				add16_b <= X"FFFE"; -- pc_reg - 2
-			when others =>
-				null;
-		end case;
-	end process;
+	-- =======================================================================
+	-- Shallow dedicated address adders (avoids deep 14-way state mux before carry)
+	-- =======================================================================
+	-- 1. EA + 1 (0 LUTs before carry chain: ST_IND_LO, ST_IND_HI, ST_INT_VEC_LO, ST_DATA_LO)
+	ea_p1 <= ('0' & ea_reg) + 1;
 
-	add17_sum <= ('0' & add16_a) + ('0' & add16_b);
-	bank_out  <= (bank_base + 1) when (bank_inc_en = '1' and add17_sum(16) = '1') else bank_base;
+	data_bank_hi <= (eab_reg + 1)
+	                when (ea_p1(16) = '1' and
+	                      opc_info_reg.addr_mode /= AM_DP and
+	                      opc_info_reg.addr_mode /= AM_DP_X and
+	                      opc_info_reg.addr_mode /= AM_DP_Y and
+	                      opc_info_reg.addr_mode /= AM_SR)
+	                else eab_reg;
+
+	-- 2. (TH:TL) + idx16 (1 LUT before carry chain: ST_IND_BANK, ST_ABS_BANK, ST_IDX_IO, ST_JMPX_IO)
+	t16_idx      <= ('0' & th_reg & tl_reg) + ('0' & idx16);
+	t16_bank_du  <= (d_u + 1)     when t16_idx(16) = '1' else d_u;
+	t16_bank_dbr <= (dbr_reg + 1) when t16_idx(16) = '1' else dbr_reg;
+
+	-- 3. (TH:TL) + 1 (0 LUTs before carry chain: ST_RTS_IO, ST_RET_PBR)
+	t16_p1 <= (th_reg & tl_reg) + 1;
+
+	-- 4. PC-relative adder (3-way B mux only: ST_BRANCH_TAKEN, ST_REL16_IO, ST_BLK_IO2)
+	pc_rel_b <= (th_reg & tl_reg) when state_reg = ST_REL16_IO else
+	            X"FFFE"           when state_reg = ST_BLK_IO2  else
+	            unsigned(resize(signed(tl_reg), 16));
+	pc_rel_sum <= pc_reg + pc_rel_b;
+
+	-- 5. DP / SR adder (3-way mux only: ST_DP_IO, ST_SR_IO, ST_DP_IDX_IO)
+	dp_add_a <= s_reg  when state_reg = ST_SR_IO     else
+	            ea_reg when state_reg = ST_DP_IDX_IO else
+	            d_reg;
+	dp_add_b <= idx16  when state_reg = ST_DP_IDX_IO else
+	            (X"00" & tl_reg);
+	dp_add_sum <= dp_add_a + dp_add_b;
 
 	-- Branch condition evaluator
 	branch_eval : process(opcode_reg, p_reg)
@@ -437,40 +405,92 @@ begin
 	end process;
 
 	-- =======================================================================
-	-- 8-bit byte-serial ALU (single shared binary adder + 2-nibble BCD)
+	-- 8-bit byte-serial ALU (carry-in folded binary adder + parallel spec. BCD)
 	-- =======================================================================
-	alu8_is_hi <= '1' when (state_reg = ST_DATA_HI or state_reg = ST_IMM_HI or state_reg = ST_PULL_HI) else '0';
+	alu8_is_hi <= alu_hi_reg;
 
 	alu8_proc : process(opc_info_reg, a_reg, x_reg, y_reg, p_reg, d_u, alu8_is_hi, alu_c_mid_reg)
-		variable lhs     : unsigned(7 downto 0);
-		variable rhs     : unsigned(7 downto 0);
-		variable rhs_add : unsigned(7 downto 0);
-		variable cin     : unsigned(0 downto 0);
-		variable sum9    : unsigned(8 downto 0);
-		variable n0      : unsigned(4 downto 0);
-		variable n1      : unsigned(4 downto 0);
-		variable n0_adj  : unsigned(3 downto 0);
-		variable n1_adj  : unsigned(3 downto 0);
-		variable c0      : unsigned(0 downto 0);
-		variable res     : unsigned(7 downto 0);
-		variable c_out   : std_logic;
-		variable v_out   : std_logic;
+		function bcd_gt9(x : unsigned(4 downto 0)) return std_logic is
+		begin
+			return x(4) or (x(3) and (x(2) or x(1)));
+		end function;
+
+		function bcd_add6(x : unsigned(3 downto 0)) return unsigned is
+			variable r : unsigned(3 downto 0);
+		begin
+			r(0) := x(0);
+			r(1) := not x(1);
+			r(2) := not (x(2) xor x(1));
+			r(3) := x(3) xor (x(2) or x(1));
+			return r;
+		end function;
+
+		function bcd_sub6(x : unsigned(3 downto 0)) return unsigned is
+			variable r : unsigned(3 downto 0);
+		begin
+			r(0) := x(0);
+			r(1) := not x(1);
+			r(2) := x(2) xor x(1);
+			r(3) := not (x(3) xor (x(2) and x(1)));
+			return r;
+		end function;
+
+		variable lhs_16    : unsigned(15 downto 0);
+		variable lhs       : unsigned(7 downto 0);
+		variable rhs       : unsigned(7 downto 0);
+		variable rhs_add   : unsigned(7 downto 0);
+		variable cin_b     : std_logic;
+		variable sum10     : unsigned(9 downto 0);
+		variable sum9      : unsigned(8 downto 0);
+		variable n0_ext    : unsigned(5 downto 0);
+		variable n0        : unsigned(4 downto 0);
+		variable n1_0      : unsigned(4 downto 0);
+		variable n1_1_ext  : unsigned(5 downto 0);
+		variable n1_1      : unsigned(4 downto 0);
+		variable c0_adc    : std_logic;
+		variable c1_0_adc  : std_logic;
+		variable c1_1_adc  : std_logic;
+		variable n0_adc    : unsigned(3 downto 0);
+		variable n1_0_adc  : unsigned(3 downto 0);
+		variable n1_1_adc  : unsigned(3 downto 0);
+		variable n1_adc    : unsigned(3 downto 0);
+		variable c_adc     : std_logic;
+		variable v_adc_b3  : std_logic;
+		variable z0_adc    : std_logic;
+		variable z1_0_adc  : std_logic;
+		variable z1_1_adc  : std_logic;
+		variable z_adc     : std_logic;
+		variable c0_sbc    : std_logic;
+		variable c1_0_sbc  : std_logic;
+		variable c1_1_sbc  : std_logic;
+		variable n0_sbc    : unsigned(3 downto 0);
+		variable n1_0_sbc  : unsigned(3 downto 0);
+		variable n1_1_sbc  : unsigned(3 downto 0);
+		variable n1_sbc    : unsigned(3 downto 0);
+		variable c_sbc     : std_logic;
+		variable v_sbc_b3  : std_logic;
+		variable z0_sbc    : std_logic;
+		variable z1_0_sbc  : std_logic;
+		variable z1_1_sbc  : std_logic;
+		variable z_sbc     : std_logic;
+		variable logic_res : unsigned(7 downto 0);
+		variable res       : unsigned(7 downto 0);
+		variable c_out     : std_logic;
+		variable v_out     : std_logic;
+		variable z_out     : std_logic;
 	begin
-		if opc_info_reg.alu_op = ALU_CMP then
-			case opc_info_reg.src_reg is
-				when SRC_X =>
-					if alu8_is_hi = '1' then lhs := x_reg(15 downto 8); else lhs := x_reg(7 downto 0); end if;
-				when SRC_Y =>
-					if alu8_is_hi = '1' then lhs := y_reg(15 downto 8); else lhs := y_reg(7 downto 0); end if;
-				when others =>
-					if alu8_is_hi = '1' then lhs := a_reg(15 downto 8); else lhs := a_reg(7 downto 0); end if;
-			end case;
+		-- Only CPX (SRC_X) and CPY (SRC_Y) use X/Y as alu8 LHS; all other alu8 ops use A
+		if opc_info_reg.src_reg = SRC_X then
+			lhs_16 := x_reg;
+		elsif opc_info_reg.src_reg = SRC_Y then
+			lhs_16 := y_reg;
 		else
-			if alu8_is_hi = '1' then
-				lhs := a_reg(15 downto 8);
-			else
-				lhs := a_reg(7 downto 0);
-			end if;
+			lhs_16 := a_reg;
+		end if;
+		if alu8_is_hi = '1' then
+			lhs := lhs_16(15 downto 8);
+		else
+			lhs := lhs_16(7 downto 0);
 		end if;
 
 		rhs   := d_u;
@@ -479,96 +499,156 @@ begin
 		v_out := p_reg(6);
 
 		if alu8_is_hi = '1' then
-			cin(0) := alu_c_mid_reg;
+			cin_b := alu_c_mid_reg;
 		else
 			if opc_info_reg.alu_op = ALU_CMP then
-				cin(0) := '1';
+				cin_b := '1';
 			else
-				cin(0) := p_reg(0);
+				cin_b := p_reg(0);
 			end if;
 		end if;
 
-		-- Shared binary add/sub/cmp 9-bit adder
+		-- Shared binary add/sub/cmp 9-bit adder (carry-in folded into bit 0 -> 1 carry chain)
 		if opc_info_reg.alu_op = ALU_ADC then
 			rhs_add := rhs;
 		else
 			rhs_add := not rhs;
 		end if;
-		sum9 := ('0' & lhs) + ('0' & rhs_add) + ("00000000" & cin);
+		sum10 := ('0' & lhs & cin_b) + ('0' & rhs_add & cin_b);
+		sum9  := sum10(9 downto 1);
+
+		-- Parallel BCD nibble adders: low nibble (with folded cin) + speculative upper nibble for c0=0 and c0=1
+		n0_ext   := ('0' & lhs(3 downto 0) & cin_b) + ('0' & rhs_add(3 downto 0) & cin_b);
+		n0       := n0_ext(5 downto 1);
+		n1_0     := ('0' & lhs(7 downto 4)) + ('0' & rhs_add(7 downto 4));
+		n1_1_ext := ('0' & lhs(7 downto 4) & '1') + ('0' & rhs_add(7 downto 4) & '1');
+		n1_1     := n1_1_ext(5 downto 1);
+
+		-- Speculative ADC BCD adjustments & parallel 4-bit zero checks
+		c0_adc := bcd_gt9(n0);
+		if c0_adc = '1' then
+			n0_adc := bcd_add6(n0(3 downto 0));
+		else
+			n0_adc := n0(3 downto 0);
+		end if;
+		c1_0_adc := bcd_gt9(n1_0);
+		if c1_0_adc = '1' then
+			n1_0_adc := bcd_add6(n1_0(3 downto 0));
+		else
+			n1_0_adc := n1_0(3 downto 0);
+		end if;
+		c1_1_adc := bcd_gt9(n1_1);
+		if c1_1_adc = '1' then
+			n1_1_adc := bcd_add6(n1_1(3 downto 0));
+		else
+			n1_1_adc := n1_1(3 downto 0);
+		end if;
+		if n0_adc = "0000" then z0_adc := '1'; else z0_adc := '0'; end if;
+		if n1_0_adc = "0000" then z1_0_adc := '1'; else z1_0_adc := '0'; end if;
+		if n1_1_adc = "0000" then z1_1_adc := '1'; else z1_1_adc := '0'; end if;
+		if c0_adc = '1' then
+			n1_adc   := n1_1_adc;
+			c_adc    := c1_1_adc;
+			v_adc_b3 := n1_1(3);
+			z_adc    := z0_adc and z1_1_adc;
+		else
+			n1_adc   := n1_0_adc;
+			c_adc    := c1_0_adc;
+			v_adc_b3 := n1_0(3);
+			z_adc    := z0_adc and z1_0_adc;
+		end if;
+
+		-- Speculative SBC BCD adjustments & parallel 4-bit zero checks
+		c0_sbc := n0(4);
+		if c0_sbc = '0' then
+			n0_sbc := bcd_sub6(n0(3 downto 0));
+		else
+			n0_sbc := n0(3 downto 0);
+		end if;
+		c1_0_sbc := n1_0(4);
+		if c1_0_sbc = '0' then
+			n1_0_sbc := bcd_sub6(n1_0(3 downto 0));
+		else
+			n1_0_sbc := n1_0(3 downto 0);
+		end if;
+		c1_1_sbc := n1_1(4);
+		if c1_1_sbc = '0' then
+			n1_1_sbc := bcd_sub6(n1_1(3 downto 0));
+		else
+			n1_1_sbc := n1_1(3 downto 0);
+		end if;
+		if n0_sbc = "0000" then z0_sbc := '1'; else z0_sbc := '0'; end if;
+		if n1_0_sbc = "0000" then z1_0_sbc := '1'; else z1_0_sbc := '0'; end if;
+		if n1_1_sbc = "0000" then z1_1_sbc := '1'; else z1_1_sbc := '0'; end if;
+		if c0_sbc = '1' then
+			n1_sbc   := n1_1_sbc;
+			c_sbc    := c1_1_sbc;
+			v_sbc_b3 := n1_1(3);
+			z_sbc    := z0_sbc and z1_1_sbc;
+		else
+			n1_sbc   := n1_0_sbc;
+			c_sbc    := c1_0_sbc;
+			v_sbc_b3 := n1_0(3);
+			z_sbc    := z0_sbc and z1_0_sbc;
+		end if;
 
 		case opc_info_reg.alu_op is
 			when ALU_ORA =>
-				res := lhs or rhs;
+				logic_res := lhs or rhs;
 			when ALU_AND | ALU_BIT | ALU_BIT_IMM =>
-				res := lhs and rhs;
+				logic_res := lhs and rhs;
 			when ALU_EOR =>
-				res := lhs xor rhs;
+				logic_res := lhs xor rhs;
+			when others =>
+				logic_res := rhs;
+		end case;
+
+		if logic_res = X"00" then
+			z_out := '1';
+		else
+			z_out := '0';
+		end if;
+
+		case opc_info_reg.alu_op is
+			when ALU_ORA | ALU_AND | ALU_BIT | ALU_BIT_IMM | ALU_EOR =>
+				res := logic_res;
 			when ALU_CMP =>
 				res   := sum9(7 downto 0);
 				c_out := sum9(8);
+				if sum9(7 downto 0) = X"00" then z_out := '1'; else z_out := '0'; end if;
 			when ALU_ADC =>
 				if p_reg(3) = '0' then
 					res   := sum9(7 downto 0);
 					c_out := sum9(8);
 					v_out := (not (lhs(7) xor rhs(7))) and (lhs(7) xor sum9(7));
+					if sum9(7 downto 0) = X"00" then z_out := '1'; else z_out := '0'; end if;
 				else
-					-- W65C816S CMOS BCD ADC (2 nibbles per cycle)
-					n0 := ('0' & lhs(3 downto 0)) + ('0' & rhs(3 downto 0)) + ("0000" & cin);
-					if n0 > 9 then
-						n0_adj := n0(3 downto 0) + 6;
-						c0(0)  := '1';
-					else
-						n0_adj := n0(3 downto 0);
-						c0(0)  := '0';
-					end if;
-					n1    := ('0' & lhs(7 downto 4)) + ('0' & rhs(7 downto 4)) + ("0000" & c0);
-					v_out := (not (lhs(7) xor rhs(7))) and (lhs(7) xor n1(3));
-					if n1 > 9 then
-						n1_adj := n1(3 downto 0) + 6;
-						c_out  := '1';
-					else
-						n1_adj := n1(3 downto 0);
-						c_out  := '0';
-					end if;
-					res := n1_adj & n0_adj;
+					res   := n1_adc & n0_adc;
+					c_out := c_adc;
+					v_out := (not (lhs(7) xor rhs(7))) and (lhs(7) xor v_adc_b3);
+					z_out := z_adc;
 				end if;
 			when ALU_SBC =>
 				if p_reg(3) = '0' then
 					res   := sum9(7 downto 0);
 					c_out := sum9(8);
 					v_out := (lhs(7) xor rhs(7)) and (lhs(7) xor sum9(7));
+					if sum9(7 downto 0) = X"00" then z_out := '1'; else z_out := '0'; end if;
 				else
-					-- W65C816S CMOS BCD SBC (2 nibbles per cycle)
-					n0    := ('0' & lhs(3 downto 0)) + ('0' & (not rhs(3 downto 0))) + ("0000" & cin);
-					c0(0) := n0(4);
-					if c0(0) = '0' then
-						n0_adj := n0(3 downto 0) - 6;
-					else
-						n0_adj := n0(3 downto 0);
-					end if;
-					n1    := ('0' & lhs(7 downto 4)) + ('0' & (not rhs(7 downto 4))) + ("0000" & c0);
-					v_out := (lhs(7) xor rhs(7)) and (lhs(7) xor n1(3));
-					c_out := n1(4);
-					if c_out = '0' then
-						n1_adj := n1(3 downto 0) - 6;
-					else
-						n1_adj := n1(3 downto 0);
-					end if;
-					res := n1_adj & n0_adj;
+					res   := n1_sbc & n0_sbc;
+					c_out := c_sbc;
+					v_out := (lhs(7) xor rhs(7)) and (lhs(7) xor v_sbc_b3);
+					z_out := z_sbc;
 				end if;
 			when others =>
-				res := rhs;
+				res := logic_res;
 		end case;
 
 		alu8_res    <= res;
 		alu8_c      <= c_out;
 		alu8_v      <= v_out;
 		alu8_n      <= res(7);
-		if res = X"00" then
-			alu8_z_byte <= '1';
-		else
-			alu8_z_byte <= '0';
-		end if;
+		alu8_z_byte <= z_out;
 	end process;
 
 	-- =======================================================================
@@ -688,7 +768,8 @@ begin
 		sh_pc_reg, sh_pbr_reg, sh_dbr_reg, sh_a_reg, sh_x_reg, sh_y_reg, sh_s_reg, sh_d_reg, sh_p_reg, sh_e_reg,
 		d_u, decoded_opc, m_eff, x_eff, is_16bit, dl_nz, e_dp_wrap,
 		branch_taken, src_val, p_push_val,
-		pc_p1, s_step, add17_sum, bank_out, lo_idx_sum,
+		pc_p1, s_step, ea_p1, data_bank_hi, t16_idx, t16_bank_du, t16_bank_dbr,
+		t16_p1, pc_rel_sum, dp_add_sum, lo_idx_sum, branch_pg_x,
 		alu8_res, alu8_c, alu8_v, alu8_n, alu8_z_byte,
 		alu16_res, alu16_c, alu16_n, alu16_z,
 		irq_n, nmi_n, abort_n
@@ -857,6 +938,7 @@ begin
 		eab_next         <= eab_reg;
 		alu_c_mid_next   <= alu_c_mid_reg;
 		alu_z_lo_next    <= alu_z_lo_reg;
+		alu_hi_next      <= '0';
 		addr_next        <= addr_reg;
 		q_next           <= q_reg;
 		rwb_next         <= rwb_reg;
@@ -1068,8 +1150,9 @@ begin
 							addr_next  <= pbr_reg & pc_p1;
 							vda_next   <= '0';
 							vpa_next   <= '1';
-							rwb_next   <= '1';
-							state_next <= ST_IMM_HI;
+							rwb_next    <= '1';
+							alu_hi_next <= '1';
+							state_next  <= ST_IMM_HI;
 						else
 							goto_fetch(pbr_reg, pc_p1);
 						end if;
@@ -1271,17 +1354,17 @@ begin
 				null;
 
 			-- ---------------------------------------------------------------
-			-- Branches (8-bit and 16-bit BRL / PER) using shared add17_sum
+			-- Branches (8-bit and 16-bit BRL / PER) using pc_rel_sum
 			-- ---------------------------------------------------------------
 			when ST_BRANCH_TAKEN =>
-				pc_next <= add17_sum(15 downto 0);
-				if e_reg = '1' and (add17_sum(15 downto 8) /= pc_reg(15 downto 8)) then
+				pc_next <= pc_rel_sum;
+				if e_reg = '1' and branch_pg_x = '1' then
 					vda_next   <= '0';
 					vpa_next   <= '0';
 					rwb_next   <= '1';
 					state_next <= ST_BRANCH_PAGE;
 				else
-					goto_fetch(pbr_reg, add17_sum(15 downto 0));
+					goto_fetch(pbr_reg, pc_rel_sum);
 				end if;
 
 			when ST_BRANCH_PAGE =>
@@ -1297,13 +1380,13 @@ begin
 
 			when ST_REL16_IO =>
 				if opc_info_reg.addr_mode = AM_REL16 then
-					pc_next <= add17_sum(15 downto 0);
-					goto_fetch(pbr_reg, add17_sum(15 downto 0));
+					pc_next <= pc_rel_sum;
+					goto_fetch(pbr_reg, pc_rel_sum);
 				else
-					tl_next    <= add17_sum(7 downto 0);
-					th_next    <= add17_sum(15 downto 8);
+					tl_next    <= pc_rel_sum(7 downto 0);
+					th_next    <= pc_rel_sum(15 downto 8);
 					addr_next  <= X"00" & s_reg;
-					q_next     <= add17_sum(15 downto 8);
+					q_next     <= pc_rel_sum(15 downto 8);
 					vda_next   <= '1';
 					vpa_next   <= '0';
 					rwb_next   <= '0';
@@ -1311,10 +1394,10 @@ begin
 				end if;
 
 			-- ---------------------------------------------------------------
-			-- Direct Page & Stack Relative (using shared add17_sum)
+			-- Direct Page & Stack Relative (using dp_add_sum)
 			-- ---------------------------------------------------------------
 			when ST_DP_IO =>
-				ea_next  <= add17_sum(15 downto 0);
+				ea_next  <= dp_add_sum;
 				eab_next <= X"00";
 				if opc_info_reg.addr_mode = AM_DP_X or
 				   opc_info_reg.addr_mode = AM_DP_Y or
@@ -1324,9 +1407,9 @@ begin
 					rwb_next   <= '1';
 					state_next <= ST_DP_IDX_IO;
 				elsif opc_info_reg.addr_mode = AM_DP then
-					goto_data_lo(X"00", add17_sum(15 downto 0));
+					goto_data_lo(X"00", dp_add_sum);
 				else
-					addr_next  <= X"00" & add17_sum(15 downto 0);
+					addr_next  <= X"00" & dp_add_sum;
 					vda_next   <= '1';
 					vpa_next   <= '0';
 					rwb_next   <= '1';
@@ -1335,9 +1418,9 @@ begin
 
 			when ST_DP_IDX_IO =>
 				if e_dp_wrap = '1' then
-					dp_sum := ea_reg(15 downto 8) & add17_sum(7 downto 0);
+					dp_sum := ea_reg(15 downto 8) & dp_add_sum(7 downto 0);
 				else
-					dp_sum := add17_sum(15 downto 0);
+					dp_sum := dp_add_sum;
 				end if;
 				if opc_info_reg.addr_mode = AM_DP_X_IND then
 					ea_next    <= dp_sum;
@@ -1352,12 +1435,12 @@ begin
 				end if;
 
 			when ST_SR_IO =>
-				ea_next  <= add17_sum(15 downto 0);
+				ea_next  <= dp_add_sum;
 				eab_next <= X"00";
 				if opc_info_reg.addr_mode = AM_SR then
-					goto_data_lo(X"00", add17_sum(15 downto 0));
+					goto_data_lo(X"00", dp_add_sum);
 				else
-					addr_next  <= X"00" & add17_sum(15 downto 0);
+					addr_next  <= X"00" & dp_add_sum;
 					vda_next   <= '1';
 					vpa_next   <= '0';
 					rwb_next   <= '1';
@@ -1365,15 +1448,15 @@ begin
 				end if;
 
 			-- ---------------------------------------------------------------
-			-- Indirect pointer fetches (using shared add17_sum)
+			-- Indirect pointer fetches (using ea_p1 and t16_idx)
 			-- ---------------------------------------------------------------
 			when ST_IND_LO =>
 				tl_next <= d_u;
 				if (e_dp_wrap = '1' and opc_info_reg.dp_wrap = '1') or
 				   (e_reg = '1' and opc_info_reg.addr_mode = AM_DP_X_IND) then
-					dp_sum := ea_reg(15 downto 8) & add17_sum(7 downto 0);
+					dp_sum := ea_reg(15 downto 8) & ea_p1(7 downto 0);
 				else
-					dp_sum := add17_sum(15 downto 0);
+					dp_sum := ea_p1(15 downto 0);
 				end if;
 				ea_next    <= dp_sum;
 				addr_next  <= eab_reg & dp_sum;
@@ -1405,8 +1488,8 @@ begin
 						state_next <= ST_PUSH_HI;
 
 					when AM_DP_IND_L | AM_DP_IND_LY | AM_JML_IND =>
-						ea_next    <= add17_sum(15 downto 0);
-						addr_next  <= X"00" & add17_sum(15 downto 0);
+						ea_next    <= ea_p1(15 downto 0);
+						addr_next  <= X"00" & ea_p1(15 downto 0);
 						vda_next   <= '1';
 						vpa_next   <= '0';
 						rwb_next   <= '1';
@@ -1444,7 +1527,7 @@ begin
 				elsif opc_info_reg.addr_mode = AM_DP_IND_L then
 					goto_data_lo(d_u, th_reg & tl_reg);
 				else
-					goto_data_lo(bank_out, add17_sum(15 downto 0));
+					goto_data_lo(t16_bank_du, t16_idx(15 downto 0));
 				end if;
 
 			-- ---------------------------------------------------------------
@@ -1536,42 +1619,44 @@ begin
 				elsif opc_info_reg.addr_mode = AM_ABS_L then
 					goto_data_lo(d_u, th_reg & tl_reg);
 				else
-					goto_data_lo(bank_out, add17_sum(15 downto 0));
+					goto_data_lo(t16_bank_du, t16_idx(15 downto 0));
 				end if;
 
 			when ST_IDX_IO =>
-				goto_data_lo(bank_out, add17_sum(15 downto 0));
+				goto_data_lo(t16_bank_dbr, t16_idx(15 downto 0));
 
 			-- ---------------------------------------------------------------
-			-- Data Read / Write / RMW cycles (using shared add17_sum & bank_out)
+			-- Data Read / Write / RMW cycles (using ea_p1 & data_bank_hi)
 			-- ---------------------------------------------------------------
 			when ST_DATA_LO =>
 				if opc_info_reg.mem_op = MEM_READ then
 					commit_alu8_lo;
 					if is_16bit = '1' then
-						addr_next  <= bank_out & add17_sum(15 downto 0);
-						vda_next   <= '1';
-						vpa_next   <= '0';
-						rwb_next   <= '1';
-						state_next <= ST_DATA_HI;
+						addr_next   <= data_bank_hi & ea_p1(15 downto 0);
+						vda_next    <= '1';
+						vpa_next    <= '0';
+						rwb_next    <= '1';
+						alu_hi_next <= '1';
+						state_next  <= ST_DATA_HI;
 					else
 						goto_fetch(pbr_reg, pc_reg);
 					end if;
 				elsif opc_info_reg.mem_op = MEM_WRITE then
 					if is_16bit = '1' then
-						addr_next  <= bank_out & add17_sum(15 downto 0);
-						q_next     <= src_val(15 downto 8);
-						vda_next   <= '1';
-						vpa_next   <= '0';
-						rwb_next   <= '0';
-						state_next <= ST_DATA_HI;
+						addr_next   <= data_bank_hi & ea_p1(15 downto 0);
+						q_next      <= src_val(15 downto 8);
+						vda_next    <= '1';
+						vpa_next    <= '0';
+						rwb_next    <= '0';
+						alu_hi_next <= '1';
+						state_next  <= ST_DATA_HI;
 					else
 						goto_fetch(pbr_reg, pc_reg);
 					end if;
 				else
 					tl_next <= d_u;
 					if is_16bit = '1' then
-						addr_next  <= bank_out & add17_sum(15 downto 0);
+						addr_next  <= data_bank_hi & ea_p1(15 downto 0);
 						vda_next   <= '1';
 						vpa_next   <= '0';
 						rwb_next   <= '1';
@@ -1684,8 +1769,9 @@ begin
 					addr_next  <= X"00" & s_step;
 					vda_next   <= '1';
 					vpa_next   <= '0';
-					rwb_next   <= '1';
-					state_next <= ST_PULL_HI;
+					rwb_next    <= '1';
+					alu_hi_next <= '1';
+					state_next  <= ST_PULL_HI;
 				else
 					if e_reg = '1' then
 						s_next(15 downto 8) <= X"01";
@@ -1778,8 +1864,8 @@ begin
 
 			when ST_JMPX_IO =>
 				eab_next   <= pbr_reg;
-				ea_next    <= add17_sum(15 downto 0);
-				addr_next  <= pbr_reg & add17_sum(15 downto 0);
+				ea_next    <= t16_idx(15 downto 0);
+				addr_next  <= pbr_reg & t16_idx(15 downto 0);
 				vda_next   <= '1';
 				vpa_next   <= '0';
 				rwb_next   <= '1';
@@ -1797,7 +1883,6 @@ begin
 			when ST_RET_PCH =>
 				th_next <= d_u;
 				if opc_info_reg.addr_mode = AM_RTS then
-					pc_next    <= add17_sum(15 downto 0);
 					vda_next   <= '0';
 					vpa_next   <= '0';
 					rwb_next   <= '1';
@@ -1812,16 +1897,17 @@ begin
 				end if;
 
 			when ST_RTS_IO =>
-				goto_fetch(pbr_reg, pc_reg);
+				pc_next <= t16_p1;
+				goto_fetch(pbr_reg, t16_p1);
 
 			when ST_RET_PBR =>
 				pbr_next <= d_u;
 				if opc_info_reg.addr_mode = AM_RTL then
-					pc_next <= add17_sum(15 downto 0);
+					pc_next <= t16_p1;
 					if e_reg = '1' then
 						s_next(15 downto 8) <= X"01";
 					end if;
-					goto_fetch(d_u, add17_sum(15 downto 0));
+					goto_fetch(d_u, t16_p1);
 				else
 					p_next <= eab_reg;
 					if eab_reg(4) = '1' then
@@ -1945,7 +2031,7 @@ begin
 
 			when ST_INT_VEC_LO =>
 				tl_next    <= d_u;
-				addr_next  <= X"00" & add17_sum(15 downto 0);
+				addr_next  <= X"00" & ea_p1(15 downto 0);
 				vda_next   <= '1';
 				vpa_next   <= '0';
 				vpb_n_next <= '0';
@@ -2008,8 +2094,8 @@ begin
 					pc_next <= pc_p1;
 					goto_fetch(pbr_reg, pc_p1);
 				else
-					pc_next <= add17_sum(15 downto 0);
-					goto_fetch(pbr_reg, add17_sum(15 downto 0));
+					pc_next <= pc_rel_sum;
+					goto_fetch(pbr_reg, pc_rel_sum);
 				end if;
 
 		end case;
@@ -2046,6 +2132,7 @@ begin
 			eab_reg         <= X"00";
 			alu_c_mid_reg   <= '0';
 			alu_z_lo_reg    <= '0';
+			alu_hi_reg      <= '0';
 			addr_reg        <= X"000000";
 			q_reg           <= X"00";
 			rwb_reg         <= '1';
@@ -2106,6 +2193,7 @@ begin
 				eab_reg         <= X"00";
 				alu_c_mid_reg   <= '0';
 				alu_z_lo_reg    <= '0';
+				alu_hi_reg      <= '0';
 				addr_reg        <= unsigned(test_pbr) & unsigned(test_pc);
 				q_reg           <= X"00";
 				rwb_reg         <= '1';
@@ -2162,6 +2250,7 @@ begin
 					eab_reg         <= eab_next;
 					alu_c_mid_reg   <= alu_c_mid_next;
 					alu_z_lo_reg    <= alu_z_lo_next;
+					alu_hi_reg      <= alu_hi_next;
 					addr_reg        <= addr_next;
 					q_reg           <= q_next;
 					rwb_reg         <= rwb_next;
