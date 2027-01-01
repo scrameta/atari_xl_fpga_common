@@ -196,6 +196,7 @@ ARCHITECTURE vhdl OF antic IS
 	
 	signal chactl_next : std_logic_vector(2 downto 0);
 	signal chactl_reg : std_logic_vector(2 downto 0);
+	signal chactl_invert_delayed : std_logic;
 	
 	-- dma is only allowed during certain portions of the display
 	signal allow_real_dma_next : std_logic;
@@ -1501,7 +1502,7 @@ BEGIN
 	end process;
 
 	-- shift reg
-	process (enable_shift, shift_twobit_reg, display_shift_reg, playfield_reset, load_display_shift_from_memory, load_display_shift_from_line_buffer, dma_cache_reg, line_buffer_data_out)
+	process (enable_shift, shift_twobit_reg, display_shift_reg, playfield_reset, load_display_shift_from_memory, load_display_shift_from_line_buffer, dma_cache_reg, line_buffer_data_out, twopixel_reg, displayed_character_reg, chactl_reg)
 	begin
 		display_shift_next <= display_shift_reg;
 		
@@ -1517,6 +1518,9 @@ BEGIN
 		
 		if (load_display_shift_from_memory = '1') then
 			display_shift_next(7 downto 0) <= dma_cache_reg;
+			if (twopixel_reg = '1' and displayed_character_reg(7) = '1' and chactl_reg(0) = '1') then -- blank
+				display_shift_next(7 downto 0) <= (others=>'0');
+			end if;
 		end if;
 
 		if (load_display_shift_from_line_buffer = '1') then
@@ -1542,10 +1546,15 @@ BEGIN
 		
 	end process;
 	
+	-- invert works 4 colour clocks later
+	chactl_delay : entity work.wide_delay_line
+		generic map (COUNT=>4,WIDTH=>1)
+		port map (clk=>clk,sync_reset=>'0',data_in(0)=>chactl_reg(1),enable=>colour_clock_1x,reset_n=>reset_n,data_out(0)=>chactl_invert_delayed);
+
 	-- ANO-2
 	-- XXX - clean up!	
 	-- first process - AN with no blanking	
-	process(data_live,delay_display_shift_reg, shift_twobit_reg, twopixel_reg, instruction_blank_reg, single_colour_character_reg, multi_colour_character_reg, chactl_reg, instruction_type_reg, map_background_reg, descenders_reg, row_count_reg)
+	process(data_live,delay_display_shift_reg, shift_twobit_reg, twopixel_reg, instruction_blank_reg, single_colour_character_reg, multi_colour_character_reg, chactl_invert_delayed, instruction_type_reg, map_background_reg, descenders_reg, row_count_reg)
 	begin
 		an_current_raw <= (others=>'0');
 		data_live <= (others=>'0');
@@ -1568,13 +1577,13 @@ BEGIN
 					end if;
 				end if;	
 			
-				if (delay_display_shift_reg(4)='1') then -- inverse/hidden
-					if (chactl_reg(1)='1') then
-						an_current_raw(0) <= not(data_live(0) and not(chactl_reg(0)));
-						an_current_raw(1) <= not(data_live(1) and not(chactl_reg(0)));
+				if (delay_display_shift_reg(4)='1') then -- inverse
+					if (chactl_invert_delayed='1') then
+						an_current_raw(0) <= not(data_live(0));
+						an_current_raw(1) <= not(data_live(1));
 					else
-						an_current_raw(0) <= data_live(0) and not(chactl_reg(0));
-						an_current_raw(1) <= data_live(1) and not(chactl_reg(0));					
+						an_current_raw(0) <= data_live(0);
+						an_current_raw(1) <= data_live(1);					
 					end if;
 				else
 					an_current_raw(0) <= data_live(0);

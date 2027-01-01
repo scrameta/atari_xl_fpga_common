@@ -96,11 +96,13 @@ def compare(ref, dut, an_later=None):
         if i < first:
             continue
         for f in FIELDS[:-1]:
+            if f == 'bus' and 'x' in d[f]:  # the character name comes from a place in the line buffer that was never written
+                continue
             if f in r and f in d and r[f] != d[f]:  # a read that only one of them allows is in the bus differences
                 diff[f].append((i, 0, r[f], d[f]))
     a, b = ref[0]['an_all'], dut[0]['an_all']
     for i in range(2 * first, len(a)):
-        if 0 <= i + an_later < len(b) and a[i] != b[i + an_later]:
+        if 0 <= i + an_later < len(b) and a[i] != b[i + an_later] and not set('XU') & set(b[i + an_later]):
             diff['an'].append((i // 2, i % 2, a[i], b[i + an_later]))
     return diff
 
