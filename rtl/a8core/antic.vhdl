@@ -216,8 +216,6 @@ ARCHITECTURE vhdl OF antic IS
 	signal dma_cache_ready_next : std_logic;
 	signal dma_cache_ready_reg : std_logic;
 	
-	constant dma_fetch_line_buffer : std_logic_vector(2 downto 0) := "000";
-	constant dma_fetch_shiftreg : std_logic_vector(2 downto 0) := "001";
 	constant dma_fetch_null : std_logic_vector(2 downto 0) := "010";
 	constant dma_fetch_instruction : std_logic_vector(2 downto 0) := "011";
 	constant dma_fetch_list_low : std_logic_vector(2 downto 0) := "100";
@@ -233,6 +231,14 @@ ARCHITECTURE vhdl OF antic IS
 	signal dma_early_address_reg : std_logic_vector(15 downto 0);
 	signal dma_early_destination_next : std_logic_vector(2 downto 0);
 	signal dma_early_destination_reg : std_logic_vector(2 downto 0);
+	signal dma_early_line_buffer_next : std_logic; -- the playfield can want the same cycle as the display list: both get the data
+	signal dma_early_line_buffer_reg : std_logic;
+	signal dma_early_shiftreg_next : std_logic;
+	signal dma_early_shiftreg_reg : std_logic;
+	signal dma_fetch_line_buffer_next : std_logic;
+	signal dma_fetch_line_buffer_reg : std_logic;
+	signal dma_fetch_shiftreg_next : std_logic;
+	signal dma_fetch_shiftreg_reg : std_logic;
 	signal refresh_early_next : std_logic;
 	signal refresh_early_reg : std_logic;
 	signal halt_dma_next : std_logic;
@@ -413,8 +419,8 @@ ARCHITECTURE vhdl OF antic IS
 
 	signal increment_line_buffer_address : std_logic;
 	signal load_line_buffer_address : std_logic;
-	signal line_buffer_address_next : std_logic_vector(7 downto 0);
-	signal line_buffer_address_reg : std_logic_vector(7 downto 0);
+	signal line_buffer_address_next : std_logic_vector(5 downto 0);
+	signal line_buffer_address_reg : std_logic_vector(5 downto 0);
 
 	signal increment_row_count : std_logic;
 	signal load_row_count : std_logic;
@@ -515,12 +521,16 @@ BEGIN
 			dma_address_reg <= (others=>'0');			
 			dma_early_reg <= '0';
 			dma_early_address_reg <= (others=>'0');
-			dma_early_destination_reg <= (others=>'0');
+			dma_early_destination_reg <= dma_fetch_null;
+			dma_early_line_buffer_reg <= '0';
+			dma_early_shiftreg_reg <= '0';
 			refresh_early_reg <= '0';
 			halt_dma_reg <= '0';
 			dma_cache_reg <= (others=>'0');
 			dma_cache_ready_reg <= '0';
 			dma_fetch_destination_reg <= dma_fetch_null;
+			dma_fetch_line_buffer_reg <= '0';
+			dma_fetch_shiftreg_reg <= '0';
 			
 			playfield_window_reg <= '0';
 			
@@ -529,6 +539,7 @@ BEGIN
 			display_list_address_low_temp_reg <= (others=>'0');
 			
 			character_reg <= (others=>'0');
+			line_buffer_address_reg <= (others=>'0');
 			displayed_character_reg <= (others=>'0');
 			
 			refresh_pending_reg <= '0';
@@ -600,12 +611,16 @@ BEGIN
 				dma_early_reg <= dma_early_next;
 				dma_early_address_reg <= dma_early_address_next;
 				dma_early_destination_reg <= dma_early_destination_next;
+				dma_early_line_buffer_reg <= dma_early_line_buffer_next;
+				dma_early_shiftreg_reg <= dma_early_shiftreg_next;
 				refresh_early_reg <= refresh_early_next;
 				halt_dma_reg <= halt_dma_next;
 			end if;
 			dma_cache_reg <= dma_cache_next;
 			dma_cache_ready_reg <= dma_cache_ready_next;
 			dma_fetch_destination_reg <= dma_fetch_destination_next;
+			dma_fetch_line_buffer_reg <= dma_fetch_line_buffer_next;
+			dma_fetch_shiftreg_reg <= dma_fetch_shiftreg_next;
 			
 			playfield_window_reg <= playfield_window_next;
 			
@@ -614,6 +629,7 @@ BEGIN
 			display_list_address_low_temp_reg <= display_list_address_low_temp_next;
 			
 			character_reg <= character_next;
+			line_buffer_address_reg <= line_buffer_address_next;
 			displayed_character_reg <= displayed_character_next;
 			
 			refresh_pending_reg <= refresh_pending_next;
@@ -680,9 +696,6 @@ BEGIN
 	antic_counter_display_list : antic_counter
 		generic map (STORE_WIDTH=>16, COUNT_WIDTH=>10)
 		port map (clk=>clk, reset_n=>reset_n, increment=>increment_display_list_address, load=>load_display_list_address, load_value=>display_list_address_next, current_value=>display_list_address_reg);
-	antic_counter_line_buffer : simple_counter
-		generic map (COUNT_WIDTH=>8)
-		port map (clk=>clk, reset_n=>reset_n, increment=>increment_line_buffer_address, load=>load_line_buffer_address, load_value=>line_buffer_address_next, current_value=>line_buffer_address_reg);
 	antic_counter_row_count : simple_counter
 		generic map (COUNT_WIDTH=>4)
 		port map (clk=>clk, reset_n=>reset_n, increment=>increment_row_count, load=>load_row_count, load_value=>row_count_next, current_value=>row_count_reg);
@@ -841,9 +854,12 @@ BEGIN
 	-- Actions done based on horizontal position - notably dma!
 	-- DMA is decided here at the start of the cycle before it (dma_early), and HALT goes out in that cycle. So hcount is
 	-- two less than where the DMA is, and the dma clock is taken one step earlier. A register write in that cycle is too late.
-	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_early_address_reg, dma_early_reg, memory_scan_address_reg, chbase_raw_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, dma_early_destination_reg, character_reg, dma_clock_character_inc, dma_clock_early, antic_enable_179, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_slot_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
+	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_early_reg, memory_scan_address_reg, chbase_raw_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, character_reg, dma_clock_character_inc, dma_clock_early, antic_enable_179, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_slot_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
 		variable playfield_dma_allowed : std_logic;
 		variable font_row : std_logic_vector(2 downto 0);
+		variable list_address : std_logic_vector(15 downto 0); -- display list, players and missiles
+		variable screen_address : std_logic_vector(15 downto 0);
+		variable font_address : std_logic_vector(15 downto 0);
 	begin
 		allow_real_dma_next <= allow_real_dma_reg;
 
@@ -851,8 +867,12 @@ BEGIN
 		playfield_dma_end <= '0';
 		
 		dma_early_next <= '0';
-		dma_early_address_next <= dma_early_address_reg;
-		dma_early_destination_next <= dma_early_destination_reg;
+		dma_early_destination_next <= dma_fetch_null;
+		dma_early_line_buffer_next <= '0';
+		dma_early_shiftreg_next <= '0';
+		list_address := (others=>'0');
+		screen_address := (others=>'0');
+		font_address := (others=>'0');
 		increment_display_list_address <= '0';
 		
 		first_line_of_instruction_next <= first_line_of_instruction_reg;
@@ -862,7 +882,6 @@ BEGIN
 				
 		increment_memory_scan_address <= '0';
 		
-		line_buffer_address_next <= (others=>'0');
 		load_line_buffer_address <= '0';
 		increment_line_buffer_address <= '0';
 		
@@ -890,7 +909,7 @@ BEGIN
 
 			if (instruction_type_reg = mode_character and dma_clock_bitmap_data = '1' and playfield_dma_allowed='1') then -- character data
 				dma_early_next <= '1';
-				dma_early_destination_next <= dma_fetch_shiftreg;
+				dma_early_shiftreg_next <= '1';
 
 				if (twoline_character_reg='1') then
 					font_row := row_count_reg(3 downto 1);
@@ -900,35 +919,39 @@ BEGIN
 				font_row := font_row xor (chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
 
 				if (single_colour_character_reg='1') then
-					dma_early_address_next <= chbase_raw_reg(7 downto 1)&character_reg(5 downto 0)&font_row;
+					font_address := chbase_raw_reg(7 downto 1)&character_reg(5 downto 0)&font_row;
 				else
-					dma_early_address_next <= chbase_raw_reg(7 downto 2)&character_reg(6 downto 0)&font_row;
+					font_address := chbase_raw_reg(7 downto 2)&character_reg(6 downto 0)&font_row;
 				end if;
 			end if;
 
 			if (dma_clock_character_data = '1') then
 				displayed_character_next <= character_reg;
 				load_display_shift_from_line_buffer <= to_std_logic(instruction_type_reg = mode_bitmap);								
-				increment_line_buffer_address <= '1';
+				increment_line_buffer_address <= to_std_logic(instruction_type_reg = mode_bitmap);
 			end if;						
 
 			-- Playfield start/end
 			if (hcount_reg = playfield_dma_start_cycle) then
 				playfield_dma_start <= '1';				
-				load_line_buffer_address <= '1';
 			end if;
 			
 			if (hcount_reg = playfield_dma_end_cycle) then
 				playfield_dma_end <= '1';
 			end if;	
 				
+			-- The line buffer starts again in every line, before the playfield. A DMA clock that runs on is still held there in cycles 0 to 7
+			if (hcount_reg(7 downto 4) = X"0") then
+				load_line_buffer_address <= '1';
+			end if;
+
 			if (colour_clock_1x='1') then
 				case hcount_reg is 		
 					when X"00" => -- display list dma if enabled
 						-- last_line_of_instruction_reg was set on the previous line. Suppressed when waiting for vblank
 						if (dmactl_delayed_enabled = '1' and last_line_of_instruction_reg = '1' and not(instruction_type_reg = mode_jvb)) then
 							dma_early_next <= '1';
-							dma_early_address_next <= display_list_address_reg;
+							list_address := display_list_address_reg;
 							dma_early_destination_next <= dma_fetch_instruction;									
 						end if;
 
@@ -955,7 +978,7 @@ BEGIN
 					when X"0A" => -- lms lower byte dma if display list dma enabled?;
 						if (dmactl_delayed_enabled = '1' and first_line_of_instruction_reg = '1' and two_part_instruction_reg = '1') then
 							dma_early_next <= '1';
-							dma_early_address_next <= display_list_address_reg;				
+							list_address := display_list_address_reg;				
 							dma_early_destination_next <= dma_fetch_list_low;
 							increment_display_list_address <= '1';
 						end if;
@@ -963,7 +986,7 @@ BEGIN
 					when X"0C" => -- lms upper byte dma if display list dma enabled?
 						if (dmactl_delayed_enabled = '1' and first_line_of_instruction_reg = '1' and two_part_instruction_reg = '1') then
 							dma_early_next <= '1';
-							dma_early_address_next <= display_list_address_reg;				
+							list_address := display_list_address_reg;				
 							dma_early_destination_next <= dma_fetch_list_high;
 							increment_display_list_address <= '1';
 						end if;
@@ -1010,11 +1033,10 @@ BEGIN
 					when X"E2" => -- missile DMA, if missile or player DMA enabled					
 						if (dmactl_delayed_reg(2) = '1' or dmactl_delayed_reg(3) = '1') then
 							dma_early_next <= '1';
-							dma_early_destination_next <= dma_fetch_null;									
 							if (dmactl_delayed_reg(4) = '1') then -- single line resolution
-								dma_early_address_next <= pmbase_reg(7 downto 3)&"011"&vcount_reg(7 downto 0);
+								list_address := pmbase_reg(7 downto 3)&"011"&vcount_reg(7 downto 0);
 							else
-								dma_early_address_next <= pmbase_reg(7 downto 2)&"011"&vcount_reg(7 downto 1);
+								list_address := pmbase_reg(7 downto 2)&"011"&vcount_reg(7 downto 1);
 							end if;
 						end if;
 						
@@ -1029,11 +1051,10 @@ BEGIN
 			-- player DMA, if enabled: the decisions at 02, 04, 06 and 08
 			if (dmactl_delayed_reg(3) = '1' and antic_enable_179 = '1' and (hcount_reg(7 downto 3) = "00000" or hcount_reg = X"08") and not(hcount_reg = X"00")) then
 				dma_early_next <= '1';
-				dma_early_destination_next <= dma_fetch_null;	
 				if (dmactl_delayed_reg(4) = '1') then -- single line resolution
-					dma_early_address_next <= pmbase_reg(7 downto 3)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 0);
+					list_address := pmbase_reg(7 downto 3)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 0);
 				else
-					dma_early_address_next <= pmbase_reg(7 downto 2)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 1);
+					list_address := pmbase_reg(7 downto 2)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 1);
 				end if;
 			end if;
 
@@ -1041,8 +1062,8 @@ BEGIN
 			if (instruction_type_reg = mode_character and dma_clock_early = '1') then -- for character name
 				if (playfield_dma_allowed='1' and first_line_of_instruction_reg='1') then
 					dma_early_next <= '1';
-					dma_early_address_next <= memory_scan_address_reg;
-					dma_early_destination_next <= dma_fetch_line_buffer;
+					screen_address := memory_scan_address_reg;
+					dma_early_line_buffer_next <= '1';
 				end if;
 				increment_memory_scan_address <= first_line_of_instruction_reg;
 			end if;					
@@ -1055,8 +1076,8 @@ BEGIN
 			if (instruction_type_reg = mode_bitmap and dma_clock_character_inc = '1' and first_line_of_instruction_reg='1') then -- bitmap data			
 				if (playfield_dma_allowed='1') then
 					dma_early_next <= '1';
-					dma_early_address_next <= memory_scan_address_reg;
-					dma_early_destination_next <= dma_fetch_line_buffer;
+					screen_address := memory_scan_address_reg;
+					dma_early_line_buffer_next <= '1';
 				end if;
 				increment_memory_scan_address <= '1';		
 			end if;
@@ -1067,6 +1088,10 @@ BEGIN
 			end if;
 		
 		end if;
+
+		-- Nothing stops two of them from wanting the same cycle, when a DMACTL or HSCROL write in the line broke the DMA clock.
+		-- Then both drive the address, and the bus has the or of them. Turmoil depends on it
+		dma_early_address_next <= list_address or screen_address or font_address;
 	end process;
 	
 	-- refresh handling
@@ -1106,11 +1131,13 @@ BEGIN
 	end process;
 	
 	-- the decided cycle begins
-	process(antic_enable_179,dma_early_reg,dma_early_address_reg,dma_early_destination_reg,refresh_early_reg,dma_address_reg,dma_fetch_destination_reg,refresh_fetch_reg)
+	process(antic_enable_179,dma_early_reg,dma_early_address_reg,dma_early_destination_reg,dma_early_line_buffer_reg,dma_early_shiftreg_reg,refresh_early_reg,dma_address_reg,dma_fetch_destination_reg,dma_fetch_line_buffer_reg,dma_fetch_shiftreg_reg,refresh_fetch_reg)
 	begin
 		dma_fetch_request <= '0';
 		dma_address_next <= dma_address_reg;
 		dma_fetch_destination_next <= dma_fetch_destination_reg;
+		dma_fetch_line_buffer_next <= dma_fetch_line_buffer_reg;
+		dma_fetch_shiftreg_next <= dma_fetch_shiftreg_reg;
 		refresh_fetch_next <= refresh_fetch_reg;
 
 		if (antic_enable_179 = '1') then
@@ -1119,6 +1146,8 @@ BEGIN
 				dma_fetch_request <= '1';
 				dma_address_next <= dma_early_address_reg;
 				dma_fetch_destination_next <= dma_early_destination_reg;
+				dma_fetch_line_buffer_next <= dma_early_line_buffer_reg;
+				dma_fetch_shiftreg_next <= dma_early_shiftreg_reg;
 			end if;
 			if (refresh_early_reg = '1') then
 				dma_address_next <= (others=>'0');
@@ -1187,13 +1216,23 @@ BEGIN
 	antic_dma_clock1 : antic_dma_clock_del
 		port map (clk=>clk, reset_n=>reset_n,enable_dma=>antic_enable_179, playfield_start=>playfield_dma_start,playfield_end=>playfield_dma_end,vblank=>vblank_reg,slow_dma=>slow_dma_s,medium_dma=>medium_dma_s,fast_dma=>fast_dma_s,dma_clock_out_early=>dma_clock_early,dma_clock_out_0=>dma_clock_character_name,dma_clock_out_1=>dma_clock_character_inc,dma_clock_out_2=>dma_clock_bitmap_data,dma_clock_out_3=>dma_clock_character_data);
 
-	-- line buffer
+	-- line buffer: 48 bytes. Its counter has 63 values, and there is nothing behind the last 15 of them: those read as FF
+	process(line_buffer_address_reg, load_line_buffer_address, increment_line_buffer_address)
+	begin
+		line_buffer_address_next <= line_buffer_address_reg;
+		if (increment_line_buffer_address = '1') then
+			line_buffer_address_next <= std_logic_vector(unsigned(line_buffer_address_reg)+1);
+			if (line_buffer_address_reg = "111110") then
+				line_buffer_address_next <= (others=>'0');
+			end if;
+		end if;
+		if (load_line_buffer_address = '1') then
+			line_buffer_address_next <= (others=>'0');
+		end if;
+	end process;
+
 	reg_file1 : entity work.generic_ram_infer
-		--generic map (BYTES=>48, WIDTH=>6) -- TODO:reset after 63, not 64?
-		--port map (clk=>clk,addr=>line_buffer_address_reg(5 downto 0),data_in=>line_buffer_data_in,wr_en=>line_buffer_write, data_out=>line_buffer_data_out);		
-		--generic map (BYTES=>192, WIDTH=>8) -- TODO:reset after 63, not 64?
-		--port map (clk=>clk,addr=>line_buffer_address_reg,data_in=>line_buffer_data_in,wr_en=>line_buffer_write, data_out=>line_buffer_data_out);
-		generic map (ADDRESS_WIDTH=>8, SPACE=>192) -- TODO:reset after 63, not 64?
+		generic map (ADDRESS_WIDTH=>6, SPACE=>48)
 		port map (clock=>clk,reset_n=>reset_n,data=>line_buffer_data_in,address=>line_buffer_address_reg,we=>line_buffer_write,q=>line_buffer_data_out);
 
 	-- vertical scrolling
@@ -1431,7 +1470,7 @@ BEGIN
 	-- dma fetching
 	-- dma fetch - cache response until needed
 	-- we allow two colour clocks for each fetch...
-	process(memory_data_in,memory_ready_both,cycle_latter,dma_fetch_reg,dma_address_reg,dma_fetch_destination_reg,dma_cache_ready_reg,dma_cache_reg,dma_fetch_request,vblank_reg, instruction_type_reg, instruction_reg, display_list_address_reg, memory_scan_address_reg, display_list_address_low_temp_reg,allow_real_dma_reg,allow_real_dma_next)
+	process(memory_data_in,memory_ready_both,cycle_latter,dma_fetch_reg,dma_address_reg,dma_fetch_destination_reg,dma_fetch_line_buffer_reg,dma_fetch_shiftreg_reg,dma_cache_ready_reg,dma_cache_reg,dma_fetch_request,vblank_reg, instruction_type_reg, instruction_reg, display_list_address_reg, memory_scan_address_reg, display_list_address_low_temp_reg,allow_real_dma_reg,allow_real_dma_next)
 	begin	
 		instruction_next <= instruction_reg;
 		
@@ -1466,12 +1505,11 @@ BEGIN
 	
 		if (dma_cache_ready_reg='1' and cycle_latter='1') then
 		--if (dma_cache_ready_reg='1') then
+			line_buffer_data_in <= dma_cache_reg;
+			line_buffer_write <= dma_fetch_line_buffer_reg;
+			load_display_shift_from_memory <= dma_fetch_shiftreg_reg;
+
 			case dma_fetch_destination_reg is 
-				when dma_fetch_line_buffer =>
-					line_buffer_data_in <= dma_cache_reg;					
-					line_buffer_write <= '1';
-				when dma_fetch_shiftreg =>
-					load_display_shift_from_memory <= '1';
 				when dma_fetch_null =>
 					-- nothing (C/G/MTIA listens to bus)
 				when dma_fetch_instruction =>
