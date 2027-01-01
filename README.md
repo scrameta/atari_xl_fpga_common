@@ -46,6 +46,7 @@ controller, board-specific I/O) wrapped around what lives here.
 | `rtl/zpu` | ZPU soft-core plus the extra functionality (drive emulator, timers, menus, etc.). |
 | `rtl/romgen` | ROM generation helpers. |
 | `testbench/tb`, `testbench/tb_*` | Testbenches for the core and sub-blocks (ANTIC, full 800XL). |
+| `testbench/antic_compare` | Compares `antic.vhdl` with the ANTIC from the decapped chip, cycle by cycle ([how](testbench/antic_compare/README.md)). |
 | `testbench/simulate_*.sh` | Simulation run scripts, with their `.cmd` / `.wcfg` waveform configs. |
 | `COPYRIGHT_NOTICE` | Aggregated copyright notices for the various RTL/firmware pieces. |
 
