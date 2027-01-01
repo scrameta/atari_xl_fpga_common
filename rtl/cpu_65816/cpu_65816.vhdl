@@ -31,6 +31,7 @@ entity cpu_65816 is
 		d          : in  std_logic_vector(7 downto 0);
 		q          : out std_logic_vector(7 downto 0);
 		addr       : out std_logic_vector(23 downto 0);
+		addr_next_out : out std_logic_vector(23 downto 0);  -- addr after the next clock, if enable and rdy_in are '1'
 		rwb        : out std_logic;  -- '1' = read, '0' = write
 		vda        : out std_logic;
 		vpa        : out std_logic;
@@ -2193,6 +2194,7 @@ begin
 
 	-- Registered output assignments
 	addr    <= std_logic_vector(addr_reg);
+	addr_next_out <= std_logic_vector(addr_next);  -- lets a cache's block RAM register the address together with addr
 	q       <= std_logic_vector(q_reg);
 	rwb     <= rwb_reg;
 	vda     <= vda_reg;
