@@ -48,6 +48,7 @@ architecture sim of dut_tb is
 	signal memory_data, data_out : std_logic_vector(7 downto 0);
 	signal lightpen : std_logic := '1';
 	signal nmi_n, rdy, fetch, refresh : std_logic;
+	signal next_cycle_type : std_logic_vector(2 downto 0);
 	signal an : std_logic_vector(2 downto 0);
 	signal fetch_addr : std_logic_vector(15 downto 0);
 	signal hcount : std_logic_vector(7 downto 0);
@@ -75,7 +76,7 @@ begin
 		variable cycle : integer := -1;
 		variable w_cycle, lp_cycle : integer := -2; -- -2: nothing read yet. -1: no more
 		variable w_addr, w_data, lp_level, which : integer := 0;
-		variable own_antic, own_refresh, s_rdy, s_nmi : std_logic;
+		variable own_antic, own_refresh, s_rdy, s_nmi, halt_n : std_logic;
 		variable s_data : std_logic_vector(7 downto 0);
 		variable s_addr : std_logic_vector(15 downto 0);
 		variable an0 : std_logic_vector(2 downto 0);
@@ -105,6 +106,7 @@ begin
 				own_antic := fetch;
 				own_refresh := refresh;
 				s_rdy := rdy;
+				halt_n := '1' when next_cycle_type = "000" else '0';
 				s_nmi := nmi_n;
 				s_data := data_out;
 				s_addr := fetch_addr;
@@ -131,6 +133,7 @@ begin
 					write(l, ' '); write(l, s_nmi);
 					write(l, ' '); write(l, an0);
 					write(l, ' '); write(l, an); write(l, ' ');
+					write(l, halt_n); write(l, ' ');
 					if cpu_access = access_read and own_antic = '0' and own_refresh = '0' then
 						hwrite(l, s_data);
 					else
@@ -184,7 +187,7 @@ begin
 		MEMORY_READY_ANTIC => ready_antic, MEMORY_READY_CPU => ready_cpu, MEMORY_DATA_IN => memory_data,
 		ANTIC_ENABLE_179 => enable_179, PAL => pal_s, lightpen => lightpen,
 		DATA_OUT => data_out, NMI_N_OUT => nmi_n, ANTIC_READY => rdy, AN => an,
-		dma_fetch_out => fetch, dma_address_out => fetch_addr, refresh_out => refresh,
+		dma_fetch_out => fetch, dma_address_out => fetch_addr, refresh_out => refresh, next_cycle_type => next_cycle_type,
 		hcount_out => hcount, vcount_out => vcount
 	);
 end architecture;

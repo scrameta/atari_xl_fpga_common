@@ -55,7 +55,7 @@ PORT
 	refresh_out : out std_logic; -- used by sdram
 
 	-- next cycle
-	next_cycle_type : out STD_LOGIC_VECTOR(2 downto 0); --000=cpu,001=dma,010=refresh,011=undef,100=undef,101=dma_wsync,110=refresh_wsync,101=undef
+	next_cycle_type : out STD_LOGIC_VECTOR(2 downto 0); --000=cpu,001=dma,010=refresh. From the start of the cycle before. ANTIC's HALT pin is low when it isn't 000. WSYNC is in antic_ready
 
 	-- used to throttle in vblank mode
 	vblank_out : out std_logic;
@@ -93,6 +93,7 @@ ARCHITECTURE vhdl OF antic IS
 		medium_dma : in std_logic;
 		fast_dma : in std_logic;
 				
+		dma_clock_out_early : out std_logic;
 		dma_clock_out_0 : out std_logic;
 		dma_clock_out_1 : out std_logic;
 		dma_clock_out_2 : out std_logic;
@@ -222,7 +223,20 @@ ARCHITECTURE vhdl OF antic IS
 	constant dma_fetch_list_high : std_logic_vector(2 downto 0) := "101";
 	signal dma_fetch_destination_next : std_logic_vector(2 downto 0);
 	signal dma_fetch_destination_reg : std_logic_vector(2 downto 0);
-	signal dma_fetch_request : std_logic;
+	signal dma_fetch_request : std_logic; -- starts in the cycle that begins now
+
+	-- the next cycle. Decided a cycle early, as HALT has to be
+	signal dma_early_next : std_logic;
+	signal dma_early_reg : std_logic;
+	signal dma_early_address_next : std_logic_vector(15 downto 0);
+	signal dma_early_address_reg : std_logic_vector(15 downto 0);
+	signal dma_early_destination_next : std_logic_vector(2 downto 0);
+	signal dma_early_destination_reg : std_logic_vector(2 downto 0);
+	signal refresh_early_next : std_logic;
+	signal refresh_early_reg : std_logic;
+	signal halt_dma_next : std_logic;
+	signal halt_dma_reg : std_logic;
+	signal dma_clock_early : std_logic;
 	
 	signal display_list_address_low_temp_next : std_logic_vector(7 downto 0);
 	signal display_list_address_low_temp_reg : std_logic_vector(7 downto 0);
@@ -416,7 +430,6 @@ ARCHITECTURE vhdl OF antic IS
 
 	signal chbase_raw_reg : std_logic_vector(7 downto 1);
 	signal chbase_raw_next : std_logic_vector(7 downto 1);
-	signal chbase_delayed_reg : std_logic_vector(7 downto 1);
 	
 	signal line_buffer_write : std_logic;
 	signal line_buffer_data_in : std_logic_vector(7 downto 0);
@@ -501,6 +514,11 @@ BEGIN
 			
 			dma_fetch_reg <= '0';
 			dma_address_reg <= (others=>'0');			
+			dma_early_reg <= '0';
+			dma_early_address_reg <= (others=>'0');
+			dma_early_destination_reg <= (others=>'0');
+			refresh_early_reg <= '0';
+			halt_dma_reg <= '0';
 			dma_cache_reg <= (others=>'0');
 			dma_cache_ready_reg <= '0';
 			dma_fetch_destination_reg <= dma_fetch_null;
@@ -579,6 +597,13 @@ BEGIN
 			
 			dma_fetch_reg <= dma_fetch_next;
 			dma_address_reg <= dma_address_next;
+			if (antic_enable_179 = '1') then
+				dma_early_reg <= dma_early_next;
+				dma_early_address_reg <= dma_early_address_next;
+				dma_early_destination_reg <= dma_early_destination_next;
+				refresh_early_reg <= refresh_early_next;
+				halt_dma_reg <= halt_dma_next;
+			end if;
 			dma_cache_reg <= dma_cache_next;
 			dma_cache_ready_reg <= dma_cache_ready_next;
 			dma_fetch_destination_reg <= dma_fetch_destination_next;
@@ -817,17 +842,21 @@ BEGIN
 		port map (clk=>clk,sync_reset=>'0',data_in(0)=>playfield_window_reg,enable=>antic_enable_179,reset_n=>reset_n,data_out(0)=>playfield_display_active);
 
 	-- Actions done based on horizontal position - notably dma!
-	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_address_reg, memory_scan_address_reg, chbase_delayed_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, dma_fetch_destination_reg, character_reg, dma_clock_character_inc, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, refresh_fetch_next, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_slot_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
+	-- DMA is decided here at the start of the cycle before it (dma_early), and HALT goes out in that cycle. So hcount is
+	-- two less than where the DMA is, and the dma clock is taken one step earlier. A register write in that cycle is too late.
+	process (dmactl_delayed_enabled, hcount_reg, vcount_reg, vblank_reg, hblank_reg, dmactl_delayed_reg, playfield_dma_start_cycle, playfield_dma_end_cycle, instruction_final_row_reg, display_list_address_reg, pmbase_reg, first_line_of_instruction_reg, last_line_of_instruction_live, last_line_of_instruction_reg, instruction_type_reg, dma_clock_character_name, dma_clock_character_data, dma_clock_bitmap_data, allow_real_dma_reg, row_count_reg, dma_early_address_reg, dma_early_reg, memory_scan_address_reg, chbase_raw_reg, line_buffer_data_out, colour_clock_1x, two_part_instruction_reg, dma_early_destination_reg, character_reg, dma_clock_character_inc, dma_clock_early, antic_enable_179, single_colour_character_reg, twoline_character_reg, instruction_reg, dli_enabled_reg, chactl_reg, vscrol_enabled_reg, vscrol_last_enabled_reg,twopixel_reg,dli_slot_reg,vbi_nmi_reg,displayed_character_reg, playfield_dma_enabled)
 		variable playfield_dma_allowed : std_logic;
+		variable font_row : std_logic_vector(2 downto 0);
 	begin
 		allow_real_dma_next <= allow_real_dma_reg;
 
 		playfield_dma_start <= '0';
 		playfield_dma_end <= '0';
 		
-		dma_fetch_request <= '0';
-		dma_address_next <= dma_address_reg;
-		dma_fetch_destination_next <= dma_fetch_destination_reg;
+		dma_early_next <= '0';
+		dma_early_address_next <= dma_early_address_reg;
+		dma_early_destination_next <= dma_early_destination_reg;
+		increment_display_list_address <= '0';
 		
 		first_line_of_instruction_next <= first_line_of_instruction_reg;
 		last_line_of_instruction_next <= last_line_of_instruction_reg;
@@ -860,33 +889,28 @@ BEGIN
 
 		if (colour_clock_1x='1') then
 			-- The playfield never has cycle 0, which is for the missiles, even when its clock runs on into the next line
-			playfield_dma_allowed := playfield_dma_enabled and to_std_logic(not(hcount_reg = X"00"));
+			playfield_dma_allowed := playfield_dma_enabled and to_std_logic(not(hcount_reg = X"E2"));
 
-			if (dma_clock_character_data = '1') then -- Final cycle of this is cycle 114 (0 based) - aka cycle 0... Which clashes with pmg dma.
-				if (playfield_dma_allowed='1' and instruction_type_reg = mode_character) then -- Sooo only enable, never disable
-					dma_fetch_request <= '1';
-				end if;				
+			if (instruction_type_reg = mode_character and dma_clock_bitmap_data = '1' and playfield_dma_allowed='1') then -- character data
+				dma_early_next <= '1';
+				dma_early_destination_next <= dma_fetch_shiftreg;
 
 				if (twoline_character_reg='1') then
-					if (single_colour_character_reg='1') then
-						dma_address_next <= chbase_delayed_reg(7 downto 1)&character_reg(5 downto 0)&(row_count_reg(3 downto 1)xor chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
-					else
-						dma_address_next <= chbase_delayed_reg(7 downto 2)&character_reg(6 downto 0)&(row_count_reg(3 downto 1)xor chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
-					end if;
+					font_row := row_count_reg(3 downto 1);
 				else
-					if (single_colour_character_reg='1') then
-						dma_address_next <= chbase_delayed_reg(7 downto 1)&character_reg(5 downto 0)&(row_count_reg(2 downto 0)xor chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
-					else
-						dma_address_next <= chbase_delayed_reg(7 downto 2)&character_reg(6 downto 0)&(row_count_reg(2 downto 0)xor chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
-					end if;
+					font_row := row_count_reg(2 downto 0);
 				end if;
+				font_row := font_row xor (chactl_reg(2)&chactl_reg(2)&chactl_reg(2));
 
+				if (single_colour_character_reg='1') then
+					dma_early_address_next <= chbase_raw_reg(7 downto 1)&character_reg(5 downto 0)&font_row;
+				else
+					dma_early_address_next <= chbase_raw_reg(7 downto 2)&character_reg(6 downto 0)&font_row;
+				end if;
+			end if;
+
+			if (dma_clock_character_data = '1') then
 				displayed_character_next <= character_reg;
-				
-				-- TODO
-				-- Logic depends on mode - e.g. some 128 char, some 64 char etc. Line count is complex, depends on vscrol etc.				
-				dma_fetch_destination_next <= dma_fetch_shiftreg;
-				
 				load_display_shift_from_line_buffer <= to_std_logic(instruction_type_reg = mode_bitmap);								
 				increment_line_buffer_address <= '1';
 			end if;						
@@ -903,18 +927,18 @@ BEGIN
 				
 			if (colour_clock_1x='1') then
 				case hcount_reg is 		
-					when X"00" => -- missile DMA, if missile or player DMA enabled					
-						if (dmactl_delayed_reg(2) = '1' or dmactl_delayed_reg(3) = '1') then
-							dma_fetch_request <= '1';
-							dma_fetch_destination_next <= dma_fetch_null;									
-							if (dmactl_delayed_reg(4) = '1') then -- single line resolution
-								dma_address_next <= pmbase_reg(7 downto 3)&"011"&vcount_reg(7 downto 0);
-							else
-								dma_address_next <= pmbase_reg(7 downto 2)&"011"&vcount_reg(7 downto 1);
-							end if;
+					when X"00" => -- display list dma if enabled
+						-- last_line_of_instruction_reg was set on the previous line. Suppressed when waiting for vblank
+						if (dmactl_delayed_enabled = '1' and last_line_of_instruction_reg = '1' and not(instruction_type_reg = mode_jvb)) then
+							dma_early_next <= '1';
+							dma_early_address_next <= display_list_address_reg;
+							dma_early_destination_next <= dma_fetch_instruction;									
 						end if;
-						
-					when X"02" => -- display list dma if enabled
+
+					when X"02" =>
+						-- counted here, and not if dmactl turned the display list off since. The two bytes of an address have no time for that
+						increment_display_list_address <= dma_early_reg and dmactl_delayed_enabled;
+
 						first_line_of_instruction_next <= '0';
 						
 						if (instruction_type_reg = mode_jvb) then
@@ -922,12 +946,6 @@ BEGIN
 							first_line_of_instruction_next <= first_line_of_instruction_reg or vblank_reg;
 						else				
 							if (last_line_of_instruction_reg = '1') then -- set on previous line at cycle 108
-								if (dmactl_delayed_enabled = '1') then
-									dma_fetch_request <= '1';
-									dma_address_next <= display_list_address_reg;
-									dma_fetch_destination_next <= dma_fetch_instruction;									
-								end if;
-								
 								first_line_of_instruction_next <= '1';						
 								
 								vscrol_last_enabled_next <= vscrol_enabled_reg;
@@ -937,31 +955,23 @@ BEGIN
 					when X"05" =>				
 						update_row_count <= '1'; -- done after instruction fetch...
 						
-					when X"04"|X"06"|X"08"|X"0A" =>  -- player DMA, if enabled
-						if (dmactl_delayed_reg(3) = '1') then
-							dma_fetch_request <= '1';
-							dma_fetch_destination_next <= dma_fetch_null;	
-							if (dmactl_delayed_reg(4) = '1') then -- single line resolution
-								dma_address_next <= pmbase_reg(7 downto 3)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+2)&vcount_reg(7 downto 0);
-							else
-								dma_address_next <= pmbase_reg(7 downto 2)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+2)&vcount_reg(7 downto 1);
-							end if;
-						end if;
-						
-					when X"0C" => -- lms lower byte dma if display list dma enabled?;
+					when X"0A" => -- lms lower byte dma if display list dma enabled?;
 						if (dmactl_delayed_enabled = '1' and first_line_of_instruction_reg = '1' and two_part_instruction_reg = '1') then
-							dma_fetch_request <= '1';
-							dma_address_next <= display_list_address_reg;				
-							dma_fetch_destination_next <= dma_fetch_list_low;
+							dma_early_next <= '1';
+							dma_early_address_next <= display_list_address_reg;				
+							dma_early_destination_next <= dma_fetch_list_low;
+							increment_display_list_address <= '1';
 						end if;
 					
-					when X"0E" => -- lms upper byte dma if display list dma enabled?
+					when X"0C" => -- lms upper byte dma if display list dma enabled?
 						if (dmactl_delayed_enabled = '1' and first_line_of_instruction_reg = '1' and two_part_instruction_reg = '1') then
-							dma_fetch_request <= '1';
-							dma_address_next <= display_list_address_reg;				
-							dma_fetch_destination_next <= dma_fetch_list_high;
+							dma_early_next <= '1';
+							dma_early_address_next <= display_list_address_reg;				
+							dma_early_destination_next <= dma_fetch_list_high;
+							increment_display_list_address <= '1';
 						end if;
 						
+					when X"0E" =>
 						if (instruction_type_reg = mode_jvb) then
 							-- turn off this extra dma for jvb mode, re-enabled by vblank_reg
 							first_line_of_instruction_next <= '0';
@@ -979,17 +989,17 @@ BEGIN
 					when X"22" =>
 						hblank_next <= '0';					
 						
-					when X"31" => -- start refresh					
+					when X"2F" => -- start refresh					
 						load_refresh_count <= '1';
 						refresh_count_next <= (others=>'0');
 					
 					when X"D2" => -- cycle 105 - reset wsync so we process from 105 on
+						load_refresh_count <= '1';
+						refresh_count_next <= "1001";
 						wsync_reset <= '1';				
 				
 					when X"D4" => -- Force playfield DMA into virtual mode (cycle 105)
 						allow_real_dma_next <= '0';				
-						load_refresh_count <= '1';
-						refresh_count_next <= "1001";
 						
 					when X"DC" => -- takes vscrol as written up to cycle 108, as vscrol_delayed_reg is a cycle later
 						last_line_of_instruction_next <= last_line_of_instruction_live;
@@ -997,6 +1007,17 @@ BEGIN
 					when X"DE" => -- Increment vcount immediately before cycle 111 (again the 4 offset as seen in hscrol...)
 						vcount_increment <= '1';
 						hblank_next <= '1';					
+						
+					when X"E2" => -- missile DMA, if missile or player DMA enabled					
+						if (dmactl_delayed_reg(2) = '1' or dmactl_delayed_reg(3) = '1') then
+							dma_early_next <= '1';
+							dma_early_destination_next <= dma_fetch_null;									
+							if (dmactl_delayed_reg(4) = '1') then -- single line resolution
+								dma_early_address_next <= pmbase_reg(7 downto 3)&"011"&vcount_reg(7 downto 0);
+							else
+								dma_early_address_next <= pmbase_reg(7 downto 2)&"011"&vcount_reg(7 downto 1);
+							end if;
+						end if;
 						
 					when X"E3" => -- Wrap hcount after 227 (i.e. 0 to 227)
 						hcount_reset <= '1';
@@ -1006,12 +1027,23 @@ BEGIN
 				end case;	
 			end if;
 			
+			-- player DMA, if enabled: the decisions at 02, 04, 06 and 08
+			if (dmactl_delayed_reg(3) = '1' and antic_enable_179 = '1' and (hcount_reg(7 downto 3) = "00000" or hcount_reg = X"08") and not(hcount_reg = X"00")) then
+				dma_early_next <= '1';
+				dma_early_destination_next <= dma_fetch_null;	
+				if (dmactl_delayed_reg(4) = '1') then -- single line resolution
+					dma_early_address_next <= pmbase_reg(7 downto 3)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 0);
+				else
+					dma_early_address_next <= pmbase_reg(7 downto 2)&std_logic_vector(unsigned(hcount_reg(3 downto 1))+3)&vcount_reg(7 downto 1);
+				end if;
+			end if;
+
 			-- Playfield DMA
-			if (instruction_type_reg = mode_character and dma_clock_character_name = '1') then -- for character name
+			if (instruction_type_reg = mode_character and dma_clock_early = '1') then -- for character name
 				if (playfield_dma_allowed='1' and first_line_of_instruction_reg='1') then
-					dma_fetch_request <= '1';
-					dma_address_next <= memory_scan_address_reg;
-					dma_fetch_destination_next <= dma_fetch_line_buffer;
+					dma_early_next <= '1';
+					dma_early_address_next <= memory_scan_address_reg;
+					dma_early_destination_next <= dma_fetch_line_buffer;
 				end if;
 				increment_memory_scan_address <= first_line_of_instruction_reg;
 			end if;					
@@ -1021,53 +1053,78 @@ BEGIN
 				increment_line_buffer_address <= '1';
 			end if;
 			
-			if (instruction_type_reg = mode_bitmap and dma_clock_bitmap_data = '1' and first_line_of_instruction_reg='1') then -- bitmap data			
+			if (instruction_type_reg = mode_bitmap and dma_clock_character_inc = '1' and first_line_of_instruction_reg='1') then -- bitmap data			
 				if (playfield_dma_allowed='1') then
-					dma_fetch_request <= '1';
-					dma_address_next <= memory_scan_address_reg;
-					dma_fetch_destination_next <= dma_fetch_line_buffer;
+					dma_early_next <= '1';
+					dma_early_address_next <= memory_scan_address_reg;
+					dma_early_destination_next <= dma_fetch_line_buffer;
 				end if;
 				increment_memory_scan_address <= '1';		
 			end if;
 			
 			if (vblank_reg = '1') then
-				dma_fetch_request <= '0';
-			end if;
-			
-			if (refresh_fetch_next = '1') then
-				dma_address_next <= (others=>'0');
+				dma_early_next <= '0';
+				increment_display_list_address <= '0';
 			end if;
 		
 		end if;
 	end process;
 	
 	-- refresh handling
-	process(cycle_latter,hcount_reg,refresh_count_reg,colour_clock_1x,dma_fetch_next,refresh_pending_reg, refresh_fetch_reg, allow_real_dma_next)
+	process(hcount_reg,refresh_count_reg,antic_enable_179,dma_early_next,refresh_pending_reg, allow_real_dma_next, vblank_reg)
+		variable real_dma : std_logic; -- in the next cycle
 	begin
 		increment_refresh_count <= '0';
 		refresh_pending_next <= refresh_pending_reg;
-		refresh_fetch_next <= refresh_fetch_reg;
+		refresh_early_next <= '0';
+		halt_dma_next <= '0';
 		
-		if (colour_clock_1x = '1' and cycle_latter= '1') then
-			refresh_fetch_next <= '0';
+		case hcount_reg is
+			when X"D2" =>
+				real_dma := '0';
+			when X"E2" =>
+				real_dma := not(vblank_reg);
+			when others =>
+				real_dma := allow_real_dma_next;
+		end case;
 		
+		if (antic_enable_179 = '1') then
+			halt_dma_next <= dma_early_next and real_dma;
+
 			-- do pending refresh once we have a spare cycle
-			if (refresh_pending_reg='1' and (dma_fetch_next='0' or allow_real_dma_next='0')) then
-				refresh_fetch_next <= '1';		
+			if (refresh_pending_reg='1' and (dma_early_next='0' or real_dma='0')) then
+				refresh_early_next <= '1';		
 				refresh_pending_next <= '0';
 			end if;
 		
 			-- do scheduled refresh - if block, enable pending one
-			if (hcount_reg(2 downto 1) = "01" and unsigned(refresh_count_reg)<9) then
+			if (hcount_reg(2 downto 1) = "00" and unsigned(refresh_count_reg)<9) then
 				increment_refresh_count <= '1';
-				refresh_fetch_next <= not(dma_fetch_next);
-				refresh_pending_next <= dma_fetch_next;
+				refresh_early_next <= not(dma_early_next);
+				refresh_pending_next <= dma_early_next;
 			end if;
 		end if;
 	end process;
 	
-	process(refresh_fetch_next)
+	-- the decided cycle begins
+	process(antic_enable_179,dma_early_reg,dma_early_address_reg,dma_early_destination_reg,refresh_early_reg,dma_address_reg,dma_fetch_destination_reg,refresh_fetch_reg)
 	begin
+		dma_fetch_request <= '0';
+		dma_address_next <= dma_address_reg;
+		dma_fetch_destination_next <= dma_fetch_destination_reg;
+		refresh_fetch_next <= refresh_fetch_reg;
+
+		if (antic_enable_179 = '1') then
+			refresh_fetch_next <= refresh_early_reg;
+			if (dma_early_reg = '1') then
+				dma_fetch_request <= '1';
+				dma_address_next <= dma_early_address_reg;
+				dma_fetch_destination_next <= dma_early_destination_reg;
+			end if;
+			if (refresh_early_reg = '1') then
+				dma_address_next <= (others=>'0');
+			end if;
+		end if;
 	end process;
 	
 	-- nmi handling
@@ -1129,7 +1186,7 @@ BEGIN
 	end process;
 	
 	antic_dma_clock1 : antic_dma_clock_del
-		port map (clk=>clk, reset_n=>reset_n,enable_dma=>antic_enable_179, playfield_start=>playfield_dma_start,playfield_end=>playfield_dma_end,vblank=>vblank_reg,slow_dma=>slow_dma_s,medium_dma=>medium_dma_s,fast_dma=>fast_dma_s,dma_clock_out_0=>dma_clock_character_name,dma_clock_out_1=>dma_clock_character_inc,dma_clock_out_2=>dma_clock_bitmap_data,dma_clock_out_3=>dma_clock_character_data);
+		port map (clk=>clk, reset_n=>reset_n,enable_dma=>antic_enable_179, playfield_start=>playfield_dma_start,playfield_end=>playfield_dma_end,vblank=>vblank_reg,slow_dma=>slow_dma_s,medium_dma=>medium_dma_s,fast_dma=>fast_dma_s,dma_clock_out_early=>dma_clock_early,dma_clock_out_0=>dma_clock_character_name,dma_clock_out_1=>dma_clock_character_inc,dma_clock_out_2=>dma_clock_bitmap_data,dma_clock_out_3=>dma_clock_character_data);
 
 	-- line buffer
 	reg_file1 : entity work.generic_ram_infer
@@ -1184,11 +1241,6 @@ BEGIN
 						
 	end process;
 	
-	-- chbase 1 cycle delay
-	chbase_delay : entity work.wide_delay_line
-		generic map (COUNT=>1,WIDTH=>7)
-		port map (clk=>clk,sync_reset=>'0',data_in=>chbase_raw_reg(7 downto 1),enable=>antic_enable_179,reset_n=>reset_n,data_out=>chbase_delayed_reg(7 downto 1));
-		
 	-- decode instruction	
 	process(instruction_reg)
 	begin
@@ -1388,7 +1440,6 @@ BEGIN
 		load_display_list_address_dma <= '0';
 		memory_scan_address_next <= memory_scan_address_reg;
 		load_memory_scan_address <= '0';
-		increment_display_list_address <= '0';
 		
 		load_display_shift_from_memory <= '0';
 		display_list_address_low_temp_next <= display_list_address_low_temp_reg;		
@@ -1427,15 +1478,11 @@ BEGIN
 				when dma_fetch_instruction =>
 					instruction_next <= dma_cache_reg;
 					
-					increment_display_list_address <= '1';
-					
 				when dma_fetch_list_low =>
 					if (instruction_type_reg = mode_jump or instruction_type_reg = mode_jvb) then
 						--display_list_address_next_dma(7 downto 0) <= dma_cache_reg; Changing this so soon messes up next dma cycle
 						display_list_address_low_temp_next <= dma_cache_reg;
-						increment_display_list_address <= '1';
 					else
-						increment_display_list_address <= '1';
 						memory_scan_address_next(7 downto 0) <= dma_cache_reg;
 						load_memory_scan_address <= '1';
 					end if;
@@ -1444,7 +1491,6 @@ BEGIN
 						 display_list_address_next_dma <= dma_cache_reg&display_list_address_low_temp_reg;
 						 load_display_list_address_dma <= '1';
 					else
-						increment_display_list_address <= '1';
 						memory_scan_address_next(15 downto 8) <= dma_cache_reg;
 						load_memory_scan_address <= '1';
 					end if;
@@ -1837,7 +1883,7 @@ BEGIN
 
 	vblank_out <= vblank_reg;
 
-	next_cycle_type <= (others=>'X'); -- TODO! Need to know after prior colour clock, if next one will be dma...
+	next_cycle_type <= '0'&refresh_early_reg&halt_dma_reg;
 	
 END vhdl;
 

@@ -14,7 +14,7 @@ test is built. None of it is copied here, and none of it may go into `antic.vhdl
 
 Needs GHDL 4, Verilator 5 and Python 3. anticmax is expected beside this repository, else give `--anticmax` or set `ANTICMAX`.
 
-The exit code is 1 when there are differences. 72 of the 115 scenarios have none. Those must stay the same when `antic.vhdl` is changed.
+The exit code is 1 when there are differences. 85 of the 115 scenarios have none. Those must stay the same when `antic.vhdl` is changed.
 [DIFFERENCES.md](DIFFERENCES.md) lists what is left, and what was changed.
 
 ## How it works
@@ -23,11 +23,11 @@ The exit code is 1 when there are differences. 72 of the 115 scenarios have none
 that FxAntic leaves to the 6502, and that list of cycles is then given to `dut_tb.vhd`, so both get each write in the same cycle.
 `dut_tb.vhd` runs `antic.vhdl` with the enables and the memory timing that the core gives it. Each writes a line for each cycle, in
 `/tmp/antic_compare/<scenario>/ref.txt` and `dut.txt`: cycle, its own vertical and horizontal counter, who has the bus (C: 6502, D: DMA,
-R: refresh), address, RDY, NMI, AN in both colour clocks, and the register that was read.
+R: refresh), address, RDY, NMI, AN in both colour clocks, HALT for the next cycle, and the register that was read.
 
 Cycle 0 of a line is the missile DMA. That lines up the two without any other adjustment for the bus, RDY, NMI and reads.
 
-What is compared: `bus`, `rdy`, `nmi`, `an`, and reads of `vcount`, `penh`, `penv`, `nmist` (bits 7-5) and `nmist_low` (bits 4-0).
+What is compared: `bus`, `halt`, `rdy`, `nmi`, `an`, and reads of `vcount`, `penh`, `penv`, `nmist` (bits 7-5) and `nmist_low` (bits 4-0).
 
 Good to know:
 

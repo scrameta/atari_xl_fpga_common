@@ -7,7 +7,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LINE = 114
 FIRST_LINE = 3  # the lines before have the setup writes, and bits that have no reset
-FIELDS = ['bus', 'rdy', 'nmi', 'vcount', 'penh', 'penv', 'nmist', 'nmist_low', 'an']
+FIELDS = ['bus', 'halt', 'rdy', 'nmi', 'vcount', 'penh', 'penv', 'nmist', 'nmist_low', 'an']
 REGISTERS = ['vcount', 'penh', 'penv', 'nmist']
 # antic.vhdl's AN is this many colour clocks later than the reference's (a constant of the pipeline, not an error)
 AN_LATER = 1
@@ -70,9 +70,9 @@ def simulate(name, s, work, ref, dut, cycle_length=16):
 def load(path, reads):
     rows = []
     for l in open(path):
-        cycle, _, _, own, addr, rdy, nmi, an0, an1, data = l.split()
+        cycle, _, _, own, addr, rdy, nmi, an0, an1, halt, data = l.split()
         # the refresh address is not compared: antic.vhdl always gives 0, as the core makes its own
-        rows.append(dict(bus=own + (addr.lower() if own == 'D' else ''), rdy=rdy, nmi=nmi, an=(an0, an1)))
+        rows.append(dict(bus=own + (addr.lower() if own == 'D' else ''), halt=halt, rdy=rdy, nmi=nmi, an=(an0, an1)))
         if data != '--':
             reg = {0: REGISTERS[int(cycle) // 5 % 4], 1: 'vcount', 2: 'nmist'}[reads]
             if reg == 'nmist':
@@ -143,6 +143,7 @@ FAULTS = [
     ('odd HSCROL is ignored', r"hscrol_reg\(0\)='1' and", "hscrol_reg(0)='U' and", 'hscrol_01', 'an'),
     ('DLI never comes', r'dli_enabled_next <= instruction_reg\(7\)', "dli_enabled_next <= '0'", 'dli', 'nmi'),
     ('VCOUNT counts two cycles early', r'when X"DE" =>', 'when X"DA" =>', 'ntsc', 'vcount'),
+    ('HALT comes a cycle late', r"'0'&refresh_early_reg&halt_dma_reg", "'0'&refresh_fetch_reg&dma_fetch_reg", 'dli', 'halt'),
 ]
 
 

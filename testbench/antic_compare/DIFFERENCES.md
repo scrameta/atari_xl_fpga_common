@@ -3,25 +3,20 @@
 What `run.py` shows. Cycle 0 of a line is the missile DMA, and a colour clock is half a cycle. "Measured" is from the two simulations, and
 "cause" is from reading `antic.vhdl`. Nothing was synthesised.
 
-72 of the 115 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
-WSYNC, CHBASE, the light pen and both vertical syncs. The others change DMACTL, HSCROL, CHACTL, PMBASE or DLISTL inside the line.
+85 of the 115 scenarios are the same in every cycle. That is every mode in every width, with every HSCROL, VSCROL writes at any cycle, player DMA, NMIs,
+WSYNC, CHBASE, the light pen, both vertical syncs, CHACTL, PMBASE, DLISTL and HALT. The others change DMACTL or HSCROL inside the line.
 
 ## Still different
 
 | | Difference | Who sees it | Scenario |
 |---|---|---|---|
-| 1 | DMA is decided a cycle late. No early HALT | A board with a real HALT pin. Writes in the cycle before a DMA | `probe_*_to_off`, `probe_*_no_dlist`, `mid_pmg`, `mid_pmbase`, `mid_dlistl`, `mid_chactl_*`, `mid_dlist_off` |
-| 2 | DMA that runs into the next line | Tricks that break the DMA clock with HSCROL or DMACTL | `probe_*_hscrol_*`, `mid_hscrol_*`, `mid_dmactl_*`, `width_0_bands` |
-| 3 | AN is a colour clock later | See below | taken out in all |
+| 1 | DMA that runs into the next line | Tricks that break the DMA clock with HSCROL or DMACTL | `probe_*_hscrol_*`, `mid_hscrol_*`, `mid_dmactl_*`, `width_0_bands` |
+| 2 | AN is a colour clock later | See below | taken out in all |
 
-**1. The early HALT.** Measured: the reference pulls HALT low about 35 ns after PHI2 falls in the cycle *before* each DMA and refresh cycle. `antic.vhdl`
-raises `dma_fetch_out` at the start of the DMA cycle. Software sees the same cycle: a write to DMACTL, DLISTL, PMBASE or CHACTL (upside down) in the cycle
-just before a DMA is too late for the reference, but still changes that DMA in `antic.vhdl`.
-
-**2.** Measured: when the DMA clock isn't stopped and meets another DMA, the address in the reference is the OR of both, and the display list then reads rubbish.
+**1.** Measured: when the DMA clock isn't stopped and meets another DMA, the address in the reference is the OR of both, and the display list then reads rubbish.
 `antic.vhdl` also goes wrong, in its own way. Most of the differences in these scenes come after the first one.
 
-**3. AN.** AN of `antic.vhdl` is one colour clock later than the reference, relative to the bus. `gtia.vhdl` takes its horizontal position from AN, so
+**2. AN.** AN of `antic.vhdl` is one colour clock later than the reference, relative to the bus. `gtia.vhdl` takes its horizontal position from AN, so
 players and playfield can't shift against each other. What could shift is where a 6502 write takes effect on the screen. The scope
 measurements in `doc/gtia-prior-timing` were of a real 600XL, and include a colour write followed by a player's edge: 840 ns there, and 846 ns in the simulated core.
 One colour clock is 282 ns. So the core as a whole is right, and GTIA makes up for it. AN has to change together with GTIA.
@@ -30,6 +25,7 @@ One colour clock is 282 ns. So the core as a whole is right, and GTIA makes up f
 
 | Difference | What it is now | Scenario |
 |---|---|---|
+| DMA was decided when it began. There was no early HALT, and a write in the cycle before still changed it | Decided a cycle earlier, and HALT goes out then. See below | `halt` in all, `probe_*_to_off`, `mid_pmg`, `mid_pmbase`, `mid_dlistl`, `mid_chactl_*` |
 | DMACTL bit 5 off also stopped the playfield | It is for the display list only | `dlist_off_mode_*` |
 | Width 0 didn't stop the font DMA | No playfield DMA at all, also with HSCROL | `width_0`, `probe_2_to_off` |
 | A DMA clock that ran on into the next line turned off player and display list DMA there, and took cycle 0 | It can't, and it never has cycle 0 | `width_0_bands`, `probe_f_to_narrow` |
@@ -46,6 +42,17 @@ One colour clock is 282 ns. So the core as a whole is right, and GTIA makes up f
 | AN0 in the horizontal blank changed 1.5 cycles early at a mode change | | nearly all |
 
 Width 0 is how Turmoil and Spider City keep the playfield off (commit 51d86a9). `width_0` and `width_0_bands` have that, with player DMA.
+
+## The early HALT
+
+The reference pulls HALT low about 35 ns after PHI2 falls in the cycle *before* each DMA and refresh cycle, and keeps it low until the last of them begins.
+`next_cycle_type` of `antic.vhdl` now gives that: 001 before a DMA cycle and 010 before refresh, from the first clock of the cycle before. A board with a real
+HALT pin drives it low when `next_cycle_type` isn't 000. `dma_fetch_out`, `dma_address_out` and `refresh_out` are where they were, so the core isn't affected.
+
+- Each decision is made a cycle earlier. Then the request, address, destination and refresh wait in `dma_early_*` and `refresh_early_reg`.
+- The playfield takes the tap before in the DMA clock, and its start pulse for the first byte.
+- The display list address counts at the request, and after an instruction only if the display list is still on.
+- Everything after the fetch has the timing it had, so AN doesn't move.
 
 ## To check on the real machine
 
