@@ -166,3 +166,18 @@ probe('6_to_off', 6, DMACTL, 0x22, 0x20, 15, 37)
 probe('pf_only', 2, DMACTL, 0x22, 0x02, 40, 42)
 SCENARIOS['light_pen_lines'] = Scenario([0x70, 0x70, *JVB], lines=30, lp=[
     x for i in range(8) for x in (((14 + i, 7 + 15 * i), 0), ((14 + i, 8 + 15 * i), 1))])
+
+# Width 0 with the display list on, and the player DMA: Turmoil and Spider City need the playfield to stay off
+SCENARIOS['width_0'] = Scenario([0x70, *lms(2), 0x15, 0xe, 0x1a, 6, 0xf, *JVB], DLIST | PLAYERS | MISSILES, lines=100)
+SCENARIOS['width_0_bands'] = Scenario([0x70] + [x for i in range(6) for x in (*lms(2), 0x17, 0xe, 0x1a, 0xf)] + JVB, hscrol=5,
+                                      writes=[((l, 60), DMACTL, 0x2c if l // 12 % 2 else 0x2e) for l in range(20, 220, 12)])
+# The display list is turned off in a mode line, and the mode stays through the vertical blank into the next picture
+for n, m, off in ('2', 2, 0x02), ('e', 14, 0x01), ('0', 0x8f, 0x00), ('jvb', 0x41, 0x02):
+    SCENARIOS[f'dlist_off_mode_{n}'] = Scenario([0x70, 0x70, *lms(2), *([m] * 20 if m != 0x41 else JVB)], lines=340, nmien=0xc0,
+                                                writes=[((45, 60), DMACTL, off), ((370, 60), DMACTL, 0x22)], reads=2)
+SCENARIOS['jvb_dli'] = Scenario([0x70, *lms(2), 0xc1, DL & 255, DL >> 8], lines=345, nmien=0xc0, reads=2)
+# Hires lines on into the vertical sync, where DMACTL decides on AN2. Interlace on a VBXE or a TV uses this
+SCENARIOS['vsync_hires'] = Scenario(lms(2) + [2] * 40 + JVB, lines=330, writes=[
+    ((l, l * 7 % 114), DMACTL, [0x20, 0x22, 0x21, 0x23][l % 4]) for l in range(245, 312)])
+SCENARIOS['vsync_hires_ntsc'] = Scenario(lms(2) + [2] * 40 + JVB, lines=280, pal=False, writes=[
+    ((l, l * 7 % 114), DMACTL, [0x20, 0x22, 0x21, 0x23][l % 4]) for l in range(245, 262)])
