@@ -47,6 +47,24 @@ architecture sim of tb_cpu6502_cache is
 	signal clear : std_logic := '0';
 
 	-- Cache <-> address_decoder
+	signal cache_dec_fetch : std_logic;
+	signal cache_dec_addr : std_logic_vector(15 downto 0);
+	signal cache_dec_write_n : std_logic;
+	signal cache_dec_write_data : std_logic_vector(7 downto 0);
+	signal cache_dec_ready : std_logic;
+	signal cache_dec_data : std_logic_vector(7 downto 0);
+
+	-- Secondary CPU (65816 slow port) via cpu_decoder_arbiter
+	signal cpu1_fetch : std_logic := '0';
+	signal cpu1_addr : std_logic_vector(15 downto 0) := x"0000";
+	signal cpu1_write_n : std_logic := '1';
+	signal cpu1_write_data : std_logic_vector(7 downto 0) := x"00";
+	signal cpu1_ready : std_logic;
+	signal cpu1_data : std_logic_vector(7 downto 0);
+
+	signal snoop_write : std_logic;
+	signal snoop_addr : std_logic_vector(15 downto 0);
+
 	signal dec_cpu_fetch : std_logic;
 	signal dec_cpu_addr : std_logic_vector(15 downto 0);
 	signal dec_cpu_write_n : std_logic;
@@ -168,12 +186,41 @@ begin
 		PHYS_PAGE => phys_page,
 		BYPASS => bypass,
 		CLEAR => clear,
+		SNOOP_WRITE => snoop_write,
+		SNOOP_ADDR => snoop_addr,
+		DECODER_FETCH => cache_dec_fetch,
+		DECODER_ADDR => cache_dec_addr,
+		DECODER_WRITE_N => cache_dec_write_n,
+		DECODER_WRITE_DATA => cache_dec_write_data,
+		DECODER_READY => cache_dec_ready,
+		DECODER_DATA => cache_dec_data
+	);
+
+	arb : entity work.cpu_decoder_arbiter
+	port map (
+		CLK => clk,
+		RESET_N => reset_n,
+		CPU0_FETCH => cache_dec_fetch,
+		CPU0_ADDR => cache_dec_addr,
+		CPU0_WRITE_N => cache_dec_write_n,
+		CPU0_WRITE_DATA => cache_dec_write_data,
+		CPU0_READY => cache_dec_ready,
+		CPU0_DATA => cache_dec_data,
+		CPU1_ALLOW => '1',
+		CPU1_FETCH => cpu1_fetch,
+		CPU1_ADDR => cpu1_addr,
+		CPU1_WRITE_N => cpu1_write_n,
+		CPU1_WRITE_DATA => cpu1_write_data,
+		CPU1_READY => cpu1_ready,
+		CPU1_DATA => cpu1_data,
 		DECODER_FETCH => dec_cpu_fetch,
 		DECODER_ADDR => dec_cpu_addr,
 		DECODER_WRITE_N => dec_cpu_write_n,
 		DECODER_WRITE_DATA => dec_cpu_write_data,
 		DECODER_READY => dec_cpu_ready,
-		DECODER_DATA => dec_data
+		DECODER_DATA => dec_data,
+		SNOOP_WRITE => snoop_write,
+		SNOOP_ADDR => snoop_addr
 	);
 
 	decoder : entity work.address_decoder
@@ -423,7 +470,7 @@ begin
 		begin
 			cpu_fetch <= '0';
 			wait until rising_edge(clk);
-			while dec_cpu_fetch = '1' loop
+			while cache_dec_fetch = '1' loop
 				wait until rising_edge(clk);
 				w := w + 1;
 				assert w < 200 report "timeout draining write buffer" severity failure;
@@ -443,7 +490,7 @@ begin
 			loop
 				wait until rising_edge(clk);
 				c := c + 1;
-				if dec_cpu_fetch = '1' and dec_cpu_write_n = '1' then
+				if cache_dec_fetch = '1' and cache_dec_write_n = '1' then
 					touched_dec_read := true;
 				end if;
 				if cpu_ready = '1' then
@@ -769,6 +816,54 @@ begin
 		assert got = x"CC" and was_hit report "CPU_FETCH cancellation broke cache FSM!" severity failure;
 
 		-----------------------------------------------------------------------
+		-- 8b. Directed test: dual-CPU arbiter + single-line snoop invalidation
+		-----------------------------------------------------------------------
+		-- Warm two different cached lines: $0503 and $0603
+		do_write_next(x"0503", x"0603", x"33", clocks);
+		do_write_next(x"0603", x"0503", x"44", clocks);
+		flush_wb;
+		do_read_next(x"0503", x"0603", got, clocks, was_hit);
+		assert got = x"33" report "expected $33 at $0503" severity failure;
+		do_read_next(x"0603", x"0503", got, clocks, was_hit);
+		assert got = x"44" and clocks = 1 and was_hit report "expected 1-clock hit $44 at $0603" severity failure;
+
+		-- Secondary CPU (65816 slow port) writes $0503 <= $99 via cpu_decoder_arbiter
+		cpu1_addr <= x"0503";
+		cpu1_write_n <= '0';
+		cpu1_write_data <= x"99";
+		cpu1_fetch <= '1';
+		for i in 1 to 40 loop
+			wait until rising_edge(clk);
+			exit when cpu1_ready = '1';
+		end loop;
+		assert cpu1_ready = '1' report "CPU1 write timed out in arbiter!" severity failure;
+		cpu1_fetch <= '0';
+		cpu1_write_n <= '1';
+
+		-- 6502 immediately reads $0503: snoop invalidation MUST force a refill and return $99
+		do_read_next(x"0503", x"0603", got, clocks, was_hit);
+		assert got = x"99" and not was_hit report "CPU1 snoop write left stale data in 6502 cache!" severity failure;
+		-- Unrelated line $0603 MUST still be cached ($44)
+		do_read_next(x"0603", x"0603", got, clocks, was_hit);
+		assert got = x"44" and was_hit report "Snoop of $0503 unnecessarily wiped unrelated line $0603!" severity failure;
+
+		-- Concurrent dual-CPU test: CPU1 starts a slow read while 6502 hits $0603 in 1 clock!
+		cpu1_addr <= x"0503";
+		cpu1_write_n <= '1';
+		cpu1_fetch <= '1';
+		do_read_next(x"0603", x"0603", got, clocks, was_hit);
+		assert got = x"44" and clocks = 1 and was_hit report "6502 cache hit stalled during concurrent CPU1 slow read!" severity failure;
+		if cpu1_ready /= '1' then
+			for i in 1 to 40 loop
+				wait until rising_edge(clk);
+				exit when cpu1_ready = '1';
+			end loop;
+		end if;
+		assert cpu1_ready = '1' and cpu1_data = x"99" report "CPU1 concurrent slow read failed!" severity failure;
+		cpu1_fetch <= '0';
+		wait until rising_edge(clk);
+
+		-----------------------------------------------------------------------
 		-- 9. Randomized stress test (25,000 ops across all modes, 1-clock hits & posted writes)
 		-----------------------------------------------------------------------
 		flush_wb;
@@ -825,6 +920,22 @@ begin
 				bypass <= '0'; if rnd(4) = 0 then bypass <= '1'; end if;
 			end if;
 
+			-- Periodic secondary CPU (65816) bank-0 write via arbiter + snoop invalidation (no CLEAR!)
+			if op mod 33 = 0 and addr_v(15 downto 11) /= "11010" and addr_v(13 downto 6) /= "00111111" then
+				flush_wb;
+				cpu1_addr <= addr_v;
+				cpu1_write_n <= '0';
+				cpu1_write_data <= std_logic_vector(to_unsigned(rnd(256), 8));
+				cpu1_fetch <= '1';
+				for i in 1 to 60 loop
+					wait until rising_edge(clk);
+					exit when cpu1_ready = '1';
+				end loop;
+				assert cpu1_ready = '1' report "CPU1 random write timed out!" severity failure;
+				cpu1_fetch <= '0';
+				cpu1_write_n <= '1';
+			end if;
+
 			if op mod 1000 = 0 then
 				-- Firmware write + clear pulse (firmware always HALTs CPU first so wb drains)
 				flush_wb;
@@ -854,7 +965,7 @@ begin
 					if clocks = 1 then
 						hits_1clk := hits_1clk + 1;
 					end if;
-					assert clocks = 1 or clocks = 2 report "cache hit took " & integer'image(clocks) & " clocks!" severity failure;
+					assert clocks >= 1 and clocks <= 3 report "cache hit took " & integer'image(clocks) & " clocks!" severity failure;
 				else
 					misses := misses + 1;
 				end if;

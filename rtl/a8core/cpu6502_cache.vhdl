@@ -55,6 +55,8 @@ PORT
 	-- Control
 	BYPASS : IN STD_LOGIC; -- 1: pass straight through (after write buffer drains)
 	CLEAR : IN STD_LOGIC;  -- pulse: invalidate all cache tags
+	SNOOP_WRITE : IN STD_LOGIC := '0'; -- pulse: another CPU/master wrote Atari bank 0
+	SNOOP_ADDR : IN STD_LOGIC_VECTOR(15 downto 0) := (others => '0');
 
 	-- To address_decoder CPU port
 	DECODER_FETCH : OUT STD_LOGIC;
@@ -81,6 +83,10 @@ ARCHITECTURE vhdl OF cpu6502_cache IS
 	signal looked_reg, looked_next : std_logic;
 	signal clearing_reg, clearing_next : std_logic;
 	signal clear_line_reg, clear_line_next : unsigned(line_bits-1 downto 0);
+	signal snoop_pending_reg, snoop_pending_next : std_logic;
+	signal snoop_line_reg, snoop_line_next : std_logic_vector(line_bits-1 downto 0);
+	signal snoop_overflow : std_logic;
+	signal snoop_inv : std_logic;
 
 	-- 4-entry posted write FIFO
 	signal wb_addr_reg, wb_addr_next : wb_addr_array_t;
@@ -136,6 +142,8 @@ BEGIN
 			looked_reg <= '0';
 			clearing_reg <= '1';
 			clear_line_reg <= (others => '0');
+			snoop_pending_reg <= '0';
+			snoop_line_reg <= (others => '0');
 			wb_addr_reg <= (others => (others => '0'));
 			wb_data_reg <= (others => (others => '0'));
 			wb_head_reg <= (others => '0');
@@ -146,6 +154,8 @@ BEGIN
 			looked_reg <= looked_next;
 			clearing_reg <= clearing_next;
 			clear_line_reg <= clear_line_next;
+			snoop_pending_reg <= snoop_pending_next;
+			snoop_line_reg <= snoop_line_next;
 			wb_addr_reg <= wb_addr_next;
 			wb_data_reg <= wb_data_next;
 			wb_head_reg <= wb_head_next;
@@ -171,14 +181,14 @@ BEGIN
 		byte_mask(byte_off) <= '1';
 	end process;
 
-	-- Clear sweep: restarts on any CLEAR pulse so every line is wiped after the last write
-	process(clearing_reg, clear_line_reg, CLEAR)
+	-- Clear sweep: restarts on any CLEAR pulse (or back-to-back snoop overflow)
+	process(clearing_reg, clear_line_reg, CLEAR, snoop_overflow)
 		variable all_ones : unsigned(line_bits-1 downto 0);
 	begin
 		all_ones := (others => '1');
 		clearing_next <= clearing_reg;
 		clear_line_next <= clear_line_reg;
-		if (CLEAR = '1') then
+		if (CLEAR = '1' or snoop_overflow = '1') then
 			clearing_next <= '1';
 			clear_line_next <= (others => '0');
 		elsif (clearing_reg = '1') then
@@ -188,6 +198,26 @@ BEGIN
 			else
 				clear_line_next <= clear_line_reg + 1;
 			end if;
+		end if;
+	end process;
+
+	-- Single-line external snoop invalidation (registered input boundary; fires in st_look
+	-- purely from state/control registers so it adds zero depth to the map/tag compare path)
+	snoop_inv <= '1' when (snoop_pending_reg = '1' and state_reg = st_look
+		and clearing_reg = '0' and CLEAR = '0' and (BYPASS = '0' or CPU_FETCH = '0')) else '0';
+	snoop_overflow <= '1' when (snoop_pending_reg = '1' and snoop_inv = '0' and SNOOP_WRITE = '1') else '0';
+
+	process(snoop_pending_reg, snoop_line_reg, clearing_reg, CLEAR, snoop_inv, SNOOP_WRITE, SNOOP_ADDR)
+	begin
+		snoop_pending_next <= snoop_pending_reg;
+		snoop_line_next <= snoop_line_reg;
+		if (CLEAR = '1' or clearing_reg = '1' or snoop_inv = '1') then
+			snoop_pending_next <= '0';
+		end if;
+		if (SNOOP_WRITE = '1' and CLEAR = '0' and clearing_reg = '0'
+			and not (snoop_pending_reg = '1' and snoop_inv = '0')) then
+			snoop_pending_next <= '1';
+			snoop_line_next <= SNOOP_ADDR(size_bits-1 downto 4);
 		end if;
 	end process;
 
@@ -224,12 +254,12 @@ BEGIN
 	byte_valid <= tag_valid_read(byte_off);
 
 	read_hit <= '1' when (looked_reg = '1' and CPU_WRITE_N = '1' and CACHED = '1'
-		and BYPASS = '0' and clearing_reg = '0' and CLEAR = '0'
+		and BYPASS = '0' and clearing_reg = '0' and CLEAR = '0' and snoop_pending_reg = '0'
 		and tag_match = '1' and byte_valid = '1') else '0';
 
 	post_write <= '1' when (looked_reg = '1' and CPU_WRITE_N = '0' and CACHED = '1' and WRITABLE = '1'
 		and axlon_addr = '0' and BYPASS = '0' and clearing_reg = '0' and CLEAR = '0'
-		and wb_full = '0') else '0';
+		and snoop_pending_reg = '0' and wb_full = '0') else '0';
 
 	-- Select cached data from state/control registers rather than tag_match so
 	-- CPU_READ_DATA -> cpu_65xx.d -> CPU_ADDR_NEXT does not sit behind tag compare.
@@ -246,7 +276,7 @@ BEGIN
 
 	-- FSM and datapath control
 	process(state_reg, looked_reg, CPU_FETCH, CPU_ADDR, CPU_WRITE_N, CPU_WRITE_DATA,
-		BYPASS, clearing_reg, CLEAR, CACHED, WRITABLE, axlon_addr, same_line_next,
+		BYPASS, clearing_reg, CLEAR, snoop_pending_reg, CACHED, WRITABLE, axlon_addr, same_line_next,
 		read_hit, post_write, tag_match, wb_empty, wb_full, wb_addr_reg, wb_data_reg, wb_head_reg,
 		DECODER_READY)
 		variable head_i : integer range 0 to 3;
@@ -281,7 +311,7 @@ BEGIN
 					wb_pop <= DECODER_READY;
 				end if;
 
-				if (clearing_reg = '1' or CLEAR = '1' or BYPASS = '1') then
+				if (clearing_reg = '1' or CLEAR = '1' or BYPASS = '1' or snoop_pending_reg = '1') then
 					looked_next <= '0';
 				end if;
 
@@ -299,6 +329,10 @@ BEGIN
 								state_next <= st_bypass;
 							end if;
 						end if;
+
+					elsif (snoop_pending_reg = '1') then
+						-- 1-clock pause while snoop_inv wipes the externally written line's tag
+						null;
 
 					elsif (read_hit = '1') then
 						-- 1-clock read hit (32x): prefetch CPU_ADDR_NEXT for the next cycle
@@ -409,7 +443,7 @@ BEGIN
 	new_valid <= (tag_valid_read or byte_mask) when (looked_reg = '1' and tag_match = '1') else byte_mask;
 
 	process(clearing_reg, clear_line_reg, bypass_write_inv, fill_read, update_write,
-		line_idx, new_valid, PHYS_PAGE)
+		snoop_inv, snoop_line_reg, line_idx, new_valid, PHYS_PAGE)
 	begin
 		tag_write_en <= '0';
 		tag_write_addr <= line_idx;
@@ -418,6 +452,10 @@ BEGIN
 		if (clearing_reg = '1') then
 			tag_write_en <= '1';
 			tag_write_addr <= std_logic_vector(clear_line_reg);
+			tag_write_data <= (others => '0');
+		elsif (snoop_inv = '1') then
+			tag_write_en <= '1';
+			tag_write_addr <= snoop_line_reg;
 			tag_write_data <= (others => '0');
 		elsif (bypass_write_inv = '1') then
 			tag_write_en <= '1';

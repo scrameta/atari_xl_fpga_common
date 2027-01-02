@@ -14,7 +14,7 @@ ghdl -a --std=93 -fsynopsys -fexplicit --workdir=$W -Wno-hide \
 	$A/address_decoder_pkg.vhdl $A/ram_banks.vhdl $A/freezer_area.vhdl $A/atari_map.vhdl $A/atari5200_map.vhdl \
 	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
 	$A/cpu_65xx_e.vhd $A/cpu_65xx_a.vhd $A/cpu.vhd $A/cpu_6510.vhd \
-	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl
+	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl $A/cpu_decoder_arbiter.vhdl
 
 # 2. Full simulation with real address_decoder
 rm -f $W/*.cf $W/*.o
@@ -22,7 +22,7 @@ O="--std=08 -fsynopsys -frelaxed --workdir=$W -Wno-hide -Wno-library -Wno-bindin
 ghdl -a $O $A/../components/generic_ram_infer.vhdl $A/mmu.vhdl $A/pbi_area.vhdl $A/cart_logic.vhd $A/freezer_logic.vhd \
 	$A/address_decoder_pkg.vhdl $A/ram_banks.vhdl $A/freezer_area.vhdl $A/atari_map.vhdl $A/atari5200_map.vhdl \
 	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
-	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl \
+	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl $A/cpu_decoder_arbiter.vhdl \
 	tb_cpu6502_cache.vhd
 (
 	cd "$W"
