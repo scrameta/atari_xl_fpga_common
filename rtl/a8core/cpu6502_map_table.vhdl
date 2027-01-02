@@ -53,6 +53,7 @@ PORT
 	ADDR : IN STD_LOGIC_VECTOR(15 downto 11);
 	CACHED : OUT STD_LOGIC;
 	WRITABLE : OUT STD_LOGIC;
+	BANK_RAM_OUT : OUT STD_LOGIC;
 	PHYS_PAGE : OUT STD_LOGIC_VECTOR(11 downto 0)
 );
 END cpu6502_map_table;
@@ -205,6 +206,11 @@ BEGIN
 		k := kind_reg(slot);
 		CACHED <= cached_reg(slot);
 		WRITABLE <= writable_reg(slot);
+		if (k = kind_bank_ram) then
+			BANK_RAM_OUT <= '1';
+		else
+			BANK_RAM_OUT <= '0';
+		end if;
 		case k is
 			when kind_base_ram =>
 				PHYS_PAGE <= "0000000" & ADDR;

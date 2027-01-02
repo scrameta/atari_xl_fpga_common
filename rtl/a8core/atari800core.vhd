@@ -52,7 +52,8 @@ ENTITY atari800core IS
 		enable_cpu_cache : integer := 0; -- 1: 6502 cache with 2KB bank table so PORTB switches need no clear
 		cpu_cache_size_bits : integer := 12; -- 12:4KB (5 BRAMs), 13:8KB
 		registered_decoder : integer := 0; -- 1: registers in the Atari decoder path (4 clocks for SRAM, ~9 LUT levels)
-		enable_65816 : integer := 0 -- 1: include cycle-exact W65C816S (rtl/cpu_65816) behind RAPIDUS_SWITCH
+		enable_65816 : integer := 0; -- 1: include cycle-exact W65C816S (rtl/cpu_65816) behind RAPIDUS_SWITCH
+		enable_65816_cache : integer := 0 -- 1: include rtl/cpu_cache + CPU816_SDRAM_* port for 15MB fast RAM (needs enable_65816=1)
 	);
 	PORT
 	(
@@ -201,6 +202,17 @@ ENTITY atari800core IS
 		SAMPLE_RAM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
 		SAMPLE_RAM_READY : IN STD_LOGIC := '0'; -- one clock, with the read data
 		SAMPLE_RAM_READ_DATA : IN STD_LOGIC_VECTOR(7 DOWNTO 0) := (OTHERS=>'0');
+
+		-- 65816 fast RAM SDRAM port, with enable_65816=1 and enable_65816_cache=1. Connects to sdram_multiport.
+		CPU816_SDRAM_VALID : OUT STD_LOGIC;
+		CPU816_SDRAM_WRITE : OUT STD_LOGIC;
+		CPU816_SDRAM_ADDR : OUT STD_LOGIC_VECTOR(24 DOWNTO 2);
+		CPU816_SDRAM_LEN : OUT STD_LOGIC_VECTOR(2 DOWNTO 0);
+		CPU816_SDRAM_DATA : OUT STD_LOGIC_VECTOR(31 DOWNTO 0);
+		CPU816_SDRAM_BE : OUT STD_LOGIC_VECTOR(3 DOWNTO 0);
+		CPU816_SDRAM_READY : IN STD_LOGIC := '0';
+		CPU816_SDRAM_RVALID : IN STD_LOGIC := '0';
+		CPU816_SDRAM_RDATA : IN STD_LOGIC_VECTOR(31 DOWNTO 0) := (OTHERS=>'0');
 
 		RAM_ADDR : OUT STD_LOGIC_VECTOR(ram_address_width-1 DOWNTO 0);
 		RAM_DO : IN STD_LOGIC_VECTOR(15 DOWNTO 0);
@@ -455,6 +467,46 @@ port (
 	VPA_OUT : OUT STD_LOGIC;
 	VPB_N_OUT : OUT STD_LOGIC;
 	E_OUT : OUT STD_LOGIC
+);
+end component;
+
+-- A component, so that rtl/cpu_cache and sdram_pkg are only needed with enable_65816_cache=1
+component cpu65816_cache_bridge is
+port (
+	CLK : IN STD_LOGIC;
+	RESET_N : IN STD_LOGIC;
+	ENABLE_CPU : IN STD_LOGIC;
+	THROTTLE : IN STD_LOGIC;
+	BYPASS_BANK0 : IN STD_LOGIC;
+	CLEAR_CACHE : IN STD_LOGIC;
+	RDY : IN STD_LOGIC;
+	ANTIC_FETCH : IN STD_LOGIC;
+	ANTIC_READY : IN STD_LOGIC;
+	IRQ_N : IN STD_LOGIC;
+	NMI_N : IN STD_LOGIC;
+	CPU_READY_OUT : OUT STD_LOGIC;
+	MAP_CACHED : IN STD_LOGIC;
+	MAP_WRITABLE : IN STD_LOGIC;
+	MAP_BANK_RAM : IN STD_LOGIC;
+	MAP_PHYS_PAGE : IN STD_LOGIC_VECTOR(11 downto 0);
+	ATARI800MODE : IN STD_LOGIC;
+	RAM_SELECT : IN STD_LOGIC_VECTOR(2 downto 0);
+	MEM_FETCH : OUT STD_LOGIC;
+	MEM_ADDR : OUT STD_LOGIC_VECTOR(15 downto 0);
+	MEM_WRITE_N : OUT STD_LOGIC;
+	MEM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+	MEM_READY : IN STD_LOGIC;
+	MEM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+	SDRAM_VALID : OUT STD_LOGIC;
+	SDRAM_WRITE : OUT STD_LOGIC;
+	SDRAM_ADDR : OUT STD_LOGIC_VECTOR(24 downto 2);
+	SDRAM_LEN : OUT STD_LOGIC_VECTOR(2 downto 0);
+	SDRAM_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
+	SDRAM_BE : OUT STD_LOGIC_VECTOR(3 downto 0);
+	SDRAM_READY : IN STD_LOGIC;
+	SDRAM_RVALID : IN STD_LOGIC;
+	SDRAM_RDATA : IN STD_LOGIC_VECTOR(31 downto 0);
+	ADDR_FULL : OUT STD_LOGIC_VECTOR(23 downto 0)
 );
 end component;
 
@@ -755,6 +807,7 @@ begin
 		ADDR => CPU_ADDR(15 downto 11),
 		CACHED => cpu_cache_cached,
 		WRITABLE => cpu_cache_writable,
+		BANK_RAM_OUT => open,
 		PHYS_PAGE => cpu_cache_phys_page
 	);
 
@@ -804,31 +857,126 @@ gen_65816_on : if enable_65816 = 1 generate
 	signal cpu816_arb_data : std_logic_vector(7 downto 0);
 	signal cpu816_ready : std_logic;
 begin
-	cpu65816_bridge1 : cpu65816_bridge
-	PORT MAP(
-		CLK => CLK,
-		RESET_N => RESET_N,
-		ENABLE_CPU => RAPIDUS_ON,
-		THROTTLE => CPU_SHARED_ENABLE,
-		RDY => ANTIC_RDY,
-		ANTIC_FETCH => ANTIC_FETCH,
-		ANTIC_READY => MEMORY_READY_ANTIC,
-		IRQ_N => IRQ_n,
-		NMI_N => NMI_n,
-		CPU_READY_OUT => cpu816_ready,
-		MEM_FETCH => cpu816_fetch,
-		MEM_ADDR => cpu816_addr,
-		MEM_WRITE_N => cpu816_write_n,
-		MEM_WRITE_DATA => cpu816_write_data,
-		MEM_READY => cpu816_arb_ready,
-		MEM_DATA => cpu816_arb_data,
-		ADDR_FULL => open,
-		ADDR_NEXT_FULL => open,
-		VDA_OUT => open,
-		VPA_OUT => open,
-		VPB_N_OUT => open,
-		E_OUT => open
-	);
+	gen_65816_uncached : if enable_65816_cache = 0 generate
+		cpu65816_bridge1 : cpu65816_bridge
+		PORT MAP(
+			CLK => CLK,
+			RESET_N => RESET_N,
+			ENABLE_CPU => RAPIDUS_ON,
+			THROTTLE => CPU_SHARED_ENABLE,
+			RDY => ANTIC_RDY,
+			ANTIC_FETCH => ANTIC_FETCH,
+			ANTIC_READY => MEMORY_READY_ANTIC,
+			IRQ_N => IRQ_n,
+			NMI_N => NMI_n,
+			CPU_READY_OUT => cpu816_ready,
+			MEM_FETCH => cpu816_fetch,
+			MEM_ADDR => cpu816_addr,
+			MEM_WRITE_N => cpu816_write_n,
+			MEM_WRITE_DATA => cpu816_write_data,
+			MEM_READY => cpu816_arb_ready,
+			MEM_DATA => cpu816_arb_data,
+			ADDR_FULL => open,
+			ADDR_NEXT_FULL => open,
+			VDA_OUT => open,
+			VPA_OUT => open,
+			VPB_N_OUT => open,
+			E_OUT => open
+		);
+
+		CPU816_SDRAM_VALID <= '0';
+		CPU816_SDRAM_WRITE <= '0';
+		CPU816_SDRAM_ADDR <= (others => '0');
+		CPU816_SDRAM_LEN <= (others => '0');
+		CPU816_SDRAM_DATA <= (others => '0');
+		CPU816_SDRAM_BE <= (others => '0');
+	end generate;
+
+	gen_65816_cached : if enable_65816_cache = 1 generate
+		signal cpu816_addr_full : std_logic_vector(23 downto 0);
+		signal cpu816_map_cached : std_logic;
+		signal cpu816_map_writable : std_logic;
+		signal cpu816_map_bank_ram : std_logic;
+		signal cpu816_map_phys_page : std_logic_vector(11 downto 0);
+		signal cpu816_bypass_bank0 : std_logic;
+		signal cpu816_clear_cache : std_logic;
+	begin
+		-- Bypass Bank 0 cache at 1x for exact Acid800 timing, with legacy PBI takeover, or while freezer is active
+		cpu816_bypass_bank0 <= '1' when (THROTTLE_COUNT_6502_ADJ = "000001"
+			or (PBI_REGIONS = '0' and PBI_TAKEOVER = '1')
+			or freezer_enable = '1') else '0';
+
+		-- Clear after any firmware write to RAM, ROM, SDRAM, or the Atari window
+		cpu816_clear_cache <= '1' when (DMA_FETCH = '1' and DMA_READ_ENABLE = '0'
+			and (DMA_32BIT_WRITE_ENABLE = '1' or DMA_16BIT_WRITE_ENABLE = '1' or DMA_8BIT_WRITE_ENABLE = '1')) else '0';
+
+		cpu816_map : entity work.cpu6502_map_table
+		PORT MAP(
+			CLK => CLK,
+			RESET_N => RESET_N,
+			ATARI800MODE => ATARI800MODE,
+			RAM_SELECT => RAM_SELECT(2 downto 0),
+			ROM_IN_RAM => ROM_IN_RAM,
+			PORTB => PORTB_OPTIONS,
+			BASIC => CPU_BASIC_OUT,
+			BANK => CPU_BANK_OUT,
+			BANK_CPU => CPU_BANK_ENABLE_OUT,
+			SELF_TEST_IN_BANK => CPU_SELF_TEST_IN_BANK_OUT,
+			PBI_MPD_N => PBI_MPD_N,
+			PBI_REGIONS => PBI_REGIONS,
+			PBI_BUS_8000 => PBI_BUS_8000,
+			PBI_BUS_A000 => PBI_BUS_A000,
+			PBI_BUS_D800 => PBI_BUS_D800,
+			CART_ENABLE => CPU_CART_ENABLE_OUT,
+			CART_RD4 => CPU_CART_RD4_OUT,
+			CART_RD5 => CPU_CART_RD5_OUT,
+			MEMAC_CPU_WINDOW => memac_cpu_window,
+			FREEZER_ENABLE => freezer_enable,
+			ADDR => cpu816_addr_full(15 downto 11),
+			CACHED => cpu816_map_cached,
+			WRITABLE => cpu816_map_writable,
+			BANK_RAM_OUT => cpu816_map_bank_ram,
+			PHYS_PAGE => cpu816_map_phys_page
+		);
+
+		cpu65816_cache_bridge1 : cpu65816_cache_bridge
+		PORT MAP(
+			CLK => CLK,
+			RESET_N => RESET_N,
+			ENABLE_CPU => RAPIDUS_ON,
+			THROTTLE => CPU_SHARED_ENABLE,
+			BYPASS_BANK0 => cpu816_bypass_bank0,
+			CLEAR_CACHE => cpu816_clear_cache,
+			RDY => ANTIC_RDY,
+			ANTIC_FETCH => ANTIC_FETCH,
+			ANTIC_READY => MEMORY_READY_ANTIC,
+			IRQ_N => IRQ_n,
+			NMI_N => NMI_n,
+			CPU_READY_OUT => cpu816_ready,
+			MAP_CACHED => cpu816_map_cached,
+			MAP_WRITABLE => cpu816_map_writable,
+			MAP_BANK_RAM => cpu816_map_bank_ram,
+			MAP_PHYS_PAGE => cpu816_map_phys_page,
+			ATARI800MODE => ATARI800MODE,
+			RAM_SELECT => RAM_SELECT(2 downto 0),
+			MEM_FETCH => cpu816_fetch,
+			MEM_ADDR => cpu816_addr,
+			MEM_WRITE_N => cpu816_write_n,
+			MEM_WRITE_DATA => cpu816_write_data,
+			MEM_READY => cpu816_arb_ready,
+			MEM_DATA => cpu816_arb_data,
+			SDRAM_VALID => CPU816_SDRAM_VALID,
+			SDRAM_WRITE => CPU816_SDRAM_WRITE,
+			SDRAM_ADDR => CPU816_SDRAM_ADDR,
+			SDRAM_LEN => CPU816_SDRAM_LEN,
+			SDRAM_DATA => CPU816_SDRAM_DATA,
+			SDRAM_BE => CPU816_SDRAM_BE,
+			SDRAM_READY => CPU816_SDRAM_READY,
+			SDRAM_RVALID => CPU816_SDRAM_RVALID,
+			SDRAM_RDATA => CPU816_SDRAM_RDATA,
+			ADDR_FULL => cpu816_addr_full
+		);
+	end generate;
 
 	cpu_arbiter1 : entity work.cpu_decoder_arbiter
 	PORT MAP(
@@ -870,6 +1018,12 @@ gen_65816_off : if enable_65816 = 0 generate
 	CPU_SNOOP_WRITE <= '0';
 	CPU_SNOOP_ADDR <= (others => '0');
 	ACTIVE_CPU_READY <= CPU_READY;
+	CPU816_SDRAM_VALID <= '0';
+	CPU816_SDRAM_WRITE <= '0';
+	CPU816_SDRAM_ADDR <= (others => '0');
+	CPU816_SDRAM_LEN <= (others => '0');
+	CPU816_SDRAM_DATA <= (others => '0');
+	CPU816_SDRAM_BE <= (others => '0');
 end generate;
 
 antic1 : entity work.antic

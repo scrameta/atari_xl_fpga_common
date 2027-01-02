@@ -15,12 +15,17 @@ use work.sdram_pkg.all;
 -- * MEMAC, the accesses of the 6502 and ANTIC: straight to the SDRAM. Use sdram_share to put it on the Atari's port
 -- * blitter: through a 4KB cache. It can use the last port
 --
--- The memory is in banks 2 and 3, the first 1KB in bank 2, the next in bank 3 and so on. So a stream finds its next row open
--- or opening, and two that are in different banks don't close each other's rows.
+-- The memory is in banks 2 and 3 (single_bank=0), the first 1KB in bank 2, the next in bank 3 and so on. So a stream finds
+-- its next row open or opening, and two that are in different banks don't close each other's rows.
+-- With single_bank=1 all 512KB stays in bank 3, leaving banks 1 and 2 free for 65816 fast RAM without bank conflicts.
 --
 -- MEMAC's writes are seen by the blitter, and the blitter's by MEMAC, but the last few of the blitter's may still wait for
 -- their turn: they are done before the SDRAM is free, not before the next access of the 6502.
 ENTITY vbxe_sdram IS
+GENERIC
+(
+	single_bank : integer := 0 -- 0: interleave banks 2 and 3; 1: bank 3 only (512KB)
+);
 PORT
 (
 	CLK : IN STD_LOGIC;
@@ -77,7 +82,11 @@ ARCHITECTURE vhdl OF vbxe_sdram IS
 	function place(a : std_logic_vector(18 downto 2)) return std_logic_vector is
 		variable r : std_logic_vector(24 downto 2);
 	begin
-		r := '1'&a(10)&"00000"&a(18 downto 11)&a(9 downto 2);
+		if (single_bank = 1) then
+			r := "11"&"0000"&a(18 downto 10)&a(9 downto 2);
+		else
+			r := '1'&a(10)&"00000"&a(18 downto 11)&a(9 downto 2);
+		end if;
 		return r;
 	end;
 
