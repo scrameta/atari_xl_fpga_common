@@ -9,10 +9,11 @@ A=..
 
 # 1. Quartus VHDL-93 compatibility check on the new/modified RTL files
 echo "Checking VHDL-93 compatibility..."
-ghdl -a --std=93 -fsynopsys --workdir=$W -Wno-hide \
+ghdl -a --std=93 -fsynopsys -fexplicit --workdir=$W -Wno-hide \
 	$A/../components/generic_ram_infer.vhdl $A/mmu.vhdl $A/pbi_area.vhdl $A/cart_logic.vhd $A/freezer_logic.vhd \
 	$A/address_decoder_pkg.vhdl $A/ram_banks.vhdl $A/freezer_area.vhdl $A/atari_map.vhdl $A/atari5200_map.vhdl \
 	$A/pbi_cycles.vhdl $A/memory_arbiter.vhdl $A/memory_data_select.vhdl $A/sdram_address.vhdl $A/vbxe_hide.vhdl $A/address_decoder.vhdl \
+	$A/cpu_65xx_e.vhd $A/cpu_65xx_a.vhd $A/cpu.vhd $A/cpu_6510.vhd \
 	$A/cpu6502_cache_ram.vhdl $A/cpu6502_map_table.vhdl $A/cpu6502_cache.vhdl
 
 # 2. Full simulation with real address_decoder

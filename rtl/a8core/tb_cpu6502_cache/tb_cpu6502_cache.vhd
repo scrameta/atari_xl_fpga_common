@@ -34,6 +34,7 @@ architecture sim of tb_cpu6502_cache is
 	-- CPU stimulus
 	signal cpu_fetch : std_logic := '0';
 	signal cpu_addr : std_logic_vector(15 downto 0) := (others => '0');
+	signal cpu_addr_next : std_logic_vector(15 downto 0) := (others => '0');
 	signal cpu_write_n : std_logic := '1';
 	signal cpu_write_data : std_logic_vector(7 downto 0) := (others => '0');
 	signal cpu_ready : std_logic;
@@ -47,6 +48,9 @@ architecture sim of tb_cpu6502_cache is
 
 	-- Cache <-> address_decoder
 	signal dec_cpu_fetch : std_logic;
+	signal dec_cpu_addr : std_logic_vector(15 downto 0);
+	signal dec_cpu_write_n : std_logic;
+	signal dec_cpu_write_data : std_logic_vector(7 downto 0);
 	signal dec_cpu_ready : std_logic;
 	signal dec_data : std_logic_vector(7 downto 0);
 
@@ -154,6 +158,7 @@ begin
 		RESET_N => reset_n,
 		CPU_FETCH => cpu_fetch,
 		CPU_ADDR => cpu_addr,
+		CPU_ADDR_NEXT => cpu_addr_next,
 		CPU_WRITE_N => cpu_write_n,
 		CPU_WRITE_DATA => cpu_write_data,
 		CPU_READY => cpu_ready,
@@ -164,6 +169,9 @@ begin
 		BYPASS => bypass,
 		CLEAR => clear,
 		DECODER_FETCH => dec_cpu_fetch,
+		DECODER_ADDR => dec_cpu_addr,
+		DECODER_WRITE_N => dec_cpu_write_n,
+		DECODER_WRITE_DATA => dec_cpu_write_data,
 		DECODER_READY => dec_cpu_ready,
 		DECODER_DATA => dec_data
 	);
@@ -177,9 +185,9 @@ begin
 		ANTIC_ADDR => x"0000",
 		MEMORY_READY_ANTIC => open,
 		CPU_FETCH => dec_cpu_fetch,
-		CPU_ADDR => cpu_addr,
-		CPU_WRITE_N => cpu_write_n,
-		CPU_WRITE_DATA => cpu_write_data,
+		CPU_ADDR => dec_cpu_addr,
+		CPU_WRITE_N => dec_cpu_write_n,
+		CPU_WRITE_DATA => dec_cpu_write_data,
 		MEMORY_READY_CPU => dec_cpu_ready,
 		DMA_FETCH => '0',
 		DMA_ADDR => x"0000",
@@ -393,12 +401,13 @@ begin
 	-- Main test stimulus & verification
 	process
 		variable s1, s2 : positive := seed;
-		variable hits, misses, writes, uncached_reads : integer := 0;
+		variable hits, hits_1clk, misses, writes, posted_writes, uncached_reads : integer := 0;
 		variable clocks : integer;
 		variable got, expected : std_logic_vector(7 downto 0);
-		variable addr_v : std_logic_vector(15 downto 0);
+		variable addr_v, next_addr_v : std_logic_vector(15 downto 0);
 		variable wdata_v : std_logic_vector(7 downto 0);
 		variable was_hit : boolean;
+		variable portb_next_v : std_logic_vector(7 downto 0);
 		constant layout : sdram_layout_t := sdram_layout(0);
 
 		impure function rnd(n : integer) return integer is
@@ -408,34 +417,57 @@ begin
 			return integer(floor(x * real(n)));
 		end;
 
-		procedure do_read(a : std_logic_vector(15 downto 0); res : out std_logic_vector(7 downto 0); cyc : out integer; hit_out : out boolean) is
+		-- Wait for background write buffer to finish draining before synthetic testbench setting changes
+		procedure flush_wb is
+			variable w : integer := 0;
+		begin
+			cpu_fetch <= '0';
+			wait until rising_edge(clk);
+			while dec_cpu_fetch = '1' loop
+				wait until rising_edge(clk);
+				w := w + 1;
+				assert w < 200 report "timeout draining write buffer" severity failure;
+			end loop;
+		end;
+
+		-- Wait until cache lookup state is idle/flushed when jumping cpu_addr synthetically
+		procedure do_read_next(a : std_logic_vector(15 downto 0); a_next : std_logic_vector(15 downto 0);
+			res : out std_logic_vector(7 downto 0); cyc : out integer; hit_out : out boolean) is
 			variable c : integer := 0;
-			variable touched_dec : boolean := false;
+			variable touched_dec_read : boolean := false;
 		begin
 			cpu_addr <= a;
+			cpu_addr_next <= a_next;
 			cpu_write_n <= '1';
 			cpu_fetch <= '1';
 			loop
 				wait until rising_edge(clk);
 				c := c + 1;
-				if dec_cpu_fetch = '1' or dec_cpu_ready = '1' then
-					touched_dec := true;
+				if dec_cpu_fetch = '1' and dec_cpu_write_n = '1' then
+					touched_dec_read := true;
 				end if;
 				if cpu_ready = '1' then
 					res := cpu_read_data;
 					exit;
 				end if;
-				assert c < 30 report "timeout on read " & to_hstring(a) severity failure;
+				assert c < 60 report "timeout on read " & to_hstring(a) severity failure;
 			end loop;
 			cpu_fetch <= '0';
 			cyc := c;
-			hit_out := not touched_dec;
+			hit_out := not touched_dec_read;
 		end;
 
-		procedure do_write(a : std_logic_vector(15 downto 0); d : std_logic_vector(7 downto 0); cyc : out integer) is
+		procedure do_read(a : std_logic_vector(15 downto 0); res : out std_logic_vector(7 downto 0); cyc : out integer; hit_out : out boolean) is
+		begin
+			do_read_next(a, a, res, cyc, hit_out);
+		end;
+
+		procedure do_write_next(a : std_logic_vector(15 downto 0); a_next : std_logic_vector(15 downto 0);
+			d : std_logic_vector(7 downto 0); cyc : out integer) is
 			variable c : integer := 0;
 		begin
 			cpu_addr <= a;
+			cpu_addr_next <= a_next;
 			cpu_write_n <= '0';
 			cpu_write_data <= d;
 			cpu_fetch <= '1';
@@ -445,13 +477,18 @@ begin
 				if cpu_ready = '1' then
 					exit;
 				end if;
-				assert c < 30 report "timeout on write " & to_hstring(a) severity failure;
+				assert c < 60 report "timeout on write " & to_hstring(a) severity failure;
 			end loop;
 			cpu_fetch <= '0';
 			cyc := c;
 		end;
 
-		-- Query the exact golden byte directly by bypassing the cache
+		procedure do_write(a : std_logic_vector(15 downto 0); d : std_logic_vector(7 downto 0); cyc : out integer) is
+		begin
+			do_write_next(a, a, d, cyc);
+		end;
+
+		-- Query the exact golden byte directly by bypassing the cache (also drains write buffer & clears looked_reg)
 		procedure golden_read(a : std_logic_vector(15 downto 0); res : out std_logic_vector(7 downto 0)) is
 			variable saved_bypass : std_logic;
 			variable dummy : integer;
@@ -459,8 +496,24 @@ begin
 		begin
 			saved_bypass := bypass;
 			bypass <= '1';
+			wait for 0 ns;
 			do_read(a, res, dummy, dummy_hit);
 			bypass <= saved_bypass;
+			wait for 0 ns;
+		end;
+
+		impure function pick_addr return std_logic_vector is
+		begin
+			case rnd(8) is
+				when 0 => return x"00" & std_logic_vector(to_unsigned(rnd(32), 8)); -- zero page (lines 0..1)
+				when 1 => return x"01" & std_logic_vector(to_unsigned(rnd(32), 8)); -- stack (lines 16..17)
+				when 2 => return x"42" & std_logic_vector(to_unsigned(rnd(32), 8)); -- banked $4200 (lines 32..33)
+				when 3 => return x"50" & std_logic_vector(to_unsigned(rnd(32), 8)); -- self-test $5000 (collides with 0..1)
+				when 4 => return x"A4" & std_logic_vector(to_unsigned(rnd(32), 8)); -- BASIC / cart (lines 64..65)
+				when 5 => return x"D0" & std_logic_vector(to_unsigned(rnd(32), 8)); -- chips $D0xx (never cached)
+				when 6 => return x"E6" & std_logic_vector(to_unsigned(rnd(32), 8)); -- OS ROM (lines 96..97)
+				when others => return std_logic_vector(to_unsigned(rnd(65536), 16));
+			end case;
 		end;
 	begin
 		-- Initialize backing memories with distinct deterministic patterns
@@ -492,7 +545,7 @@ begin
 		end loop;
 
 		-----------------------------------------------------------------------
-		-- 1. Directed test: 2-clock hit, PORTB bank switch WITHOUT clear!
+		-- 1. Directed test: 1-clock hit (with prefetch), PORTB bank switch WITHOUT clear!
 		-----------------------------------------------------------------------
 		ram_select <= ram_xl_320k_rambo; -- banks 16..31 are in SDRAM (>128KB)
 		portb <= x"FF"; -- base RAM at $4000, OS on, BASIC off, self-test off
@@ -500,46 +553,115 @@ begin
 		wait until rising_edge(clk);
 
 		-- Write distinct values into base RAM $4123 and 4 different extended banks at $4123
-		do_write(x"4123", x"11", clocks);
-		portb <= x"E3"; -- bank 0 of 320K (PORTB(4)=0, bits 6,5,3,2 = 1100)
-		wait until rising_edge(clk);
-		do_write(x"4123", x"22", clocks);
-		portb <= x"E7"; -- bank 1
-		wait until rising_edge(clk);
-		do_write(x"4123", x"33", clocks);
-		portb <= x"EB"; -- bank 2
-		wait until rising_edge(clk);
-		do_write(x"4123", x"44", clocks);
+		do_write(x"4123", x"11", clocks); flush_wb;
+		portb <= x"E3"; wait until rising_edge(clk);
+		do_write(x"4123", x"22", clocks); flush_wb;
+		portb <= x"E7"; wait until rising_edge(clk);
+		do_write(x"4123", x"33", clocks); flush_wb;
+		portb <= x"EB"; wait until rising_edge(clk);
+		do_write(x"4123", x"44", clocks); flush_wb;
 
-		-- Read each bank back once (miss -> fill), then read again (MUST hit in 2 clocks!)
+		-- Read base RAM once (miss -> fill), then read twice (2nd lookup=2 clk, 3rd prefetched=1 clk!)
 		portb <= x"FF"; wait until rising_edge(clk);
 		do_read(x"4123", got, clocks, was_hit); assert got = x"11" report "base RAM read mismatch" severity failure;
-		do_read(x"4123", got, clocks, was_hit);
+		do_read_next(x"4123", x"4123", got, clocks, was_hit);
 		assert got = x"11" and clocks = 2 and was_hit
-			report "expected 2-clock hit on base RAM, got clocks=" & integer'image(clocks) severity failure;
+			report "expected 2-clock hit after miss on base RAM, got clocks=" & integer'image(clocks) severity failure;
+		do_read_next(x"4123", x"4123", got, clocks, was_hit);
+		assert got = x"11" and clocks = 1 and was_hit
+			report "expected 1-clock prefetched hit on base RAM, got clocks=" & integer'image(clocks) severity failure;
 
-		-- Switch to bank 0 (in SDRAM!), miss once, then hit in 2 clocks!
+		-- Switch to bank 0 (in SDRAM!), miss once, then hit!
 		portb <= x"E3"; wait until rising_edge(clk);
 		do_read(x"4123", got, clocks, was_hit); assert got = x"22" report "bank 0 read mismatch" severity failure;
-		do_read(x"4123", got, clocks, was_hit);
+		do_read_next(x"4123", x"4123", got, clocks, was_hit);
 		assert got = x"22" and clocks = 2 and was_hit
-			report "expected 2-clock hit on SDRAM bank 0" severity failure;
+			report "expected hit on SDRAM bank 0" severity failure;
+		do_read_next(x"4123", x"4123", got, clocks, was_hit);
+		assert got = x"22" and clocks = 1 and was_hit
+			report "expected 1-clock hit on SDRAM bank 0" severity failure;
 
 		-- Switch BACK to base RAM without clearing: test different line offsets ($4123 in base vs $4234 in bank 0)
 		portb <= x"FF"; wait until rising_edge(clk);
-		do_write(x"4123", x"A1", clocks);
-		do_read(x"4123", got, clocks, was_hit); assert got = x"A1" severity failure;
+		do_write(x"4123", x"A1", clocks); flush_wb;
+		do_read_next(x"4123", x"4234", got, clocks, was_hit); assert got = x"A1" severity failure;
 		portb <= x"E3"; wait until rising_edge(clk);
-		do_write(x"4234", x"B2", clocks);
-		do_read(x"4234", got, clocks, was_hit); assert got = x"B2" severity failure;
-		-- Now switch back to base RAM: $4123 MUST STILL BE A 2-CLOCK HIT!
+		do_write_next(x"4234", x"4234", x"B2", clocks); flush_wb;
+		do_read_next(x"4234", x"4123", got, clocks, was_hit); assert got = x"B2" severity failure;
+		-- Now switch back to base RAM: $4123 MUST STILL BE A HIT!
 		portb <= x"FF"; wait until rising_edge(clk);
 		do_read(x"4123", got, clocks, was_hit);
-		assert got = x"A1" and clocks = 2 and was_hit
+		assert got = x"A1" and was_hit
 			report "bank switch lost cached line at different index!" severity failure;
 
 		-----------------------------------------------------------------------
-		-- 2. Directed test: Write to ROM must NOT corrupt cached ROM bytes
+		-- 2. Directed test: 32x back-to-back 1-clock read hits + 1-clock posted writes + same-line hazard
+		-----------------------------------------------------------------------
+		portb <= x"FF"; wait until rising_edge(clk);
+		-- Fill 8 bytes $0400..$0407
+		for i in 0 to 7 loop
+			do_read(std_logic_vector(to_unsigned(16#0400# + i, 16)), got, clocks, was_hit);
+		end loop;
+		-- Prime lookup on $0400 (with prefetch $0401)
+		do_read_next(x"0400", x"0401", got, clocks, was_hit);
+		assert got = ram_mem(16#0400#) and was_hit report "prime $0400 failed" severity failure;
+		-- Now $0401..$0407 MUST ALL HIT IN 1 CLOCK EACH (32x)!
+		for i in 1 to 7 loop
+			addr_v := std_logic_vector(to_unsigned(16#0400# + i, 16));
+			if i < 7 then
+				next_addr_v := std_logic_vector(to_unsigned(16#0400# + i + 1, 16));
+			else
+				next_addr_v := x"0500";
+			end if;
+			do_read_next(addr_v, next_addr_v, got, clocks, was_hit);
+			assert got = ram_mem(16#0400# + i) and clocks = 1 and was_hit
+				report "expected 1-clock 32x read hit at " & to_hstring(addr_v) & ", got clocks=" & integer'image(clocks) severity failure;
+		end loop;
+
+		-- Now issue 4 back-to-back 1-clock posted writes across 4 different lines ($0500, $0510, $0520, $0530),
+		-- ending with prefetch to $0400 -> 1-clock read hit WHILE write buffer is still draining!
+		do_write_next(x"0500", x"0510", x"D1", clocks);
+		assert clocks = 1 report "expected 1-clock posted write 1, got " & integer'image(clocks) severity failure;
+		do_write_next(x"0510", x"0520", x"D2", clocks);
+		assert clocks = 1 report "expected 1-clock posted write 2, got " & integer'image(clocks) severity failure;
+		do_write_next(x"0520", x"0530", x"D3", clocks);
+		assert clocks = 1 report "expected 1-clock posted write 3, got " & integer'image(clocks) severity failure;
+		do_write_next(x"0530", x"0400", x"D4", clocks);
+		assert clocks = 1 report "expected 1-clock posted write 4, got " & integer'image(clocks) severity failure;
+		-- Read hit on $0400 MUST STILL COMPLETE IN 1 CLOCK while the 4 writes drain to decoder!
+		do_read_next(x"0400", x"0400", got, clocks, was_hit);
+		assert got = ram_mem(16#0400#) and clocks = 1 and was_hit
+			report "expected 1-clock read hit during background write drain, got clocks=" & integer'image(clocks) severity failure;
+
+		-- Same-line BRAM write/read hazard: write $0400 <= x"5A" while prefetching $0400, then read $0400
+		do_write_next(x"0400", x"0400", x"5A", clocks);
+		do_read_next(x"0400", x"0500", got, clocks, was_hit);
+		assert got = x"5A" and was_hit
+			report "same-line write-then-read returned stale byte " & to_hstring(got) severity failure;
+
+		-- Verify the 4 posted writes drained cleanly (read miss waits for write buffer drain first!)
+		do_read_next(x"0500", x"0510", got, clocks, was_hit); assert got = x"D1" report "posted write 1 lost" severity failure;
+		do_read_next(x"0510", x"0520", got, clocks, was_hit); assert got = x"D2" report "posted write 2 lost" severity failure;
+		do_read_next(x"0520", x"0530", got, clocks, was_hit); assert got = x"D3" report "posted write 3 lost" severity failure;
+		do_read_next(x"0530", x"4100", got, clocks, was_hit); assert got = x"D4" report "posted write 4 lost" severity failure;
+
+		-- Verify uncached write ($D301) drains write buffer BEFORE completing!
+		portb <= x"E3"; wait until rising_edge(clk);
+		do_write_next(x"4100", x"4110", x"E1", clocks);
+		do_write_next(x"4110", x"4120", x"E2", clocks);
+		do_write_next(x"4120", x"D301", x"E3", clocks);
+		-- Write $D301 (uncached): must drain $4100/$4110/$4120 while portb is still x"E3"!
+		do_write(x"D301", x"E7", clocks);
+		-- Now flip portb to x"E7" (simulating PIA latching on $D301 write)
+		portb <= x"E7"; wait until rising_edge(clk);
+		-- Verify bank 0 (x"E3") got all three writes!
+		portb <= x"E3"; wait until rising_edge(clk);
+		golden_read(x"4100", got); assert got = x"E1" report "wb drain before $D301 failed (0)" severity failure;
+		golden_read(x"4110", got); assert got = x"E2" report "wb drain before $D301 failed (1)" severity failure;
+		golden_read(x"4120", got); assert got = x"E3" report "wb drain before $D301 failed (2)" severity failure;
+
+		-----------------------------------------------------------------------
+		-- 3. Directed test: Write to ROM must NOT corrupt cached ROM bytes
 		-----------------------------------------------------------------------
 		portb <= x"FD"; -- OS on ($C000-$FFFF), BASIC on ($A000-$BFFF), Self-test off
 		rom_in_ram <= '0';
@@ -550,12 +672,13 @@ begin
 		assert got = expected report "OS ROM initial read mismatch" severity failure;
 		-- Write bogus byte to $E005 (ROM)
 		do_write(x"E005", x"5A", clocks);
-		-- Read back: MUST still return OS ROM byte in 2 clocks!
+		-- Read back: MUST still return OS ROM byte as a cache hit!
 		do_read(x"E005", got, clocks, was_hit);
-		assert got = expected and clocks = 2 and was_hit
+		assert got = expected and was_hit
 			report "write to ROM corrupted cached ROM byte!" severity failure;
 
 		-- Switch ROM_IN_RAM from 0 to 1 without clear: MUST return SDRAM OS byte, NOT internal OS!
+		flush_wb;
 		rom_in_ram <= '1';
 		wait until rising_edge(clk);
 		do_read(x"E005", got, clocks, was_hit);
@@ -565,7 +688,7 @@ begin
 		wait until rising_edge(clk);
 
 		-----------------------------------------------------------------------
-		-- 3. Directed test: Self-test 2KB ($5000-$57FF) vs RAM ($5800-$5FFF)
+		-- 4. Directed test: Self-test 2KB ($5000-$57FF) vs RAM ($5800-$5FFF)
 		-----------------------------------------------------------------------
 		portb <= x"7F"; -- Self-test ON ($5000-$57FF), OS on, BASIC off
 		wait until rising_edge(clk);
@@ -580,8 +703,9 @@ begin
 		assert got = rom_os_mem(16#1010#) report "Write to self-test corrupted cache!" severity failure;
 
 		-----------------------------------------------------------------------
-		-- 4. Directed test: VBXE MEMAC window uncached
+		-- 5. Directed test: VBXE MEMAC window uncached
 		-----------------------------------------------------------------------
+		flush_wb;
 		portb <= x"FF";
 		memac_cpu_window <= x"0010"; -- $4000-$4FFF mapped to VBXE MEMAC
 		wait until rising_edge(clk);
@@ -598,13 +722,16 @@ begin
 		wait until rising_edge(clk);
 
 		-----------------------------------------------------------------------
-		-- 5. Directed test: Firmware write + CLEAR pulse invalidates cache
+		-- 6. Directed test: Firmware write + CLEAR pulse invalidates cache
 		-----------------------------------------------------------------------
 		do_read(x"0200", got, clocks, was_hit);
-		do_read(x"0200", got, clocks, was_hit);
-		assert clocks = 2 and was_hit report "expected hit at $0200" severity failure;
+		do_read_next(x"0200", x"0200", got, clocks, was_hit);
+		assert was_hit report "expected hit at $0200" severity failure;
+		do_read_next(x"0200", x"0200", got, clocks, was_hit);
+		assert clocks = 1 and was_hit report "expected 1-clock hit at $0200" severity failure;
 
 		-- Firmware pokes $0200 and pulses CLEAR
+		flush_wb;
 		fw_poke <= '1'; fw_poke_space <= 0; fw_poke_addr <= 16#0200#; fw_poke_val <= x"77";
 		clear <= '1';
 		wait until rising_edge(clk);
@@ -615,11 +742,11 @@ begin
 		for i in 1 to 2**(size_bits - 4) + 10 loop wait until rising_edge(clk); end loop;
 
 		-----------------------------------------------------------------------
-		-- 6. Directed test: BYPASS (1x) write invalidates cached line
+		-- 7. Directed test: BYPASS (1x) write invalidates cached line
 		-----------------------------------------------------------------------
 		do_read(x"0300", got, clocks, was_hit);
-		do_read(x"0300", got, clocks, was_hit);
-		assert clocks = 2 and was_hit report "expected hit at $0300" severity failure;
+		do_read_next(x"0300", x"0300", got, clocks, was_hit);
+		assert was_hit report "expected hit at $0300" severity failure;
 
 		bypass <= '1';
 		do_write(x"0300", x"CC", clocks);
@@ -628,24 +755,32 @@ begin
 		assert got = x"CC" report "Bypassed write left stale data in cache!" severity failure;
 
 		-----------------------------------------------------------------------
-		-- 7. Directed test: ANTIC cancellation (CPU_FETCH drops after 1 clock)
+		-- 8. Directed test: ANTIC cancellation (CPU_FETCH drops after 1 clock)
 		-----------------------------------------------------------------------
+		do_read(x"0300", got, clocks, was_hit); -- ensure cached, looked_reg <= '0' after miss or '1' after hit
 		cpu_addr <= x"0300";
+		cpu_addr_next <= x"0300";
 		cpu_write_n <= '1';
 		cpu_fetch <= '1';
 		wait until rising_edge(clk);
-		cpu_fetch <= '0'; -- cancelled before hit completes
+		cpu_fetch <= '0';
 		wait until rising_edge(clk);
-		-- Next real read MUST still succeed cleanly
 		do_read(x"0300", got, clocks, was_hit);
-		assert got = x"CC" and clocks = 2 and was_hit report "CPU_FETCH cancellation broke cache FSM!" severity failure;
+		assert got = x"CC" and was_hit report "CPU_FETCH cancellation broke cache FSM!" severity failure;
 
 		-----------------------------------------------------------------------
-		-- 8. Randomized stress test (25,000 ops across all modes & settings)
+		-- 9. Randomized stress test (25,000 ops across all modes, 1-clock hits & posted writes)
 		-----------------------------------------------------------------------
+		flush_wb;
+		bypass <= '1'; wait until rising_edge(clk); bypass <= '0'; -- reset looked_reg cleanly
+		next_addr_v := pick_addr;
 		for op in 1 to ops loop
-			-- Occasionally change settings/banks/bypass/firmware poke
+			addr_v := next_addr_v;
+			next_addr_v := pick_addr;
+
+			-- Occasionally change settings/banks/bypass/firmware poke (after draining write buffer)
 			if op mod 40 = 0 then
+				flush_wb;
 				case rnd(6) is
 					when 0 => ram_select <= ram_xl_64k;
 					when 1 => ram_select <= ram_xl_128k;
@@ -679,7 +814,10 @@ begin
 			end if;
 
 			if op mod 15 = 0 then
-				portb <= std_logic_vector(to_unsigned(rnd(256), 8));
+				-- Switch PORTB via real uncached $D301 write so write buffer drains automatically!
+				portb_next_v := std_logic_vector(to_unsigned(rnd(256), 8));
+				do_write_next(x"D301", addr_v, portb_next_v, clocks);
+				portb <= portb_next_v;
 				wait until rising_edge(clk);
 			end if;
 
@@ -688,7 +826,8 @@ begin
 			end if;
 
 			if op mod 1000 = 0 then
-				-- Firmware write + clear pulse
+				-- Firmware write + clear pulse (firmware always HALTs CPU first so wb drains)
+				flush_wb;
 				fw_poke <= '1';
 				fw_poke_space <= 0;
 				fw_poke_addr <= rnd(131072);
@@ -699,44 +838,41 @@ begin
 				clear <= '0';
 			end if;
 
-			-- Pick address with locality across distinct and colliding cache lines
-			case rnd(8) is
-				when 0 => addr_v := x"00" & std_logic_vector(to_unsigned(rnd(32), 8)); -- zero page (lines 0..1)
-				when 1 => addr_v := x"01" & std_logic_vector(to_unsigned(rnd(32), 8)); -- stack (lines 16..17)
-				when 2 => addr_v := x"42" & std_logic_vector(to_unsigned(rnd(32), 8)); -- banked $4200 (lines 32..33)
-				when 3 => addr_v := x"50" & std_logic_vector(to_unsigned(rnd(32), 8)); -- self-test $5000 (collides with 0..1)
-				when 4 => addr_v := x"A4" & std_logic_vector(to_unsigned(rnd(32), 8)); -- BASIC / cart (lines 64..65)
-				when 5 => addr_v := x"D0" & std_logic_vector(to_unsigned(rnd(32), 8)); -- chips $D0xx (never cached)
-				when 6 => addr_v := x"E6" & std_logic_vector(to_unsigned(rnd(32), 8)); -- OS ROM (lines 96..97)
-				when others => addr_v := std_logic_vector(to_unsigned(rnd(65536), 16));
-			end case;
-
 			if rnd(4) = 0 then
-				-- Write
+				-- Write (often 1-clock posted write!)
 				wdata_v := std_logic_vector(to_unsigned(rnd(256), 8));
-				do_write(addr_v, wdata_v, clocks);
+				do_write_next(addr_v, next_addr_v, wdata_v, clocks);
 				writes := writes + 1;
+				if clocks = 1 then
+					posted_writes := posted_writes + 1;
+				end if;
 			else
-				-- Read and compare against uncached golden read (skip dynamic chips $D000-$D7FF)
-				do_read(addr_v, got, clocks, was_hit);
+				-- Read (often 1-clock hit when prefetched, or 2-clock hit after miss/golden_read)
+				do_read_next(addr_v, next_addr_v, got, clocks, was_hit);
 				if was_hit then
 					hits := hits + 1;
-					assert clocks = 2 report "cache hit took " & integer'image(clocks) & " clocks!" severity failure;
+					if clocks = 1 then
+						hits_1clk := hits_1clk + 1;
+					end if;
+					assert clocks = 1 or clocks = 2 report "cache hit took " & integer'image(clocks) & " clocks!" severity failure;
 				else
 					misses := misses + 1;
 				end if;
+				-- Check most reads against golden_read; skip golden_read on 2/3 of ops so back-to-back 1-clock prefetches stay active!
 				if addr_v(15 downto 11) /= "11010" then
-					golden_read(addr_v, expected);
-					assert got = expected
-						report "MISMATCH at op=" & integer'image(op)
-							& " addr=" & to_hstring(addr_v)
-							& " got=" & to_hstring(got)
-							& " exp=" & to_hstring(expected)
-							& " portb=" & to_hstring(portb)
-							& " 800=" & std_logic'image(atari800mode)
-							& " ram=" & to_string(ram_select)
-							& " rom_in_ram=" & std_logic'image(rom_in_ram)
-						severity failure;
+					if (op mod 3 = 0) or (not was_hit) then
+						golden_read(addr_v, expected);
+						assert got = expected
+							report "MISMATCH at op=" & integer'image(op)
+								& " addr=" & to_hstring(addr_v)
+								& " got=" & to_hstring(got)
+								& " exp=" & to_hstring(expected)
+								& " portb=" & to_hstring(portb)
+								& " 800=" & std_logic'image(atari800mode)
+								& " ram=" & to_string(ram_select)
+								& " rom_in_ram=" & std_logic'image(rom_in_ram)
+							severity failure;
+					end if;
 				else
 					-- Chips MUST NEVER hit the cache
 					assert not was_hit
@@ -747,10 +883,14 @@ begin
 		end loop;
 
 		assert hits > 500 report "expected >500 cache hits in random test, got " & integer'image(hits) severity failure;
+		assert hits_1clk > 100 report "expected >100 1-clock cache hits in random test, got " & integer'image(hits_1clk) severity failure;
+		assert posted_writes > 50 report "expected >50 1-clock posted writes in random test, got " & integer'image(posted_writes) severity failure;
 		report "PASSED: ops=" & integer'image(ops)
 			& " hits=" & integer'image(hits)
+			& " hits_1clk=" & integer'image(hits_1clk)
 			& " misses=" & integer'image(misses)
 			& " writes=" & integer'image(writes)
+			& " posted_1clk=" & integer'image(posted_writes)
 			& " chip_reads=" & integer'image(uncached_reads);
 		finish;
 	end process;

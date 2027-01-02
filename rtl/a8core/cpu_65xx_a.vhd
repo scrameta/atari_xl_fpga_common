@@ -595,6 +595,7 @@ architecture rtl of cpu_65xx is
 	signal halt_dly : std_logic := '0'; -- !!! TODO: high address correction on boundary crossing continues on BA=0. Temp register to remember that incr is done.
 	signal nextAddr : nextAddrDef;
 	signal myAddr : unsigned(15 downto 0);
+	signal myAddr_next : unsigned(15 downto 0);
 	signal myAddrIncr : unsigned(15 downto 0);
 	signal myAddrIncrH : unsigned(7 downto 0);
 	signal myAddrDecrH : unsigned(7 downto 0);
@@ -1566,40 +1567,46 @@ indexAlu: process(opcInfo, myAddr, T, X, Y)
 		end if;
 	end process;
 
+calcAddrNext: process(myAddr, halt, halt_dly, nextAddr, myAddrIncr, myAddrIncrH, myAddrDecrH, PC, nmiReg, d, T, indexOut, S)
+	begin
+		myAddr_next <= myAddr;
+		if (halt = '0') then
+			case nextAddr is
+			when nextAddrIncr => myAddr_next <= myAddrIncr;
+			when nextAddrIncrL => myAddr_next(7 downto 0) <= myAddrIncr(7 downto 0);
+-- !!! TODO fix properly. Real CPU updates address even if BA=0. Using halt_dly to emulate behavior until proper fix.
+--			when nextAddrIncrH => myAddr_next(15 downto 8) <= myAddrIncrH;
+			when nextAddrDecrH => myAddr_next(15 downto 8) <= myAddrDecrH;
+			when nextAddrPc => myAddr_next <= PC;
+			when nextAddrIrq =>
+				myAddr_next <= X"FFFE";
+				if nmiReg = '0' then
+					myAddr_next <= X"FFFA";
+				end if;
+			when nextAddrReset => myAddr_next <= X"FFFC";
+			when nextAddrAbs => myAddr_next <= d & T;
+			when nextAddrAbsIndexed => myAddr_next <= d & indexOut(7 downto 0);
+			when nextAddrZeroPage => myAddr_next <= "00000000" & d;
+			when nextAddrZPIndexed => myAddr_next <= "00000000" & indexOut(7 downto 0);
+			when nextAddrStack => myAddr_next <= "00000001" & S;
+			when nextAddrRelative => myAddr_next(7 downto 0) <= indexOut(7 downto 0);
+			when others => null;
+			end case;
+		end if;
+		if (halt_dly = '0') then
+			case nextAddr is
+			when nextAddrIncrH => myAddr_next(15 downto 8) <= myAddrIncrH;
+			when others => null;
+			end case;
+		end if;
+	end process;
+
 calcAddr: process(clk)
 	begin
 		if rising_edge(clk) then
 			if (enable = '1') then
 				halt_dly <= halt;
-			end if;
-			if (enable = '1') and (halt = '0') then
-				case nextAddr is
-				when nextAddrIncr => myAddr <= myAddrIncr;
-				when nextAddrIncrL => myAddr(7 downto 0) <= myAddrIncr(7 downto 0);
--- !!! TODO fix properly. Real CPU updates address even if BA=0. Using halt_dly to emulate behavior until proper fix.
---				when nextAddrIncrH => myAddr(15 downto 8) <= myAddrIncrH;
-				when nextAddrDecrH => myAddr(15 downto 8) <= myAddrDecrH;
-				when nextAddrPc => myAddr <= PC;
-				when nextAddrIrq =>
-					myAddr <= X"FFFE";
-					if nmiReg = '0' then
-						myAddr <= X"FFFA";
-					end if;
-				when nextAddrReset => myAddr <= X"FFFC";
-				when nextAddrAbs => myAddr <= d & T;
-				when nextAddrAbsIndexed => myAddr <= d & indexOut(7 downto 0);
-				when nextAddrZeroPage => myAddr <= "00000000" & d;
-				when nextAddrZPIndexed => myAddr <= "00000000" & indexOut(7 downto 0);
-				when nextAddrStack => myAddr <= "00000001" & S;
-				when nextAddrRelative => myAddr(7 downto 0) <= indexOut(7 downto 0);
-				when others => null;
-				end case;
-			end if;
-			if (enable = '1') and (halt_dly = '0') then
-				case nextAddr is
-				when nextAddrIncrH => myAddr(15 downto 8) <= myAddrIncrH;
-				when others => null;
-				end case;
+				myAddr <= myAddr_next;
 			end if;
 		end if;							
 	end process;	
@@ -1610,6 +1617,7 @@ calcAddr: process(clk)
 	myAddrDecrH <= myAddr(15 downto 8) - 1;
 
 	addr <= myAddr;
+	addr_next <= myAddr_next;
 
 	debugA <= A;
 	debugX <= X;

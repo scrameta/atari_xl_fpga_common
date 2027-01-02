@@ -22,6 +22,7 @@ PORT
 	RDY : in std_logic;
 	DO : OUT std_logic_vector(7 downto 0);
 	A : OUT std_logic_vector(15 downto 0);
+	A_NEXT : OUT std_logic_vector(15 downto 0);
 	R_W_n : OUT std_logic;
 	CPU_FETCH : out std_logic
 );
@@ -46,6 +47,7 @@ component cpu_65xx is
 		d : in unsigned(7 downto 0);
 		q : out unsigned(7 downto 0);
 		addr : out unsigned(15 downto 0);
+		addr_next : out unsigned(15 downto 0);
 		we : out std_logic;
 		
 		debugOpcode : out unsigned(7 downto 0);
@@ -70,6 +72,7 @@ end component;
 	signal di_unsigned : unsigned(7 downto 0);
    signal do_unsigned : unsigned(7 downto 0);
 	signal addr_unsigned : unsigned(15 downto 0);
+	signal addr_next_unsigned : unsigned(15 downto 0);
 	signal WE : std_logic;
 	
 	signal CPU_ENABLE_RESET : std_logic;
@@ -97,6 +100,7 @@ BEGIN
 			d=>di_unsigned,
 			q=>do_unsigned,
 			addr=>addr_unsigned,
+			addr_next=>addr_next_unsigned,
 			WE=>WE,
 			debugOpcode => debugOpcode,
 			debugPc => debugPc,
@@ -112,6 +116,7 @@ BEGIN
 	r_w_n <= not(we);
 	do <= std_logic_vector(do_unsigned);
 	a <= std_logic_vector(addr_unsigned);
+	a_next <= std_logic_vector(addr_next_unsigned);
 		
 	CPU_FETCH <= ENABLE and THROTTLE;
 
