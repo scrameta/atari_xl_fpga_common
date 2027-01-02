@@ -90,6 +90,7 @@ begin
 			d => localD,
 			q => localQ,
 			addr => localA,
+			addr_next => open,
 			we => localWe,
 
 			debugOpcode => debugOpcode,

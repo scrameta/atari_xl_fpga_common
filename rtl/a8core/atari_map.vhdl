@@ -38,6 +38,7 @@ PORT
 	CART_ENABLE : IN STD_LOGIC;
 	CART_RD4 : IN STD_LOGIC;
 	CART_RD5 : IN STD_LOGIC;
+	CART_WRITABLE : IN STD_LOGIC := '0'; -- 1: allow writes to cartridge RAM (e.g. Veronica window)
 	FREEZER_TAKE : IN STD_LOGIC;
 	BANK : IN STD_LOGIC_VECTOR(8 downto 0); -- at $4000-$7FFF
 	BANK_ENABLE : IN STD_LOGIC; -- for this master
@@ -72,7 +73,7 @@ ARCHITECTURE vhdl OF atari_map IS
 	signal ram_area : std_logic;
 	signal ram_access : std_logic;
 	signal cart_area : std_logic;
-	signal cart_read : std_logic;
+	signal cart_access : std_logic;
 	signal ram_fitted : std_logic;
 	signal in_bank : std_logic;
 	signal base_bank : std_logic_vector(1 downto 0);
@@ -106,7 +107,7 @@ BEGIN
 	ram_area <= not(mmu_ci) or c000_is_ram;
 	ram_access <= ram_area and ram_fitted and not(FREEZER_TAKE);
 	cart_area <= not(mmu_s4_n) or not(mmu_s5_n);
-	cart_read <= cart_area and not(WRITE_ENABLE); -- never where the freezer is
+	cart_access <= cart_area and (not(WRITE_ENABLE) or CART_WRITABLE); -- never where the freezer is
 
 	-- RAM
 	process(ADDR,ATARI800MODE,RAM_SELECT)
@@ -154,9 +155,9 @@ BEGIN
 	MAP_OUT.freezer <= FREEZER_TAKE;
 
 	MAP_OUT.ram <= ram_access and not(in_sdram);
-	MAP_OUT.sdram <= (ram_access and in_sdram) or (rom_read and ROM_IN_RAM) or cart_read;
+	MAP_OUT.sdram <= (ram_access and in_sdram) or (rom_read and ROM_IN_RAM) or cart_access;
 	MAP_OUT.rom <= rom_read and not(ROM_IN_RAM);
-	MAP_OUT.cart <= cart_read;
+	MAP_OUT.cart <= cart_access;
 	MAP_OUT.memac <= ram_area and not(FREEZER_TAKE);
 
 	MAP_OUT.gtia <= io_page(0);

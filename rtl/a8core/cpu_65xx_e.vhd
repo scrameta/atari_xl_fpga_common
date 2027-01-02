@@ -40,6 +40,7 @@ entity cpu_65xx is
 		d : in unsigned(7 downto 0);
 		q : out unsigned(7 downto 0);
 		addr : out unsigned(15 downto 0);
+		addr_next : out unsigned(15 downto 0);
 		we : out std_logic;
 		
 		debugOpcode : out unsigned(7 downto 0);

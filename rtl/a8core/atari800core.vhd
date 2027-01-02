@@ -48,7 +48,10 @@ ENTITY atari800core IS
 		ram_address_width : integer := 19; -- of RAM_ADDR: 19=512K, up to 21=2MB. internal_ram says how much of it holds RAM banks
 		gtia_prior_early : integer := 1; -- timing of mid line writes to PRIOR, see gtia
 		gtia_prior_hold : integer := 0;
-		freezer_debug : integer := 0 --trigger nmi + freezer on addr/data match
+		freezer_debug : integer := 0; --trigger nmi + freezer on addr/data match
+		enable_cpu_cache : integer := 0; -- 1: 6502 cache with 2KB bank table so PORTB switches need no clear
+		cpu_cache_size_bits : integer := 12; -- 12:4KB (5 BRAMs), 13:8KB
+		registered_decoder : integer := 0 -- 1: registers in the Atari decoder path (4 clocks for SRAM, ~9 LUT levels)
 	);
 	PORT
 	(
@@ -354,6 +357,7 @@ signal memac_write_enable : std_logic;
 signal memac_cpu_access : std_logic;
 signal memac_antic_access : std_logic;
 signal memac_check : std_logic;
+signal memac_cpu_window : std_logic_vector(15 downto 0);
 signal memac_data_write : std_logic_vector(7 downto 0);
 signal memac_data_read : std_logic_vector(7 downto 0);
 signal memac_request : std_logic;
@@ -392,8 +396,22 @@ signal VBXE_PALETTE : std_logic_vector(1 downto 0);
 -- CPU
 SIGNAL	CPU_6502_RESET :  STD_LOGIC;
 SIGNAL	CPU_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	CPU_ADDR_NEXT :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	CPU_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	CPU_DI :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CPU_FETCH :  STD_LOGIC;
+SIGNAL	CPU_READY :  STD_LOGIC;
+SIGNAL	DECODER_CPU_FETCH :  STD_LOGIC;
+SIGNAL	DECODER_CPU_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	DECODER_CPU_WRITE_N :  STD_LOGIC;
+SIGNAL	DECODER_CPU_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	CPU_BANK_OUT :  STD_LOGIC_VECTOR(8 DOWNTO 0);
+SIGNAL	CPU_BANK_ENABLE_OUT :  STD_LOGIC;
+SIGNAL	CPU_SELF_TEST_IN_BANK_OUT :  STD_LOGIC;
+SIGNAL	CPU_BASIC_OUT :  STD_LOGIC;
+SIGNAL	CPU_CART_ENABLE_OUT :  STD_LOGIC;
+SIGNAL	CPU_CART_RD4_OUT :  STD_LOGIC;
+SIGNAL	CPU_CART_RD5_OUT :  STD_LOGIC;
 SIGNAL	IRQ_n :  STD_LOGIC;
 SIGNAL	ANTIC_NMI_n :  STD_LOGIC;
 SIGNAL	NMI_n :  STD_LOGIC;
@@ -524,6 +542,7 @@ port (
 	memac_cpu_access : in std_logic;
 	memac_antic_access : in std_logic;
 	memac_check : out std_logic;
+	memac_cpu_window : out std_logic_vector(15 downto 0);
 	memac_data_in : in std_logic_vector(7 downto 0);
 	memac_data_out : out std_logic_vector(7 downto 0);
 	memac_request : in std_logic;
@@ -625,7 +644,7 @@ enables : entity work.shared_enable
 GENERIC MAP(cycle_length => cycle_length)
 PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
-		 MEMORY_READY_CPU => MEMORY_READY_CPU,
+		 MEMORY_READY_CPU => CPU_READY,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
 		 MEMORY_WAIT_CPU => PBI_CPU_WAIT,
 		 ANTIC_REFRESH => ANTIC_REFRESH_CYCLE,
@@ -642,14 +661,94 @@ PORT MAP(CLK => CLK,
 		 ENABLE => RESET_N,
 		 IRQ_n => IRQ_n,
 		 NMI_n => NMI_n,
-		 MEMORY_READY => MEMORY_READY_CPU,
+		 MEMORY_READY => CPU_READY,
 		 THROTTLE => CPU_SHARED_ENABLE,
 		 RDY => ANTIC_RDY,
-		 DI => MEMORY_DATA,
+		 DI => CPU_DI,
 		 R_W_n => R_W_N,
 		 CPU_FETCH => CPU_FETCH,
 		 A => CPU_ADDR,
+		 A_NEXT => CPU_ADDR_NEXT,
 		 DO => CPU_DO);
+
+gen_cpu_cache_on : if enable_cpu_cache = 1 generate
+	signal cpu_cache_cached : std_logic;
+	signal cpu_cache_writable : std_logic;
+	signal cpu_cache_phys_page : std_logic_vector(11 downto 0);
+	signal cpu_cache_bypass : std_logic;
+	signal cpu_cache_clear : std_logic;
+begin
+	-- Bypass at 1x for exact virtual-DMA/bus timing, with legacy PBI takeover, or while freezer watches the bus
+	cpu_cache_bypass <= '1' when (THROTTLE_COUNT_6502_ADJ = "000001"
+		or (PBI_REGIONS = '0' and PBI_TAKEOVER = '1')
+		or freezer_enable = '1') else '0';
+
+	-- Clear after any firmware write to RAM, ROM, SDRAM, or the Atari window
+	cpu_cache_clear <= '1' when (DMA_FETCH = '1' and DMA_READ_ENABLE = '0'
+		and (DMA_32BIT_WRITE_ENABLE = '1' or DMA_16BIT_WRITE_ENABLE = '1' or DMA_8BIT_WRITE_ENABLE = '1')) else '0';
+
+	cpu6502_map : entity work.cpu6502_map_table
+	PORT MAP(
+		CLK => CLK,
+		RESET_N => RESET_N,
+		ATARI800MODE => ATARI800MODE,
+		RAM_SELECT => RAM_SELECT(2 downto 0),
+		ROM_IN_RAM => ROM_IN_RAM,
+		PORTB => PORTB_OPTIONS,
+		BASIC => CPU_BASIC_OUT,
+		BANK => CPU_BANK_OUT,
+		BANK_CPU => CPU_BANK_ENABLE_OUT,
+		SELF_TEST_IN_BANK => CPU_SELF_TEST_IN_BANK_OUT,
+		PBI_MPD_N => PBI_MPD_N,
+		PBI_REGIONS => PBI_REGIONS,
+		PBI_BUS_8000 => PBI_BUS_8000,
+		PBI_BUS_A000 => PBI_BUS_A000,
+		PBI_BUS_D800 => PBI_BUS_D800,
+		CART_ENABLE => CPU_CART_ENABLE_OUT,
+		CART_RD4 => CPU_CART_RD4_OUT,
+		CART_RD5 => CPU_CART_RD5_OUT,
+		MEMAC_CPU_WINDOW => memac_cpu_window,
+		FREEZER_ENABLE => freezer_enable,
+		ADDR => CPU_ADDR(15 downto 11),
+		CACHED => cpu_cache_cached,
+		WRITABLE => cpu_cache_writable,
+		PHYS_PAGE => cpu_cache_phys_page
+	);
+
+	cpu6502_cache1 : entity work.cpu6502_cache
+	GENERIC MAP(size_bits => cpu_cache_size_bits)
+	PORT MAP(
+		CLK => CLK,
+		RESET_N => RESET_N,
+		CPU_FETCH => CPU_FETCH,
+		CPU_ADDR => CPU_ADDR,
+		CPU_ADDR_NEXT => CPU_ADDR_NEXT,
+		CPU_WRITE_N => R_W_N,
+		CPU_WRITE_DATA => CPU_DO,
+		CPU_READY => CPU_READY,
+		CPU_READ_DATA => CPU_DI,
+		CACHED => cpu_cache_cached,
+		WRITABLE => cpu_cache_writable,
+		PHYS_PAGE => cpu_cache_phys_page,
+		BYPASS => cpu_cache_bypass,
+		CLEAR => cpu_cache_clear,
+		DECODER_FETCH => DECODER_CPU_FETCH,
+		DECODER_ADDR => DECODER_CPU_ADDR,
+		DECODER_WRITE_N => DECODER_CPU_WRITE_N,
+		DECODER_WRITE_DATA => DECODER_CPU_WRITE_DATA,
+		DECODER_READY => MEMORY_READY_CPU,
+		DECODER_DATA => MEMORY_DATA
+	);
+end generate;
+
+gen_cpu_cache_off : if enable_cpu_cache = 0 generate
+	DECODER_CPU_FETCH <= CPU_FETCH;
+	DECODER_CPU_ADDR <= CPU_ADDR;
+	DECODER_CPU_WRITE_N <= R_W_N;
+	DECODER_CPU_WRITE_DATA <= CPU_DO;
+	CPU_READY <= MEMORY_READY_CPU;
+	CPU_DI <= MEMORY_DATA;
+end generate;
 
 antic1 : entity work.antic
 GENERIC MAP(cycle_length => cycle_length)
@@ -741,7 +840,7 @@ PORT MAP(CLK => CLK,
 SAMPLE_RAM_MMU_GEN : if sample_ram_port=0 generate
 	SAMPLE_MMU_REQUEST <= SAMPLE_REQUEST;
 	SAMPLE_READY <= SAMPLE_MMU_READY;
-	SAMPLE_READ_DATA <= SDRAM_DO(7 DOWNTO 0);
+	SAMPLE_READ_DATA <= MEMORY_DATA;
 	SAMPLE_RAM_REQUEST <= '0';
 end generate;
 
@@ -847,10 +946,10 @@ PORT MAP(CLK => CLK,
 		 FIRMWARE_SDRAM_READ_DATA => FIRMWARE_SDRAM_READ_DATA);
 
 address_decoder1 : entity work.address_decoder
-GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width)
+GENERIC MAP(low_memory => low_memory, internal_ram => internal_ram, ram_address_width => ram_address_width, registered_decoder => registered_decoder)
 PORT MAP(CLK => CLK,
-		 CPU_FETCH => CPU_FETCH,
-		 CPU_WRITE_N => R_W_N,
+		 CPU_FETCH => DECODER_CPU_FETCH,
+		 CPU_WRITE_N => DECODER_CPU_WRITE_N,
 		 ANTIC_FETCH => ANTIC_FETCH,
 		 DMA_FETCH => ATARI_DMA_FETCH,
 		 RAM_REQUEST_COMPLETE => ATARI_RAM_COMPLETE,
@@ -871,8 +970,8 @@ PORT MAP(CLK => CLK,
 		 ANTIC_DATA => ANTIC_DO,
 		 CACHE_ANTIC_DATA => CACHE_ANTIC_DO,
 		 PBI_DATA => PBI_ROM_DO,
-		 CPU_ADDR => CPU_ADDR,
-		 CPU_WRITE_DATA => CPU_DO,
+		 CPU_ADDR => DECODER_CPU_ADDR,
+		 CPU_WRITE_DATA => DECODER_CPU_WRITE_DATA,
 		 GTIA_DATA => GTIA_DO,
 		 CACHE_GTIA_DATA => CACHE_GTIA_DO,
 		 PIA_DATA => PIA_DO,
@@ -945,7 +1044,14 @@ PORT MAP(CLK => CLK,
 		 memac_data_write => memac_data_write,
 		 memac_data_read => memac_data_read,
 		 memac_request => memac_request,
-		 memac_request_complete => memac_request_complete);
+		 memac_request_complete => memac_request_complete,
+		 CPU_BANK_OUT => CPU_BANK_OUT,
+		 CPU_BANK_ENABLE_OUT => CPU_BANK_ENABLE_OUT,
+		 CPU_SELF_TEST_IN_BANK_OUT => CPU_SELF_TEST_IN_BANK_OUT,
+		 CPU_BASIC_OUT => CPU_BASIC_OUT,
+		 CPU_CART_ENABLE_OUT => CPU_CART_ENABLE_OUT,
+		 CPU_CART_RD4_OUT => CPU_CART_RD4_OUT,
+		 CPU_CART_RD5_OUT => CPU_CART_RD5_OUT);
 
 	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_INT,CART_TRIG3_OUT)
 	begin
@@ -1094,6 +1200,7 @@ PORT MAP(
 	memac_cpu_access => memac_cpu_access,
 	memac_antic_access => memac_antic_access,
 	memac_check => VBXE_MEMAC_CHECK,
+	memac_cpu_window => memac_cpu_window,
 	memac_data_in => memac_data_write,
 	memac_data_out => memac_data_read,
 	memac_request => memac_request,
@@ -1152,6 +1259,7 @@ gen_vbxe_off : if enable_vbxe=0 generate
 	VBXE_IRQ_N <= '1';
 	VBXE_XCOLOR <= '0';
 	memac_check <= '0';
+	memac_cpu_window <= (others=>'0');
 	memac_data_read <= (others=>'0');
 	memac_request_complete <= '0';
 	vbxe_vram_addr <= (others=>'0');
@@ -1240,9 +1348,9 @@ freezertrig : entity work.freezer_debug_trigger
 	
 		CPU_ADDR => CPU_ADDR,
 		CPU_WRITE_DATA => CPU_DO,
-		CPU_READ_DATA => MEMORY_DATA,
+		CPU_READ_DATA => CPU_DI,
 		CPU_FETCH => CPU_FETCH,
-		CPU_FETCH_COMPLETE => MEMORY_READY_CPU, -- CPU FETCH and MEMORY_READY_CPU
+		CPU_FETCH_COMPLETE => CPU_READY, -- CPU FETCH and CPU_READY
 		CPU_W_N => R_W_N,
 
 		-- freezer info
@@ -1272,7 +1380,7 @@ PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;
 
 memory_ready_antic_out <= memory_ready_antic;
-memory_ready_cpu_out <= memory_ready_cpu;
+memory_ready_cpu_out <= CPU_READY;
 shared_enable_out <= cpu_shared_enable;
 nmi_n_out <= nmi_n;
 irq_n_out <= irq_n;

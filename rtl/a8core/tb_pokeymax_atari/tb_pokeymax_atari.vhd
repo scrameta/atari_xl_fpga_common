@@ -109,7 +109,7 @@ begin
 		clk <= not clk after 5 ns when not stop else '0';
 		sr_mmu_request <= sr_request;
 		sr_ready <= sr_mmu_ready;
-		sr_read_data <= sdram_do(7 downto 0);
+		sr_read_data <= memory_data;
 		sdram_ready <= '1';
 	end generate;
 
