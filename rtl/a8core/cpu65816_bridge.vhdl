@@ -31,6 +31,7 @@ PORT
 	THROTTLE : IN STD_LOGIC;   -- from shared_enable (1.79 MHz or turbo)
 	RDY : IN STD_LOGIC;        -- ANTIC_RDY (0 during WSYNC)
 	ANTIC_FETCH : IN STD_LOGIC; -- 1 while ANTIC DMA owns the bus
+	ANTIC_READY : IN STD_LOGIC; -- 1 on the final clock of an ANTIC DMA cycle
 	IRQ_N : IN STD_LOGIC;
 	NMI_N : IN STD_LOGIC;
 	CPU_READY_OUT : OUT STD_LOGIC; -- to shared_enable when 65816 is active
@@ -110,6 +111,8 @@ ARCHITECTURE vhdl OF cpu65816_bridge IS
 	end component;
 
 	signal in_flight_reg, in_flight_next : std_logic;
+	signal irq_n_reg, irq_n_next : std_logic;
+	signal nmi_n_reg, nmi_n_next : std_logic;
 
 	signal cpu_reset_n : std_logic;
 	signal cpu_en : std_logic;
@@ -131,12 +134,25 @@ BEGIN
 	begin
 		if (RESET_N = '0') then
 			in_flight_reg <= '0';
+			irq_n_reg <= '1';
+			nmi_n_reg <= '1';
 		elsif (CLK'event and CLK = '1') then
 			in_flight_reg <= in_flight_next;
+			irq_n_reg <= irq_n_next;
+			nmi_n_reg <= nmi_n_next;
 		end if;
 	end process;
 
-	process(in_flight_reg, ENABLE_CPU, THROTTLE, RDY, ANTIC_FETCH, valid_bus, MEM_READY)
+	-- Sample IRQ_N / NMI_N once per CPU cycle (matching real Atari PHI2 / cpu_65xx
+	-- irqReg/nmiReg latency so a write to IRQEN/NMIEN never fires on the same cycle).
+	irq_n_next <= '1' when ENABLE_CPU = '0' else
+	              IRQ_N when cpu_en = '1' else
+	              irq_n_reg;
+	nmi_n_next <= '1' when ENABLE_CPU = '0' else
+	              NMI_N when cpu_en = '1' else
+	              nmi_n_reg;
+
+	process(in_flight_reg, ENABLE_CPU, THROTTLE, RDY, ANTIC_FETCH, ANTIC_READY, valid_bus, MEM_READY)
 	begin
 		in_flight_next <= in_flight_reg;
 		MEM_FETCH <= '0';
@@ -158,8 +174,9 @@ BEGIN
 		elsif (THROTTLE = '1') then
 			if (ANTIC_FETCH = '1') then
 				-- ANTIC DMA steals this 1.79 MHz cycle: stay off address_decoder,
-				-- let shared_enable wait for MEMORY_READY_ANTIC, and keep NMI edge latch alive
-				cpu_en <= '1';
+				-- let shared_enable wait for MEMORY_READY_ANTIC, and pulse cpu_en once
+				-- at ANTIC_READY='1' to keep IRQ/NMI sampling at 1-cycle cadence.
+				cpu_en <= ANTIC_READY;
 				cpu_rdy <= '0';
 			elsif (RDY = '0') then
 				-- Halted by ANTIC WSYNC: keep NMI edge latch alive while holding CPU frozen
@@ -195,8 +212,8 @@ BEGIN
 		reset_n       => cpu_reset_n,
 		enable        => cpu_en,
 		rdy_in        => cpu_rdy,
-		irq_n         => IRQ_N,
-		nmi_n         => NMI_N,
+		irq_n         => irq_n_reg,
+		nmi_n         => nmi_n_reg,
 		abort_n       => '1',
 		d             => MEM_DATA,
 		q             => cpu_q,
