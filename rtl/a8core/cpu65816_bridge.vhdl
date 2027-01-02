@@ -154,7 +154,7 @@ BEGIN
 	              NMI_N when cpu_en = '1' else
 	              nmi_n_reg;
 
-	process(in_flight_reg, ENABLE_CPU, THROTTLE, RDY, ANTIC_FETCH, ANTIC_READY, valid_bus, MEM_READY)
+	process(in_flight_reg, ENABLE_CPU, THROTTLE, RDY, ANTIC_FETCH, ANTIC_READY, valid_bus, cpu_rwb, MEM_READY)
 	begin
 		in_flight_next <= in_flight_reg;
 		MEM_FETCH <= '0';
@@ -180,8 +180,10 @@ BEGIN
 				-- at ANTIC_READY='1' to keep IRQ/NMI sampling at 1-cycle cadence.
 				cpu_en <= ANTIC_READY;
 				cpu_rdy <= '0';
-			elsif (RDY = '0') then
-				-- Halted by ANTIC WSYNC: keep NMI edge latch alive while holding CPU frozen
+			elsif (RDY = '0' and cpu_rwb = '1') then
+				-- Halted by ANTIC WSYNC (reads/internal only, matching 6502 SALLY so
+				-- INC WSYNC spanning a refresh/DMA cycle completes its second write on
+				-- the same scanline instead of re-triggering WSYNC at cycle 105)
 				cpu_en <= '1';
 				cpu_rdy <= '0';
 				CPU_READY_OUT <= '1';
