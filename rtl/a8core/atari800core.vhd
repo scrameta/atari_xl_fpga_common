@@ -51,7 +51,8 @@ ENTITY atari800core IS
 		freezer_debug : integer := 0; --trigger nmi + freezer on addr/data match
 		enable_cpu_cache : integer := 0; -- 1: 6502 cache with 2KB bank table so PORTB switches need no clear
 		cpu_cache_size_bits : integer := 12; -- 12:4KB (5 BRAMs), 13:8KB
-		registered_decoder : integer := 0 -- 1: registers in the Atari decoder path (4 clocks for SRAM, ~9 LUT levels)
+		registered_decoder : integer := 0; -- 1: registers in the Atari decoder path (4 clocks for SRAM, ~9 LUT levels)
+		enable_65816 : integer := 0 -- 1: include cycle-exact W65C816S (rtl/cpu_65816) behind RAPIDUS_SWITCH
 	);
 	PORT
 	(
@@ -279,6 +280,7 @@ ENTITY atari800core IS
 		freezer_enable: in std_logic;
 		freezer_activate: in std_logic;
 		ATARI800MODE : in std_logic;
+		RAPIDUS_SWITCH : in std_logic := '0'; -- 1: enable 65816 / Rapidus when enable_65816=1
 
 		-- freezer trigger
 		-- if these match then we enter the freezer
@@ -394,13 +396,24 @@ signal VBXE_OV_PIXEL_ACTIVE : std_logic;
 signal VBXE_PALETTE : std_logic_vector(1 downto 0);
 
 -- CPU
+SIGNAL	RAPIDUS_ON :  STD_LOGIC; -- built in (enable_65816=1) and switched on
 SIGNAL	CPU_6502_RESET :  STD_LOGIC;
+SIGNAL	CPU_6502_ENABLE :  STD_LOGIC;
 SIGNAL	CPU_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	CPU_ADDR_NEXT :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	CPU_DO :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CPU_DI :  STD_LOGIC_VECTOR(7 DOWNTO 0);
 SIGNAL	CPU_FETCH :  STD_LOGIC;
 SIGNAL	CPU_READY :  STD_LOGIC;
+SIGNAL	ACTIVE_CPU_READY :  STD_LOGIC;
+SIGNAL	CPU0_DEC_FETCH :  STD_LOGIC;
+SIGNAL	CPU0_DEC_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
+SIGNAL	CPU0_DEC_WRITE_N :  STD_LOGIC;
+SIGNAL	CPU0_DEC_WRITE_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	CPU0_DEC_READY :  STD_LOGIC;
+SIGNAL	CPU0_DEC_DATA :  STD_LOGIC_VECTOR(7 DOWNTO 0);
+SIGNAL	CPU_SNOOP_WRITE :  STD_LOGIC;
+SIGNAL	CPU_SNOOP_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	DECODER_CPU_FETCH :  STD_LOGIC;
 SIGNAL	DECODER_CPU_ADDR :  STD_LOGIC_VECTOR(15 DOWNTO 0);
 SIGNAL	DECODER_CPU_WRITE_N :  STD_LOGIC;
@@ -416,6 +429,34 @@ SIGNAL	IRQ_n :  STD_LOGIC;
 SIGNAL	ANTIC_NMI_n :  STD_LOGIC;
 SIGNAL	NMI_n :  STD_LOGIC;
 SIGNAL	R_W_N :  STD_LOGIC;
+
+-- A component, so that rtl/cpu_65816 is only needed with enable_65816=1
+component cpu65816_bridge is
+port (
+	CLK : IN STD_LOGIC;
+	RESET_N : IN STD_LOGIC;
+	ENABLE_CPU : IN STD_LOGIC;
+	THROTTLE : IN STD_LOGIC;
+	RDY : IN STD_LOGIC;
+	ANTIC_FETCH : IN STD_LOGIC;
+	ANTIC_READY : IN STD_LOGIC;
+	IRQ_N : IN STD_LOGIC;
+	NMI_N : IN STD_LOGIC;
+	CPU_READY_OUT : OUT STD_LOGIC;
+	MEM_FETCH : OUT STD_LOGIC;
+	MEM_ADDR : OUT STD_LOGIC_VECTOR(15 downto 0);
+	MEM_WRITE_N : OUT STD_LOGIC;
+	MEM_WRITE_DATA : OUT STD_LOGIC_VECTOR(7 downto 0);
+	MEM_READY : IN STD_LOGIC;
+	MEM_DATA : IN STD_LOGIC_VECTOR(7 downto 0);
+	ADDR_FULL : OUT STD_LOGIC_VECTOR(23 downto 0);
+	ADDR_NEXT_FULL : OUT STD_LOGIC_VECTOR(23 downto 0);
+	VDA_OUT : OUT STD_LOGIC;
+	VPA_OUT : OUT STD_LOGIC;
+	VPB_N_OUT : OUT STD_LOGIC;
+	E_OUT : OUT STD_LOGIC
+);
+end component;
 
 -- CLOCKING STUFF
 -- TODO - review/explain what all these are for
@@ -622,6 +663,7 @@ BEGIN
 VBXE_ON <= VBXE_SWITCH when enable_vbxe=1 else '0';
 VBXE_VISIBLE <= VBXE_ON and not(VBXE_HIDE);
 PAUSE_6502 <= HALT or VBXE_HIDE;
+RAPIDUS_ON <= RAPIDUS_SWITCH when enable_65816=1 else '0';
 
 COVOX_ON <= not(POKEYMAX_MODE(0) or POKEYMAX_MODE(1)) when covox=1 else '0';
 
@@ -644,7 +686,7 @@ enables : entity work.shared_enable
 GENERIC MAP(cycle_length => cycle_length)
 PORT MAP(CLK => CLK,
 		 RESET_N => RESET_N,
-		 MEMORY_READY_CPU => CPU_READY,
+		 MEMORY_READY_CPU => ACTIVE_CPU_READY,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
 		 MEMORY_WAIT_CPU => PBI_CPU_WAIT,
 		 ANTIC_REFRESH => ANTIC_REFRESH_CYCLE,
@@ -654,11 +696,12 @@ PORT MAP(CLK => CLK,
 		 oldcpu_enable => ENABLE_179_MEMWAIT,
 		 CPU_ENABLE_OUT => CPU_SHARED_ENABLE);
 
-CPU_6502_RESET <= NOT(RESET_N); 
+CPU_6502_RESET <= NOT(RESET_N) or RAPIDUS_ON;
+CPU_6502_ENABLE <= RESET_N and not(RAPIDUS_ON);
 cpu6502 : entity work.cpu
 PORT MAP(CLK => CLK,
 		 RESET => CPU_6502_RESET,
-		 ENABLE => RESET_N,
+		 ENABLE => CPU_6502_ENABLE,
 		 IRQ_n => IRQ_n,
 		 NMI_n => NMI_n,
 		 MEMORY_READY => CPU_READY,
@@ -683,9 +726,9 @@ begin
 		or (PBI_REGIONS = '0' and PBI_TAKEOVER = '1')
 		or freezer_enable = '1') else '0';
 
-	-- Clear after any firmware write to RAM, ROM, SDRAM, or the Atari window
-	cpu_cache_clear <= '1' when (DMA_FETCH = '1' and DMA_READ_ENABLE = '0'
-		and (DMA_32BIT_WRITE_ENABLE = '1' or DMA_16BIT_WRITE_ENABLE = '1' or DMA_8BIT_WRITE_ENABLE = '1')) else '0';
+	-- Clear after any firmware write to RAM, ROM, SDRAM, or the Atari window, or while 65816 owns the bus
+	cpu_cache_clear <= '1' when (RAPIDUS_ON = '1' or (DMA_FETCH = '1' and DMA_READ_ENABLE = '0'
+		and (DMA_32BIT_WRITE_ENABLE = '1' or DMA_16BIT_WRITE_ENABLE = '1' or DMA_8BIT_WRITE_ENABLE = '1'))) else '0';
 
 	cpu6502_map : entity work.cpu6502_map_table
 	PORT MAP(
@@ -732,22 +775,101 @@ begin
 		PHYS_PAGE => cpu_cache_phys_page,
 		BYPASS => cpu_cache_bypass,
 		CLEAR => cpu_cache_clear,
+		SNOOP_WRITE => CPU_SNOOP_WRITE,
+		SNOOP_ADDR => CPU_SNOOP_ADDR,
+		DECODER_FETCH => CPU0_DEC_FETCH,
+		DECODER_ADDR => CPU0_DEC_ADDR,
+		DECODER_WRITE_N => CPU0_DEC_WRITE_N,
+		DECODER_WRITE_DATA => CPU0_DEC_WRITE_DATA,
+		DECODER_READY => CPU0_DEC_READY,
+		DECODER_DATA => CPU0_DEC_DATA
+	);
+end generate;
+
+gen_cpu_cache_off : if enable_cpu_cache = 0 generate
+	CPU0_DEC_FETCH <= CPU_FETCH;
+	CPU0_DEC_ADDR <= CPU_ADDR;
+	CPU0_DEC_WRITE_N <= R_W_N;
+	CPU0_DEC_WRITE_DATA <= CPU_DO;
+	CPU_READY <= CPU0_DEC_READY;
+	CPU_DI <= CPU0_DEC_DATA;
+end generate;
+
+gen_65816_on : if enable_65816 = 1 generate
+	signal cpu816_fetch : std_logic;
+	signal cpu816_addr : std_logic_vector(15 downto 0);
+	signal cpu816_write_n : std_logic;
+	signal cpu816_write_data : std_logic_vector(7 downto 0);
+	signal cpu816_arb_ready : std_logic;
+	signal cpu816_arb_data : std_logic_vector(7 downto 0);
+	signal cpu816_ready : std_logic;
+begin
+	cpu65816_bridge1 : cpu65816_bridge
+	PORT MAP(
+		CLK => CLK,
+		RESET_N => RESET_N,
+		ENABLE_CPU => RAPIDUS_ON,
+		THROTTLE => CPU_SHARED_ENABLE,
+		RDY => ANTIC_RDY,
+		ANTIC_FETCH => ANTIC_FETCH,
+		ANTIC_READY => MEMORY_READY_ANTIC,
+		IRQ_N => IRQ_n,
+		NMI_N => NMI_n,
+		CPU_READY_OUT => cpu816_ready,
+		MEM_FETCH => cpu816_fetch,
+		MEM_ADDR => cpu816_addr,
+		MEM_WRITE_N => cpu816_write_n,
+		MEM_WRITE_DATA => cpu816_write_data,
+		MEM_READY => cpu816_arb_ready,
+		MEM_DATA => cpu816_arb_data,
+		ADDR_FULL => open,
+		ADDR_NEXT_FULL => open,
+		VDA_OUT => open,
+		VPA_OUT => open,
+		VPB_N_OUT => open,
+		E_OUT => open
+	);
+
+	cpu_arbiter1 : entity work.cpu_decoder_arbiter
+	PORT MAP(
+		CLK => CLK,
+		RESET_N => RESET_N,
+		CPU0_FETCH => CPU0_DEC_FETCH,
+		CPU0_ADDR => CPU0_DEC_ADDR,
+		CPU0_WRITE_N => CPU0_DEC_WRITE_N,
+		CPU0_WRITE_DATA => CPU0_DEC_WRITE_DATA,
+		CPU0_READY => CPU0_DEC_READY,
+		CPU0_DATA => CPU0_DEC_DATA,
+		CPU1_ALLOW => RAPIDUS_ON,
+		CPU1_FETCH => cpu816_fetch,
+		CPU1_ADDR => cpu816_addr,
+		CPU1_WRITE_N => cpu816_write_n,
+		CPU1_WRITE_DATA => cpu816_write_data,
+		CPU1_READY => cpu816_arb_ready,
+		CPU1_DATA => cpu816_arb_data,
 		DECODER_FETCH => DECODER_CPU_FETCH,
 		DECODER_ADDR => DECODER_CPU_ADDR,
 		DECODER_WRITE_N => DECODER_CPU_WRITE_N,
 		DECODER_WRITE_DATA => DECODER_CPU_WRITE_DATA,
 		DECODER_READY => MEMORY_READY_CPU,
-		DECODER_DATA => MEMORY_DATA
+		DECODER_DATA => MEMORY_DATA,
+		SNOOP_WRITE => CPU_SNOOP_WRITE,
+		SNOOP_ADDR => CPU_SNOOP_ADDR
 	);
+
+	ACTIVE_CPU_READY <= cpu816_ready when RAPIDUS_ON = '1' else CPU_READY;
 end generate;
 
-gen_cpu_cache_off : if enable_cpu_cache = 0 generate
-	DECODER_CPU_FETCH <= CPU_FETCH;
-	DECODER_CPU_ADDR <= CPU_ADDR;
-	DECODER_CPU_WRITE_N <= R_W_N;
-	DECODER_CPU_WRITE_DATA <= CPU_DO;
-	CPU_READY <= MEMORY_READY_CPU;
-	CPU_DI <= MEMORY_DATA;
+gen_65816_off : if enable_65816 = 0 generate
+	DECODER_CPU_FETCH <= CPU0_DEC_FETCH;
+	DECODER_CPU_ADDR <= CPU0_DEC_ADDR;
+	DECODER_CPU_WRITE_N <= CPU0_DEC_WRITE_N;
+	DECODER_CPU_WRITE_DATA <= CPU0_DEC_WRITE_DATA;
+	CPU0_DEC_READY <= MEMORY_READY_CPU;
+	CPU0_DEC_DATA <= MEMORY_DATA;
+	CPU_SNOOP_WRITE <= '0';
+	CPU_SNOOP_ADDR <= (others => '0');
+	ACTIVE_CPU_READY <= CPU_READY;
 end generate;
 
 antic1 : entity work.antic
@@ -1380,7 +1502,7 @@ PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;
 
 memory_ready_antic_out <= memory_ready_antic;
-memory_ready_cpu_out <= CPU_READY;
+memory_ready_cpu_out <= ACTIVE_CPU_READY;
 shared_enable_out <= cpu_shared_enable;
 nmi_n_out <= nmi_n;
 irq_n_out <= irq_n;
