@@ -956,7 +956,7 @@ BEGIN
 	end process;
 	
 	-- Fire interrupts
-	process (irqen_reg, irqst_reg, audf0_pulse, audf1_pulse, audf3_pulse, other_key_irq, serin_irq, serout_active_reg, serial_op_needed_interrupt, serial_op_needed_interrupt_delayed_reg, break_irq, enable_179, fifo_active, fifo_irq)
+	process (irqen_reg, irqst_reg, audf0_pulse, audf1_pulse, audf3_pulse, other_key_irq, serin_irq, serout_active_reg, serial_op_needed_interrupt, serial_op_needed_interrupt_delayed_reg, break_irq, enable_179, fast_tx, fifo_active, fifo_irq)
 	begin
 		serial_op_needed_interrupt_delayed_next <= serial_op_needed_interrupt_delayed_reg;
 		if (enable_179='1') then
@@ -1007,7 +1007,12 @@ BEGIN
 			irqst_next(5) <= not(irqen_reg(5) and fifo_irq);
 		end if;
 		
-		irqst_next(3) <= serout_active_reg;
+		-- On the die (sheet 2: dyn_not(s01, sdoFinish, nIrqst(3))), IRQST bit 3 samples
+		-- sdoFinish on the 1.79 MHz clock rather than immediately on the fast core clock.
+		irqst_next(3) <= irqst_reg(3);
+		if (enable_179 = '1' or fast_tx = '1') then
+			irqst_next(3) <= serout_active_reg;
+		end if;
 		
 		if (serial_op_needed_interrupt_delayed_reg(1) = '1') then
 			irqst_next(4) <= not(irqen_reg(4));
