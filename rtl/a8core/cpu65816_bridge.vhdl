@@ -128,7 +128,9 @@ ARCHITECTURE vhdl OF cpu65816_bridge IS
 	signal valid_bus : std_logic;
 BEGIN
 	cpu_reset_n <= RESET_N and ENABLE_CPU;
-	valid_bus <= cpu_vda or cpu_vpa;
+	-- Include not(cpu_rwb): in Emulation mode (E=1), W65C816S RMW instructions
+	-- issue a dummy write with VDA=0, VPA=0, RWB=0 (e.g. INC WSYNC on Atari).
+	valid_bus <= cpu_vda or cpu_vpa or not(cpu_rwb);
 
 	process(CLK, RESET_N)
 	begin
